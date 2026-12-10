@@ -1,0 +1,65 @@
+/* ===========================================================================
+ * 06-formulahelp.css —— 公式助手与数据增强的样式
+ * ---------------------------------------------------------------------------
+ * 一、函数自动补全：.fx-suggest 候选下拉框、.fx-s-item 单条候选
+ *      （.nm 函数名 / .ds 说明 / .ct 分类，.on 为键盘或鼠标选中态）
+ * 二、参数提示：.fx-tip 气泡（.fn 函数签名、.arg 参数、.arg.on 当前参数、.ad 说明）
+ * 三、数据增强对话框：.be-* 后端状态条、操作按钮网格与说明文字
+ * 依赖：01-tokens-base.css 的设计令牌
+ * =========================================================================== */
+/* ==================== 一、函数补全下拉 ==================== */
+.fx-suggest{
+  position:fixed;z-index:150;max-height:216px;overflow:auto;
+  background:#fff;border:1px solid var(--line-3);border-radius:6px;
+  box-shadow:var(--shadow-1);padding:3px;
+}
+.fx-suggest.hide,.fx-tip.hide{display:none}
+.fx-s-item{display:flex;align-items:baseline;gap:8px;padding:3px 7px;border-radius:4px;white-space:nowrap;overflow:hidden}
+.fx-s-item.on{background:var(--hover)}
+.fx-s-item .nm{font-family:var(--mono);font-weight:600;color:var(--brand-d);flex:0 0 auto}
+.fx-s-item .ds{color:var(--txt-2);flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;font-size:11.5px}
+.fx-s-item .ct{color:var(--txt-3);font-size:11px;flex:0 0 auto}
+/* ==================== 二、参数提示气泡 ==================== */
+.fx-tip{
+  position:fixed;z-index:151;max-width:430px;pointer-events:none;
+  background:#fffdf6;border:1px solid var(--line-3);border-radius:6px;
+  box-shadow:var(--shadow-1);padding:5px 9px;
+}
+.fx-tip .fn{font-family:var(--mono);font-size:12px;color:var(--txt)}
+.fx-tip .fn b{color:var(--brand-d)}
+.fx-tip .arg{padding:0 2px;border-radius:3px;color:var(--txt-2)}
+.fx-tip .arg.on{background:var(--press);color:var(--brand-d);font-weight:700}
+.fx-tip .ad{display:block;margin-top:3px;color:var(--txt-3);font-size:11.5px;line-height:1.5}
+/* ==================== 三、数据增强对话框 ==================== */
+.be-stat{display:flex;align-items:center;gap:7px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:#fafbfc}
+.be-dot{width:9px;height:9px;border-radius:50%;background:var(--red);flex:0 0 auto}
+.be-dot.on{background:var(--green)}
+.be-stat .tt{font-weight:600}
+.be-stat .sub{color:var(--txt-3);margin-left:auto;font-size:11.5px;font-family:var(--mono)}
+.be-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px}
+.be-actions button{height:30px;border:1px solid var(--line-3);border-radius:5px;background:#fff;color:var(--txt);text-align:left;padding:0 9px}
+.be-actions button:hover:not(:disabled){border-color:var(--brand);background:var(--brand-l);color:var(--brand-d)}
+.be-actions button:disabled{opacity:.45;cursor:not-allowed}
+.be-note{margin-top:10px;padding:8px 10px;border-left:3px solid var(--brand);background:var(--brand-l);border-radius:4px;color:var(--txt-2);line-height:1.7;font-size:11.5px}
+.be-note code{font-family:var(--mono);color:var(--brand-d);background:#fff;padding:0 4px;border-radius:3px}
+.be-out{margin-top:10px;max-height:190px;overflow:auto;border:1px solid var(--line);border-radius:6px;background:#fcfdfe}
+.be-out table{width:100%;border-collapse:collapse;font-size:11.5px}
+.be-out td,.be-out th{border:1px solid var(--line-2);padding:3px 7px;text-align:left;white-space:nowrap}
+.be-out th{background:var(--head);font-weight:600}
+.be-out .empty{padding:10px;color:var(--txt-3)}
+/* 数据库连接对话框（数据选项卡 · 数据工具 → 数据库） */
+.dbc-grid{margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:8px 10px}
+.dbc-r{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--txt-2)}
+.dbc-r>span{flex:0 0 62px;text-align:right}
+.dbc-r input,.dbc-r select{flex:1 1 auto;min-width:0;height:30px;border:1px solid var(--line-3);border-radius:5px;padding:0 8px;font-size:12px;outline:0;background:#fff;color:inherit}
+.dbc-r input:focus,.dbc-r select:focus{border-color:var(--brand);box-shadow:0 0 0 2px rgba(12,167,109,.14)}
+.dbc-btns{margin-top:12px;display:flex;flex-wrap:wrap;gap:6px}
+.dbc-btns button{height:30px;padding:0 13px;border:1px solid var(--line-3);border-radius:5px;background:#fff;color:var(--txt)}
+.dbc-btns button:hover:not(:disabled){border-color:var(--brand);background:var(--brand-l);color:var(--brand-d)}
+.dbc-btns button:disabled{opacity:.45;cursor:not-allowed}
+.dbc-note{margin-top:10px;font-size:11.5px;line-height:1.7;color:var(--txt-3);word-break:break-all}
+.dbc-note.ok{color:var(--brand-d)}
+.dbc-note.err{color:var(--red)}
+.dbc-tips{margin-top:8px;display:flex;flex-wrap:wrap;gap:5px}
+.dbc-tag{height:24px;padding:0 9px;border:1px solid var(--line-3);border-radius:12px;background:#f7fafc;font-size:11.5px;color:#33404f;cursor:pointer}
+.dbc-tag:hover{background:var(--brand-l);border-color:#9adcc0;color:var(--brand-d)}

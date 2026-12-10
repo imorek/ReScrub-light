@@ -1,0 +1,758 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""ReScrub-light · 本地数据增强服务（可选组件）
+
+用途
+    为纯前端界面提供可选的重数据处理能力：描述统计、透视汇总、排序、去重、
+    CSV 解析与生成等。服务默认只监听本机回环地址，不对外提供任何服务。
+
+运行
+    python server/server.py                   # 默认 127.0.0.1:8765
+    python server/server.py --port 8888       # 自定义端口
+    python server/server.py --host 127.0.0.1 --port 8765
+
+依赖
+    仅使用 Python 标准库，Python 3.9+ 均可运行（已在 3.13 上验证）。
+    若本机装有 pandas，则 /api/health 会报告其可用，统计与透视接口优先走
+    pandas 实现；没有 pandas 时自动退回纯标准库实现，功能保持一致。
+
+接口一览
+    GET  /api/health          服务与运行环境信息（含日志状态）
+    GET  /api/logs            读取服务日志尾部 {lines}
+    POST /api/stats           {values:[...]}                描述统计
+    POST /api/pivot           {rows:[[...]],keyCol,valCol,agg}  分组汇总
+    POST /api/sort            {rows:[[...]],col,desc,numeric}   排序
+    POST /api/dedup           {rows:[[...]],cols}           去重
+    POST /api/csv/parse       {text,delimiter}              CSV 文本 → 二维数组
+    POST /api/csv/build       {rows,delimiter}              二维数组 → CSV 文本
+    POST /api/describe        {rows,header}                 按列描述统计
+
+    —— 数据库网关（可选能力，需本机装有对应驱动）——
+    GET  /api/db/types        支持的数据库类型与驱动安装状态
+    POST /api/db/test         {kind,host,port,database,user,password}   连接测试
+    POST /api/db/tables       同上                          列出库中的表 / 集合
+    POST /api/db/query        同上 + {sql,limit}            执行查询，返回 {headers,rows}
+"""
+from __future__ import annotations
+
+import argparse
+import collections
+import json
+import logging
+import os
+import statistics
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from logging.handlers import RotatingFileHandler
+from urllib.parse import urlparse
+
+# ---------------------------------------------------------------- 日志
+# 统一日志：控制台 + 轮转文件（默认 server/logs/server.log）+ 内存环形缓冲。
+#   - 控制台便于在本终端直接观察；
+#   - 轮转文件便于事后排障，单文件 1MB、保留 3 份历史；
+#   - 内存缓冲供前端「视图 → 诊断 → 运行日志 → 后端日志」直接读取。
+# 日志级别可用 --log-level 调整（DEBUG/INFO/WARNING/ERROR）。
+LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
+LOG_BUF_LIMIT = 500
+LOG_FILE = ""          # 由 setup_logging() 填充，供 /api/logs 与 /api/health 展示
+LOG_LEVEL = "INFO"
+LOG_BUF = collections.deque(maxlen=LOG_BUF_LIMIT)
+LOG_LOCK = threading.Lock()
+
+
+class MemoryLogHandler(logging.Handler):
+    """把日志同时写入内存环形缓冲，便于前端直接查看。"""
+
+    def emit(self, record):
+        try:
+            line = self.format(record)
+        except Exception:  # pragma: no cover
+            return
+        with LOG_LOCK:
+            LOG_BUF.append(line)
+
+
+def setup_logging(level="INFO", log_file=None):
+    """配置日志器：控制台 + 内存缓冲 +（可选）轮转文件。返回实际日志文件路径。"""
+    global LOG_FILE, LOG_LEVEL
+    LOG_LEVEL = str(level).upper()
+    logger = logging.getLogger("rescrub-light")
+    logger.setLevel(getattr(logging, LOG_LEVEL, logging.INFO))
+    logger.handlers[:] = []
+    logger.propagate = False
+    fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", "%Y-%m-%d %H:%M:%S")
+
+    con = logging.StreamHandler(sys.stdout)
+    con.setFormatter(fmt)
+    logger.addHandler(con)
+
+    mem = MemoryLogHandler()
+    mem.setFormatter(fmt)
+    logger.addHandler(mem)
+
+    LOG_FILE = ""
+    if log_file:
+        try:
+            d = os.path.dirname(os.path.abspath(log_file))
+            if d:
+                os.makedirs(d, exist_ok=True)
+            fh = RotatingFileHandler(log_file, maxBytes=1024 * 1024, backupCount=3, encoding="utf-8")
+            fh.setFormatter(fmt)
+            logger.addHandler(fh)
+            LOG_FILE = os.path.abspath(log_file)
+        except Exception as e:  # 文件不可写时降级为仅控制台，不影响服务
+            logger.warning("日志文件不可用（%s），已降级为仅控制台输出", e)
+    return LOG_FILE
+
+
+log = logging.getLogger("rescrub-light")
+
+
+def _log_lines_arg(path):
+    """从 /api/logs?lines=N 解析要返回的行数（1~2000，默认 200）。"""
+    lines = 200
+    query = urlparse(path).query
+    for kv in query.split("&"):
+        if kv.startswith("lines="):
+            try:
+                lines = max(1, min(2000, int(kv.split("=", 1)[1])))
+            except ValueError:
+                pass
+    return lines
+
+
+def _log_tail(lines):
+    with LOG_LOCK:
+        return list(LOG_BUF)[-lines:]
+
+try:  # 可选依赖：有则用 pandas 实现，无则走标准库
+    import pandas as pd
+except Exception:  # pragma: no cover
+    pd = None
+
+# ---------------------------------------------------------------- 数据库网关
+# 支持的数据库类型（kind → 显示名 / 默认端口 / 驱动候选 / 是否需要账号）
+# 说明：本网关是「可选后端」的一部分，服务默认只监听本机回环地址；
+#   前端在「节点工作区 · 数据库节点」与「数据选项卡 · 数据库连接」中调用它。
+DB_KINDS = {
+    "sqlite":     {"label": "SQLite 文件",     "port": 0,     "drivers": ("sqlite3",),  "user": False, "mode": "sql"},
+    "duckdb":     {"label": "DuckDB",          "port": 0,     "drivers": ("duckdb",),   "user": False, "mode": "sql"},
+    "mysql":      {"label": "MySQL / MariaDB", "port": 3306,  "drivers": ("pymysql", "MySQLdb"),                 "user": True, "mode": "sql"},
+    "postgresql": {"label": "PostgreSQL",      "port": 5432,  "drivers": ("psycopg", "psycopg2", "pg8000"),      "user": True, "mode": "sql"},
+    "sqlserver":  {"label": "SQL Server",      "port": 1433,  "drivers": ("pymssql", "pyodbc"),                  "user": True, "mode": "sql"},
+    "oracle":     {"label": "Oracle",          "port": 1521,  "drivers": ("oracledb", "cx_Oracle"),              "user": True, "mode": "sql"},
+    "clickhouse": {"label": "ClickHouse",      "port": 9000,  "drivers": ("clickhouse_driver", "clickhouse_connect"), "user": True, "mode": "sql"},
+    "dameng":     {"label": "达梦 DM",          "port": 5236,  "drivers": ("dmPython",),                          "user": True, "mode": "sql"},
+    "mongodb":    {"label": "MongoDB",         "port": 27017, "drivers": ("pymongo",),                           "user": True, "mode": "doc"},
+}
+DB_INSTALL = {
+    "sqlite": "标准库自带，无需安装", "duckdb": "pip install duckdb", "mysql": "pip install pymysql",
+    "postgresql": "pip install psycopg[binary]", "sqlserver": "pip install pymssql",
+    "oracle": "pip install oracledb", "clickhouse": "pip install clickhouse-driver",
+    "dameng": "pip install dmPython", "mongodb": "pip install pymongo",
+}
+
+import importlib as _importlib
+import datetime as _dt
+import decimal as _dec
+
+
+def _db_driver(kind):
+    """返回 (驱动模块名, 模块对象)；候选驱动都没装时返回 (None, None)。"""
+    for name in DB_KINDS.get(kind, {}).get("drivers", ()):
+        try:
+            return name, _importlib.import_module(name)
+        except Exception:
+            continue
+    return None, None
+
+
+def db_drivers_info():
+    """每种数据库类型一条：是否已装驱动、默认端口、安装命令。"""
+    out = []
+    for k, v in DB_KINDS.items():
+        name, mod = _db_driver(k)
+        out.append({"kind": k, "label": v["label"], "port": v["port"], "mode": v["mode"],
+                    "needUser": v["user"], "ready": mod is not None, "driver": name or "",
+                    "install": DB_INSTALL.get(k, "")})
+    return out
+
+
+def jval(v):
+    """把数据库返回的各类值转成 JSON 能表达的形式。"""
+    if v is None or isinstance(v, (str, bool)):
+        return v
+    if isinstance(v, int):
+        return v
+    if isinstance(v, float):
+        return r6(v)
+    if isinstance(v, _dec.Decimal):
+        try:
+            return r6(float(v))
+        except Exception:
+            return str(v)
+    if isinstance(v, (_dt.date, _dt.time)):
+        return v.isoformat()
+    if isinstance(v, (bytes, bytearray)):
+        return bytes(v).decode("utf-8", "replace")
+    return str(v)
+
+
+def _db_cfg(p):
+    kind = str(p.get("kind") or "sqlite").lower()
+    if kind not in DB_KINDS:
+        raise ValueError("不支持的数据库类型：" + kind)
+    return {"kind": kind, "host": str(p.get("host") or "127.0.0.1"),
+            "port": int(p.get("port") or DB_KINDS[kind]["port"] or 0),
+            "database": str(p.get("database") or ""), "user": str(p.get("user") or ""),
+            "password": str(p.get("password") or "")}
+
+
+def _db_prepare(p):
+    cfg = _db_cfg(p)
+    limit = int(p.get("limit") or 5000)
+    if limit < 1:
+        limit = 5000
+    if limit > 200000:
+        limit = 200000
+    return cfg, limit
+
+
+def _db_norm_sql(sql):
+    """SQL 里只有一个表名时自动补成 SELECT；写了完整语句就原样使用。"""
+    t = str(sql or "").strip().rstrip(";")
+    if not t:
+        raise ValueError("请填写 SQL 查询或数据表名")
+    first = t.split()[0].lower()
+    if first in ("select", "show", "with", "describe", "desc", "pragma", "explain", "values", "table") or "(" in first:
+        return t
+    return "SELECT * FROM " + t
+
+
+def _db_ch_exec(name, mod, host, port, user, pwd, db, sql, limit):
+    if name == "clickhouse_connect":
+        client = mod.get_client(host=host, port=port or 8123, username=user or "default",
+                                password=pwd or "", database=db or "default")
+        res = client.query(sql)
+        headers = [str(c) for c in res.column_names]
+        rows = [list(r) for r in res.result_rows][:limit]
+        return {"headers": headers, "rows": [[jval(c) for c in r] for r in rows]}
+    client = mod.Client(host=host, port=port or 9000, user=user or "default",
+                        password=pwd or "", database=db or "default")
+    rows, cols = client.execute(sql, with_column_types=True)
+    headers = [str(c[0]) for c in cols]
+    return {"headers": headers, "rows": [[jval(c) for c in r] for r in rows[:limit]]}
+
+
+def _db_sql_exec(cfg, sql, limit):
+    kind = cfg["kind"]
+    name, mod = _db_driver(kind)
+    if mod is None:
+        raise ValueError("本机未安装 %s 驱动，请先执行：%s" % (DB_KINDS[kind]["label"], DB_INSTALL.get(kind, "")))
+    host, port, db = cfg["host"], cfg["port"], cfg["database"]
+    user, pwd = cfg["user"], cfg["password"]
+    conn = None
+    try:
+        if kind in ("sqlite", "duckdb"):
+            conn = mod.connect(db or ":memory:")
+        elif kind == "mysql":
+            conn = mod.connect(host=host, port=port or 3306, user=user, password=pwd, database=db or None, charset="utf8mb4")
+        elif kind == "postgresql":
+            if name == "pg8000":
+                conn = mod.connect(user=user, password=pwd, host=host, port=port or 5432, database=db or None)
+            else:
+                conn = mod.connect(host=host, port=port or 5432, dbname=db or None, user=user, password=pwd)
+        elif kind == "sqlserver":
+            if name == "pymssql":
+                conn = mod.connect(server=host, port=port or 1433, user=user, password=pwd, database=db or None)
+            else:
+                conn = mod.connect("DRIVER={ODBC Driver 18 for SQL Server};SERVER=%s,%d;DATABASE=%s;UID=%s;PWD=%s;TrustServerCertificate=yes"
+                                   % (host, port or 1433, db, user, pwd))
+        elif kind == "oracle":
+            conn = mod.connect(user=user, password=pwd, dsn="%s:%d/%s" % (host, port or 1521, db))
+        elif kind == "dameng":
+            conn = mod.connect(user=user, password=pwd, server=host, port=port or 5236)
+        elif kind == "clickhouse":
+            return _db_ch_exec(name, mod, host, port, user, pwd, db, sql, limit)
+        else:
+            raise ValueError("暂不支持的数据库类型：" + kind)
+        cur = conn.cursor()
+        cur.execute(sql)
+        headers = [str(d[0]) for d in (cur.description or [])]
+        rows = cur.fetchmany(limit) or []
+        return {"headers": headers, "rows": [[jval(c) for c in r] for r in rows]}
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _db_mongo(cfg, spec, limit):
+    kind = cfg["kind"]
+    name, mod = _db_driver(kind)
+    if mod is None:
+        raise ValueError("本机未安装 MongoDB 驱动，请先执行：pip install pymongo")
+    kw = {"host": cfg["host"], "port": cfg["port"] or 27017, "serverSelectionTimeoutMS": 4000}
+    if cfg["user"]:
+        kw["username"] = cfg["user"]
+        kw["password"] = cfg["password"]
+    client = mod.MongoClient(**kw)
+    try:
+        coll = str(spec or "").strip()
+        flt = {}
+        if "|" in coll:
+            coll, _, fjson = coll.partition("|")
+            coll = coll.strip()
+            if fjson.strip():
+                try:
+                    flt = json.loads(fjson)
+                except Exception:
+                    raise ValueError("筛选条件不是合法 JSON")
+        if not coll:
+            return {"headers": [], "rows": []}
+        docs = list(client[cfg["database"] or "test"][coll].find(flt).limit(limit))
+        headers, seen = [], {}
+        for d in docs:
+            for k in d:
+                if k not in seen:
+                    seen[k] = len(headers)
+                    headers.append(k)
+        rows = [[jval(d.get(h)) for h in headers] for d in docs]
+        return {"headers": headers, "rows": rows}
+    finally:
+        try:
+            client.close()
+        except Exception:
+            pass
+
+
+def db_test(p):
+    cfg, limit = _db_prepare(p)
+    kind, t0 = cfg["kind"], time.time()
+    name, mod = _db_driver(kind)
+    if mod is None:
+        return {"ok": False, "message": "本机未安装 %s 驱动，请先执行：%s" % (DB_KINDS[kind]["label"], DB_INSTALL.get(kind, ""))}
+    probe = "SELECT 1 FROM DUAL" if kind in ("oracle", "dameng") else "SELECT 1"
+    try:
+        if DB_KINDS[kind]["mode"] == "doc":
+            _db_mongo(cfg, "", 1)
+        else:
+            _db_sql_exec(cfg, probe, 1)
+        return {"ok": True, "driver": name, "ms": int((time.time() - t0) * 1000),
+                "message": "连接成功：%s（驱动 %s）" % (DB_KINDS[kind]["label"], name)}
+    except Exception as e:
+        return {"ok": False, "message": "%s: %s" % (type(e).__name__, e)}
+
+
+def db_tables(p):
+    cfg, limit = _db_prepare(p)
+    kind = cfg["kind"]
+    if DB_KINDS[kind]["mode"] == "doc":
+        name, mod = _db_driver(kind)
+        if mod is None:
+            raise ValueError("本机未安装 MongoDB 驱动，请先执行：pip install pymongo")
+        kw = {"host": cfg["host"], "port": cfg["port"] or 27017, "serverSelectionTimeoutMS": 4000}
+        if cfg["user"]:
+            kw["username"] = cfg["user"]
+            kw["password"] = cfg["password"]
+        client = mod.MongoClient(**kw)
+        try:
+            return {"tables": client[cfg["database"] or "test"].list_collection_names()}
+        finally:
+            client.close()
+    if kind == "sqlite":
+        sql = "SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    elif kind == "duckdb":
+        sql = "SELECT table_name FROM information_schema.tables WHERE table_schema='main' ORDER BY table_name"
+    elif kind == "mysql":
+        sql = "SHOW TABLES"
+    elif kind == "postgresql":
+        sql = "SELECT table_name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema') ORDER BY table_name"
+    elif kind == "sqlserver":
+        sql = "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES ORDER BY TABLE_NAME"
+    elif kind in ("oracle", "dameng"):
+        sql = "SELECT table_name FROM user_tables ORDER BY table_name"
+    else:
+        sql = "SHOW TABLES"
+    res = _db_sql_exec(cfg, sql, 100000)
+    tables = [str(r[0]) for r in res["rows"] if r and r[0] is not None]
+    return {"tables": tables}
+
+
+def db_query(p):
+    cfg, limit = _db_prepare(p)
+    sql = str(p.get("sql") or "")
+    t0 = time.time()
+    if DB_KINDS[cfg["kind"]]["mode"] == "doc":
+        res = _db_mongo(cfg, sql, limit)
+    else:
+        res = _db_sql_exec(cfg, _db_norm_sql(sql), limit)
+    rows = res["rows"]
+    return {"headers": res["headers"], "rows": rows, "count": len(rows),
+            "truncated": len(rows) >= limit, "ms": int((time.time() - t0) * 1000)}
+
+
+
+SERVICE = "rescrub-light-backend"
+VERSION = "1.2"
+
+INDEX_HTML = """<!DOCTYPE html>
+<html lang="zh-CN"><meta charset="utf-8"><title>ReScrub-light · 本地数据增强服务</title>
+<body style="font-family:'Microsoft YaHei',sans-serif;max-width:720px;margin:40px auto;line-height:1.8">
+<h2>本地数据增强服务已运行</h2>
+<p>这是「ReScrub-light」的可选后端，仅监听本机地址。回到界面里的
+<b>数据选项卡 → 数据工具 → 数据增强</b>，点「检测本地服务」即可连上。</p>
+<p>可用接口：</p>
+<ul>
+<li>GET&nbsp;&nbsp;<code>/api/health</code></li>
+<li>POST <code>/api/stats</code>、<code>/api/pivot</code>、<code>/api/sort</code>、<code>/api/dedup</code></li>
+<li>POST <code>/api/csv/parse</code>、<code>/api/csv/build</code>、<code>/api/describe</code></li>
+<li>GET&nbsp;&nbsp;<code>/api/logs</code>（服务日志尾部）</li>
+<li>GET&nbsp;&nbsp;<code>/api/db/types</code>（数据库网关）</li>
+<li>POST <code>/api/db/test</code>、<code>/api/db/tables</code>、<code>/api/db/query</code></li>
+</ul>
+<p>停止服务：在启动它的终端里按 Ctrl+C。</p>
+</body></html>"""
+
+
+def r6(x):
+    """保留 6 位小数并去掉多余尾零，避免 JSON 里出现冗长浮点。"""
+    try:
+        return round(float(x), 6) + 0
+    except Exception:
+        return x
+
+
+def to_num(v):
+    if v is None:
+        return None
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    s = str(v).strip().replace(",", "")
+    if s == "":
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def numbers(values):
+    out = []
+    for v in values or []:
+        n = to_num(v)
+        if n is not None:
+            out.append(n)
+    return out
+
+
+# ---------------------------------------------------------------- 统计
+def calc_stats(values):
+    vals = numbers(values)
+    if not vals:
+        return {"count": 0, "sum": 0, "mean": 0, "median": 0, "min": 0, "max": 0,
+                "stdev": 0, "variance": 0, "q1": 0, "q3": 0, "distinct": 0}
+    n = len(vals)
+    if pd is not None and n >= 3:
+        import math
+        s = pd.Series(vals)
+        q1, q3 = s.quantile(0.25), s.quantile(0.75)
+        stdev = s.std(ddof=1) if n >= 2 else 0.0
+        variance = s.var(ddof=1) if n >= 2 else 0.0
+        if not isinstance(stdev, float) or math.isnan(stdev):
+            stdev = 0.0
+        if not isinstance(variance, float) or math.isnan(variance):
+            variance = 0.0
+    else:
+        qs = statistics.quantiles(vals, n=4, method="inclusive") if n >= 2 else [min(vals), max(vals)]
+        q1, q3 = qs[0], qs[2]
+        stdev = statistics.stdev(vals) if n >= 2 else 0.0
+        variance = statistics.variance(vals) if n >= 2 else 0.0
+    return {
+        "count": n,
+        "sum": r6(sum(vals)),
+        "mean": r6(statistics.fmean(vals)),
+        "median": r6(statistics.median(vals)),
+        "min": r6(min(vals)),
+        "max": r6(max(vals)),
+        "stdev": r6(stdev),
+        "variance": r6(variance),
+        "q1": r6(q1),
+        "q3": r6(q3),
+        "distinct": len(set(vals)),
+    }
+
+
+# ---------------------------------------------------------------- 透视
+AGG_NAMES = {"sum": "求和", "count": "计数", "mean": "平均值", "min": "最小值", "max": "最大值"}
+
+
+def calc_pivot(rows, key_col=0, val_col=-1, agg="sum"):
+    rows = rows or []
+    if not rows:
+        return {"headers": ["分组", AGG_NAMES.get(agg, agg)], "rows": []}
+    keys = {}
+    for r in rows:
+        if not r:
+            continue
+        k = r[key_col] if key_col < len(r) else ""
+        if val_col is None:
+            v = 1
+        else:
+            idx = val_col if val_col >= 0 else len(r) + val_col
+            v = r[idx] if 0 <= idx < len(r) else ""
+        keys.setdefault(str(k), []).append(v)
+    out = []
+    for k, vs in keys.items():
+        if agg == "count":
+            res = len(vs)
+        else:
+            ns = numbers(vs)
+            if not ns:
+                res = 0
+            elif agg == "mean":
+                res = statistics.fmean(ns)
+            elif agg == "min":
+                res = min(ns)
+            elif agg == "max":
+                res = max(ns)
+            else:
+                res = sum(ns)
+        out.append([k, r6(res)])
+    out.sort(key=lambda x: x[0])
+    return {"headers": ["分组", AGG_NAMES.get(agg, agg)], "rows": out}
+
+
+# ---------------------------------------------------------------- 排序 / 去重
+def calc_sort(rows, col=0, desc=False, numeric=True):
+    rows = list(rows or [])
+
+    def k(r):
+        v = r[col] if col < len(r) else ""
+        if numeric:
+            n = to_num(v)
+            if n is not None:
+                return (0, n, "")
+            return (1, 0, str(v))
+        return (0, 0, str(v))
+
+    rows.sort(key=k, reverse=bool(desc))
+    return {"rows": rows}
+
+
+def calc_dedup(rows, cols=None):
+    rows = list(rows or [])
+    seen, out = set(), []
+    for r in rows:
+        key = tuple(r[i] if i < len(r) else "" for i in cols) if cols else tuple(r)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(r)
+    return {"rows": out, "removed": len(rows) - len(out)}
+
+
+# ---------------------------------------------------------------- CSV
+def calc_csv_parse(text, delimiter=","):
+    import csv as _csv
+    buf = []
+    for i, line in enumerate(str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")):
+        if i == 0 or line != "":
+            buf.append(line)
+    if not buf:
+        return {"rows": []}
+    reader = _csv.reader(buf, delimiter=delimiter or ",")
+    return {"rows": [list(r) for r in reader]}
+
+
+def calc_csv_build(rows, delimiter=","):
+    import csv as _csv
+    sio = __import__("io").StringIO()
+    w = _csv.writer(sio, delimiter=delimiter or ",", lineterminator="\r\n")
+    for r in rows or []:
+        w.writerow(["" if v is None else v for v in r])
+    return {"text": sio.getvalue()}
+
+
+def calc_describe(rows, header=True):
+    rows = list(rows or [])
+    if not rows:
+        return {"headers": [], "rows": []}
+    body = rows[1:] if header else rows
+    ncol = max((len(r) for r in body), default=0)
+    names = rows[0] if header else ["列%d" % (i + 1) for i in range(ncol)]
+    out = []
+    for c in range(ncol):
+        col = [r[c] if c < len(r) else "" for r in body]
+        s = calc_stats(col)
+        out.append([str(names[c]) if c < len(names) else "列%d" % (c + 1),
+                    s["count"], s["sum"], s["mean"], s["median"], s["min"], s["max"], s["stdev"]])
+    return {"headers": ["列", "计数", "求和", "平均", "中位", "最小", "最大", "标准差"], "rows": out}
+
+
+# ---------------------------------------------------------------- HTTP
+class Handler(BaseHTTPRequestHandler):
+    server_version = "WpsCloneBackend/" + VERSION
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        # BaseHTTPRequestHandler 的兜底消息走调试级，避免刷屏
+        log.debug("HTTP %s", fmt % args)
+
+    def log_request(self, code='-', size='-'):
+        # 每个响应记一条访问日志：客户端 · 方法 · 路径 · 状态码
+        try:
+            log.info("%s %s %s → %s", self.client_address[0], self.command, self.path, code)
+        except Exception:  # pragma: no cover
+            pass
+
+    def log_error(self, fmt, *args):
+        log.warning("HTTP %s", fmt % args)
+
+    def _cors(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Private-Network", "true")
+
+    def _json(self, obj, code=200):
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self._cors()
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _html(self, html):
+        data = html.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self._cors()
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _body(self):
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        raw = self.rfile.read(n) if n > 0 else b""
+        if not raw:
+            return {}
+        try:
+            obj = json.loads(raw.decode("utf-8"))
+            return obj if isinstance(obj, dict) else {}
+        except Exception:
+            return {}
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self._cors()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path == "/api/health":
+            self._json({
+                "ok": True, "service": SERVICE, "version": VERSION,
+                "python": sys.version.split()[0],
+                "pandas": pd is not None,
+                "pandas_version": getattr(pd, "__version__", "") if pd is not None else "",
+                "features": ["stats", "pivot", "sort", "dedup", "csv", "describe", "db", "log"],
+                "db_kinds": [k for k in DB_KINDS],
+                "log": {"file": LOG_FILE, "level": LOG_LEVEL, "buffer": len(LOG_BUF)},
+            })
+        elif path == "/api/logs":
+            n = _log_lines_arg(self.path)
+            self._json({"ok": True, "file": LOG_FILE, "level": LOG_LEVEL,
+                        "total": len(LOG_BUF), "lines": _log_tail(n)})
+        elif path == "/api/db/types":
+            self._json({"ok": True, "kinds": db_drivers_info(), "install": DB_INSTALL})
+        elif path in ("/", "/index.html"):
+            self._html(INDEX_HTML)
+        else:
+            self._json({"ok": False, "error": "未知路径 " + path}, 404)
+
+    def do_POST(self):
+        t0 = time.time()
+        path = urlparse(self.path).path
+        p = self._body()
+        try:
+            if path == "/api/stats":
+                self._json({"ok": True, "stats": calc_stats(p.get("values") or [])})
+            elif path == "/api/pivot":
+                self._json({"ok": True, **calc_pivot(p.get("rows") or [], int(p.get("keyCol", 0)),
+                                                     p.get("valCol", -1), str(p.get("agg", "sum")))})
+            elif path == "/api/sort":
+                self._json({"ok": True, **calc_sort(p.get("rows") or [], int(p.get("col", 0)),
+                                                    bool(p.get("desc", False)), bool(p.get("numeric", True)))})
+            elif path == "/api/dedup":
+                self._json({"ok": True, **calc_dedup(p.get("rows") or [], p.get("cols"))})
+            elif path == "/api/csv/parse":
+                self._json({"ok": True, **calc_csv_parse(p.get("text"), str(p.get("delimiter", ",")))})
+            elif path == "/api/csv/build":
+                self._json({"ok": True, **calc_csv_build(p.get("rows") or [], str(p.get("delimiter", ",")))})
+            elif path == "/api/describe":
+                self._json({"ok": True, **calc_describe(p.get("rows") or [], bool(p.get("header", True)))})
+            elif path == "/api/db/test":
+                self._json({"ok": True, **db_test(p)})
+            elif path == "/api/db/tables":
+                self._json({"ok": True, **db_tables(p)})
+            elif path == "/api/db/query":
+                self._json({"ok": True, **db_query(p)})
+            else:
+                self._json({"ok": False, "error": "未知接口 " + path}, 404)
+        except Exception as e:  # 任何计算异常都返回可读错误，不让服务崩掉
+            log.exception("接口 %s 处理失败", path)
+            self._json({"ok": False, "error": "%s: %s" % (type(e).__name__, e)}, 400)
+        finally:
+            log.debug("POST %s 用时 %d ms", path, int((time.time() - t0) * 1000))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="ReScrub-light · 本地数据增强服务")
+    ap.add_argument("--host", default="127.0.0.1", help="监听地址，默认 127.0.0.1（仅本机）")
+    ap.add_argument("--port", type=int, default=8765, help="监听端口，默认 8765")
+    ap.add_argument("--log-level", default="INFO",
+                    help="日志级别：DEBUG / INFO / WARNING / ERROR，默认 INFO")
+    ap.add_argument("--log-file", default=os.path.join(LOG_DIR, "server.log"),
+                    help="日志文件路径，默认 server/logs/server.log")
+    ap.add_argument("--no-log-file", action="store_true", help="只输出到控制台，不写日志文件")
+    args = ap.parse_args(argv)
+
+    setup_logging(args.log_level, None if args.no_log_file else args.log_file)
+    try:
+        srv = ThreadingHTTPServer((args.host, args.port), Handler)
+    except OSError as e:
+        log.error("无法监听 %s:%d（%s）；若端口被占用可改用 --port 指定其它端口", args.host, args.port, e)
+        return 2
+    log.info("=" * 62)
+    log.info("ReScrub-light · 本地数据增强服务已启动")
+    log.info("  接口地址 : http://%s:%d", args.host, args.port)
+    log.info("  健康检查 : http://%s:%d/api/health", args.host, args.port)
+    log.info("  日志文件 : %s", LOG_FILE or "（未启用，仅控制台）")
+    log.info("  日志级别 : %s", LOG_LEVEL)
+    log.info("  Python   : %s", sys.version.split()[0])
+    log.info("  pandas   : %s", "可用（统计/透视将由 pandas 计算）" if pd is not None else "未安装（使用标准库实现，功能一致）")
+    log.info("  停止服务 : 在本终端按 Ctrl+C")
+    log.info("=" * 62)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        log.info("服务已停止。")
+    finally:
+        srv.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    main()

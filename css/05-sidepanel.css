@@ -1,0 +1,79 @@
+/* ===========================================================================
+ * 05-sidepanel.css —— 右侧任务窗格（侧边栏）样式
+ * ---------------------------------------------------------------------------
+ *   1. 窗格骨架 .sidepanel / 头部 .sp-head / 页签 .sp-tabs / 内容 .sp-body
+ *   2. 「记录」面板：状态条 .rec-bar、步骤列表 .rec-list、底部工具条 .rec-foot
+ *   3. 「格式」面板：分组标题 .sp-sec、行 .sp-row、下拉 .sp-sel、工具按钮 .sp-tool
+ *   4. 「信息」面板：信息卡 .sp-card、键值行 .sp-kv
+ *   5. 顶栏「开始记录」按钮 .recbtn（记录中加 .on）
+ *   窗格收起：给 .sheet-area 加类 .pane-off 即可整块隐藏。
+ *   窗格宽度：由 js/14-sidepanel.js 写行内 width，默认 302px。
+ * =========================================================================== */
+/* ==================== 窗格骨架 ==================== */
+.sidepanel{position:relative;flex:0 0 auto;width:302px;min-width:0;display:flex;flex-direction:column;background:#fff;border-left:1px solid var(--line)}
+.sheet-area.pane-off .sidepanel{display:none}
+.sp-resize{position:absolute;left:-3px;top:0;bottom:0;width:7px;cursor:col-resize;z-index:9}
+.sp-resize:hover{background:linear-gradient(90deg,rgba(12,167,109,.16),transparent 80%)}
+.sp-head{flex:0 0 30px;display:flex;align-items:center;gap:6px;padding:0 6px 0 10px;background:linear-gradient(180deg,#fbfcff,#f1f4f9);border-bottom:1px solid var(--line-2);font-size:12px;font-weight:700;color:#22303f}
+.sp-head .sp-ic{display:inline-flex;align-items:center;color:var(--brand);flex:0 0 auto}
+.sp-head .sp-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sp-x{width:22px;height:22px;display:flex;align-items:center;justify-content:center;flex:0 0 auto;border:0;border-radius:5px;background:transparent;color:#6b7583;padding:0}
+.sp-x:hover{background:#fdeceb;color:var(--red)}
+.sp-tabs{flex:0 0 31px;display:flex;align-items:center;gap:2px;padding:0 8px;background:#fff;border-bottom:1px solid var(--line-2)}
+.sp-tab{height:24px;padding:0 12px;flex:0 0 auto;border:1px solid transparent;border-radius:5px;background:transparent;font-size:12px;color:#4a5462;transition:background .12s,color .12s}
+.sp-tab:hover{background:var(--hover);color:var(--brand-d)}
+.sp-tab.on{background:var(--brand-l);border-color:#c4dcfb;color:var(--brand-d);font-weight:700}
+.sp-body{flex:1 1 auto;min-height:0;overflow:auto;padding:9px 10px 12px;font-size:12px;color:#333c48}
+.sp-pane{display:none}
+.sp-pane.on{display:block}
+/* ==================== 「记录」面板 ==================== */
+.rec-bar{display:flex;align-items:center;gap:7px;padding:7px 9px;margin-bottom:8px;border:1px solid var(--line-2);border-radius:8px;background:#fafcff}
+.rec-hint{padding:1px 9px 8px;font-size:11px;line-height:1.65;color:var(--txt-3)}
+.rec-led{width:8px;height:8px;flex:0 0 auto;border-radius:50%;background:#c8cfd9}
+.rec-led.on{background:var(--red);box-shadow:0 0 0 3px rgba(214,58,47,.16);animation:recPulse 1.2s infinite}
+@keyframes recPulse{0%,100%{opacity:1}50%{opacity:.4}}
+.rec-state{font-weight:600;color:#2b3542}
+.rec-count{margin-left:auto;font-family:var(--mono);font-size:11.5px;color:var(--txt-3)}
+.rec-list{max-height:44vh;min-height:126px;overflow:auto;padding:3px;border:1px solid var(--line-2);border-radius:8px;background:#fff}
+.rec-item{display:flex;align-items:flex-start;gap:6px;padding:4px 6px;border-bottom:1px dashed var(--line-2);line-height:1.5}
+.rec-item:last-child{border-bottom:0}
+.rec-item .no{flex:0 0 auto;min-width:18px;font-family:var(--mono);font-size:11px;color:var(--txt-3)}
+.rec-item .tm{flex:0 0 auto;min-width:52px;font-family:var(--mono);font-size:11px;color:#93a0ad}
+.rec-tag{flex:0 0 auto;height:16px;line-height:16px;padding:0 5px;border-radius:4px;background:#eef2f7;color:#5b6675;font-size:10.5px}
+.rec-tag.t-cmd{background:#e8f5ee;color:#0e7a48}
+.rec-tag.t-input{background:#eaf1ff;color:#2e5cb8}
+.rec-tag.t-undo{background:#fdf1e6;color:#a86a1c}
+.rec-tag.t-redo{background:#fdf1e6;color:#a86a1c}
+.rec-item .tx{flex:1 1 auto;min-width:0;word-break:break-all}
+.rec-del{flex:0 0 auto;width:16px;height:16px;margin-top:1px;padding:0;border:0;border-radius:4px;background:transparent;color:#b3bdc9;font-size:14px;line-height:14px;text-align:center;cursor:pointer;opacity:.5;transition:opacity .12s,background .12s,color .12s}
+.rec-item:hover .rec-del{opacity:1}
+.rec-del:hover{background:#fde8e6;color:#d63a2f}
+.rec-del:active{background:#f9d5d1}
+.rec-foot{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.sp-btn{height:26px;padding:0 11px;border-radius:6px;border:1px solid var(--line-3);background:linear-gradient(180deg,#fff,#f4f7fb);font-size:12px;color:#33404f;transition:filter .12s,box-shadow .12s}
+.sp-btn:hover{filter:brightness(.98);box-shadow:0 1px 3px rgba(24,42,70,.12)}
+.sp-btn.pri{background:linear-gradient(180deg,#e4554a,#d63a2f);border-color:#c03328;color:#fff;font-weight:600}
+.sp-empty{padding:16px 12px;text-align:center;font-size:11.5px;line-height:1.8;color:var(--txt-3)}
+/* ==================== 「格式」面板 ==================== */
+.sp-sec{margin:10px 0 6px;font-size:11.5px;font-weight:700;letter-spacing:.2px;color:var(--brand-d)}
+.sp-sec:first-child{margin-top:0}
+.sp-row{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-bottom:7px}
+.sp-lab{flex:0 0 auto;width:52px;font-size:11.5px;color:var(--txt-2)}
+.sp-sel{height:26px;min-width:0;padding:0 6px;border:1px solid var(--line-3);border-radius:6px;background:#fff;font-size:12px;outline:0}
+.sp-sel:focus{border-color:#9adcc0;box-shadow:0 0 0 3px rgba(12,167,109,.14)}
+.sp-tool{width:28px;height:26px;display:inline-flex;align-items:center;justify-content:center;padding:0;border:1px solid var(--line-3);border-radius:6px;background:linear-gradient(180deg,#fff,#f6f8fb);color:#3b4553}
+.sp-tool:hover{border-color:#bcd8f7;background:var(--hover);color:var(--brand-d)}
+.sp-tool.on{background:var(--brand-l);border-color:#bfe6d6;color:var(--brand-d);font-weight:700}
+.sp-gap{width:1px;height:18px;background:var(--line-2);margin:0 3px}
+/* ==================== 「信息」面板 ==================== */
+.sp-card{margin-bottom:8px;padding:4px 9px;border:1px solid var(--line-2);border-radius:8px;background:#fafcff}
+.sp-kv{display:flex;align-items:center;gap:8px;padding:3px 0;border-bottom:1px dashed var(--line-2);font-size:11.5px}
+.sp-kv:last-child{border-bottom:0}
+.sp-kv>span{flex:0 0 auto;min-width:74px;color:var(--txt-2)}
+.sp-kv>b{flex:1 1 auto;min-width:0;text-align:right;font-family:var(--mono);font-weight:600;color:#22303f;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* ==================== 顶栏「开始记录」按钮 ==================== */
+.recbtn{display:inline-flex;align-items:center;gap:6px;height:27px;padding:0 12px;margin:0 4px;flex:0 0 auto;border-radius:14px;border:1px solid var(--line-3);background:linear-gradient(180deg,#fff,#f4f7fb);color:#3b4655;font-size:12px;font-weight:600;transition:box-shadow .15s,filter .15s}
+.recbtn:hover{box-shadow:0 2px 8px rgba(24,42,70,.14);filter:brightness(.98)}
+.recbtn .rd{width:8px;height:8px;flex:0 0 auto;border-radius:50%;background:#c3cbd6}
+.recbtn.on{border-color:#eab7b2;background:linear-gradient(180deg,#fff5f4,#ffe3e0);color:#b8332a}
+.recbtn.on .rd{background:var(--red);box-shadow:0 0 0 3px rgba(214,58,47,.18);animation:recPulse 1.2s infinite}

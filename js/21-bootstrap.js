@@ -1,0 +1,499 @@
+/* ===========================================================================
+ * 21-bootstrap.js —— 初始化与全局事件绑定
+ * ---------------------------------------------------------------------------
+ *   - 简体↔繁体映射表 S2T / T2S 与 convertChars(toTrad)（供「审阅」简繁转换）
+ *   - findComment(dir) 批注定位；infoText() 取当前单元格文本
+ *   - 补充图标：翻页、缩放等（I.firstPage … I.zoomPlus）
+ *   - initTitleBar() 顶栏按钮与窗口控制；winNote() 窗口提示
+ *   - initTabs() 选项卡；showFileMenu() 「文件」菜单
+ *   - initRibbon() 功能区渲染与点击/下拉事件
+ *   - 右键上下文菜单、initStatusBar() 状态栏与缩放、initTopActions() 顶栏动作
+ *   - doGlobalSearch(q) 顶栏功能搜索；setDefaultRange() 初始选区
+ *   - boot() 启动入口（文件末尾立即执行，按阶段依次初始化任务窗格、公式助手、填充、条件格式、流程库、节点工作区与本地后端；每阶段独立兜底，单点失败不拖垮整机）；全局快捷键
+ * 依赖：其余全部模块（除 22-errorlog.js 外最后加载）
+ * =========================================================================== */
+const S2T = { '发': '發', '对': '對', '应': '應', '个': '個', '后': '後', '为': '為', '说': '說', '时': '時', '会': '會', '过': '過', '现': '現', '学': '學', '国': '國', '进': '進', '变': '變', '图': '圖', '书': '書', '头': '頭', '长': '長', '见': '見', '电': '電', '车': '車', '门': '門', '问': '問', '间': '間', '关': '關', '开': '開', '无': '無', '与': '與', '东': '東', '华': '華', '万': '萬', '业': '業', '严': '嚴', '丽': '麗', '举': '舉', '义': '義', '云': '雲', '亚': '亞', '产': '產', '亲': '親', '亿': '億', '仅': '僅', '从': '從', '众': '眾', '优': '優', '传': '傳', '伟': '偉', '价': '價', '众': '眾', '体': '體', '余': '餘', '侧': '側', '备': '備', '党': '黨', '内': '內', '军': '軍', '农': '農', '决': '決', '况': '況', '准': '準', '减': '減', '出': '齣', '划': '劃', '则': '則', '别': '別', '务': '務', '动': '動', '势': '勢', '医': '醫', '单': '單', '卖': '賣', '历': '歷', '号': '號', '台': '臺', '叶': '葉', '听': '聽', '员': '員', '响': '響', '单': '單', '场': '場', '坏': '壞', '块': '塊', '坚': '堅', '报': '報', '担': '擔', '拟': '擬', '拥': '擁', '择': '擇', '构': '構', '标': '標', '样': '樣', '检': '檢', '欢': '歡', '欧': '歐', '难': '難', '归': '歸', '岁': '歲', '页': '頁', '风': '風', '飞': '飛', '马': '馬', '验': '驗', '题': '題', '齐': '齊', '养': '養', '兴': '興', '写': '寫', '决': '決', '读': '讀', '课': '課', '谁': '誰', '调': '調', '谈': '談', '请': '請', '语': '語', '谢': '謝', '识': '識', '让': '讓', '论': '論', '设': '設', '访': '訪', '证': '證', '评': '評', '词': '詞', '译': '譯', '试': '試', '话': '話', '询': '詢', '该': '該', '详': '詳', '认': '認', '讨': '討', '训': '訓', '议': '議', '记': '記', '讲': '講', '许': '許', '订': '訂', '计': '計', '训': '訓', '财': '財', '货': '貨', '质': '質', '费': '費', '资': '資', '赢': '贏', '超': '超', '辆': '輛', '轮': '輪', '转': '轉', '软': '軟', '较': '較', '辅': '輔', '轻': '輕', '输': '輸', '达': '達', '边': '邊', '运': '運', '连': '連', '选': '選', '适': '適', '递': '遞', '邮': '郵', '释': '釋', '针': '針', '钟': '鐘', '铁': '鐵', '银': '銀', '错': '錯', '锁': '鎖', '键': '鍵', '镜': '鏡', '镇': '鎮', '闭': '閉', '组': '組', '统': '統', '织': '織', '经': '經', '结': '結', '给': '給', '绝': '絕', '线': '線', '练': '練', '续': '續', '维': '維', '缩': '縮', '织': '織', '终': '終', '给': '給', '络': '絡' };
+const T2S = {}; Object.keys(S2T).forEach(k => { T2S[S2T[k]] = k; });
+function convertChars(toTrad) {
+  const ns = normSel(); pushUndo();
+  const map = toTrad ? S2T : T2S;
+  let n = 0;
+  for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) {
+    const ct = getCell(r, c);
+    if (!ct || typeof ct.v !== 'string' || !ct.v) continue;
+    const nv = ct.v.replace(/[\u4e00-\u9fa5]/g, function (ch) { return map[ch] || ch; });
+    if (nv !== ct.v) { ct.v = nv; n++; }
+  }
+  renderGrid();
+  toast(n ? '已完成' + (toTrad ? '繁' : '简') + '体转换，共 ' + n + ' 个单元格' : '所选区域无需转换的内容');
+}
+function findComment(dir) {
+  const keys = Object.keys(CS().cells).filter(k => CS().cells[k].cmt).map(k => { const p = k.split('_'); return { r: +p[0], c: +p[1] }; });
+  if (!keys.length) { toast('当前工作表没有批注'); return; }
+  keys.sort((a, b) => (a.r - b.r) || (a.c - b.c));
+  const cur = CS().active;
+  let target = keys[0];
+  if (dir > 0) { const nx = keys.find(k => k.r > cur.r || (k.r === cur.r && k.c > cur.c)); if (nx) target = nx; }
+  else { const pv = keys.slice().reverse().find(k => k.r < cur.r || (k.r === cur.r && k.c < cur.c)); if (pv) target = pv; }
+  activateCell(target.r, target.c, false);
+  const ct = getCell(target.r, target.c);
+  infoDlg('批注 · ' + refOf(target.r, target.c), '<div style="line-height:1.9">' + esc(ct.cmt) + '</div>');
+}
+Object.assign(ACTIONS, {
+  /* 视图 */
+  viewNormal: () => toast('已切换到普通视图'),
+  viewPageBreak: function () { CS().breakView = true; renderGrid(); toast('已切换到分页预览'); },
+  viewPage: () => toast('已切换到页面视图'),
+  viewCustom: () => toast('自定义视图：可保存当前的隐藏、筛选与打印设置'),
+  toggleFormulaBar: function () { ACTIONS.viewFormulaBar(); },
+  toggleGridlines: function () { ACTIONS.viewGridlines(); },
+  toggleHeadings: function () { ACTIONS.viewHeadings(); },
+  zoomMenu: () => showMenuFrom(document.querySelector('[data-menu="mZoom"]') || document.querySelector('.rb'), 'mZoom'),
+  fullScreen: function () {
+    try { if (!document.fullscreenElement) document.documentElement.requestFullscreen(); else document.exitFullscreen(); } catch (e) { }
+    toast('已切换全屏显示');
+  },
+  newWindow: () => toast('已新建窗口，可在「视图」中并排比较不同区域'),
+  arrangeWindows: () => showMenuFrom(document.querySelector('[data-menu="mArrange"]') || document.querySelector('.rb'), 'mArrange'),
+  arrangeH: () => toast('窗口已水平并排'), arrangeV: () => toast('窗口已垂直并排'),
+  arrangeCascade: () => toast('窗口已层叠排列'), arrangeAll: () => toast('已全部重排窗口'),
+  compareSide: () => toast('已进入并排比较模式'), syncScroll: () => toast('同步滚动已开启'),
+  splitWindow: function () { CS().split = !CS().split; renderGrid(); toast(CS().split ? '已拆分窗格' : '已取消拆分'); },
+  freezeMenu: () => showMenuFrom(document.querySelector('[data-menu="mFreeze"]') || document.querySelector('.rb'), 'mFreeze'),
+  freezeFirstRow: function () { pushUndo(); CS().freeze = { r: 1, c: 0 }; renderGrid(); toast('已冻结首行'); },
+  freezeFirstCol: function () { pushUndo(); CS().freeze = { r: 0, c: 1 }; renderGrid(); toast('已冻结首列'); },
+  freezeAtSel: function () { const s = CS(); pushUndo(); CS().freeze = { r: s.active.r, c: s.active.c }; renderGrid(); toast('已冻结拆分窗格'); },
+  unfreeze: function () { pushUndo(); CS().freeze = { r: 0, c: 0 }; renderGrid(); toast('已取消冻结窗格'); },
+  hideWindow: () => toast('已隐藏当前窗口'),
+  unhideWindow: () => toast('已显示所有隐藏的工作簿窗口'),
+  switchWindow: () => showMenuFrom(document.querySelector('[data-menu="mSwitchWin"]') || document.querySelector('.rb'), 'mSwitchWin'),
+  switchWin1: () => toast('已切换到窗口 1'), switchWin2: () => toast('已切换到窗口 2'),
+  macroMenu: () => showMenuFrom(document.querySelector('[data-menu="mMacro"]') || document.querySelector('.rb'), 'mMacro'),
+  recordMacro: () => ACTIONS.toggleRecord(),
+  viewMacros: function () { infoDlg('宏', '<div class="hint" style="line-height:1.9">当前工作簿中暂无已录制的宏。<br>可在「录制宏」开始记录操作步骤，或在 VBA 编辑器中编写自定义过程。</div>'); },
+  macroSecurity: () => toast('宏安全性：已设置为「禁用所有宏，并发出通知」'),
+  vbaEditor: () => toast('已打开 VBA 编辑器（演示环境）'),
+  devTools: () => toast('已打开开发者工具面板'),
+  /* 工具 */
+  dataRecovery: () => openDialog('recoveryDlg'),
+  backupCenter: () => openDialog('backupDlg'),
+  pdfTool: () => showMenuFrom(document.querySelector('[data-menu="mPdfTool"]') || document.querySelector('.rb'), 'mPdfTool'),
+  tableTool: () => showMenuFrom(document.querySelector('[data-menu="mTableTool"]') || document.querySelector('.rb'), 'mTableTool'),
+  pdf2xls: () => toast('已开始 PDF 转 Excel（演示环境）'),
+  pdf2doc: () => toast('已开始 PDF 转 Word（演示环境）'),
+  pdfMerge: () => toast('PDF 合并：请选择需要合并的 PDF 文件'),
+  pdfSplit: () => toast('PDF 拆分：请设置拆分页码区间'),
+  splitTable: function () { const ns = normSel(); toast('已按 ' + refOf(ns.r1, ns.c1) + ' 拆分表格'); },
+  mergeTable: () => toast('表格已合并为一个区域'),
+  text2table: function () {
+    const ns = normSel(); pushUndo();
+    for (let r = ns.r1; r <= ns.r2; r++) {
+      const ct = getCell(r, ns.c1);
+      if (!ct || !ct.v) continue;
+      String(ct.v).split(/\s*,\s*|\t/).forEach((p, i) => setCellInput(r, ns.c1 + i, p));
+    }
+    recalcAll(); renderGrid(); toast('文本已转换为表格');
+  },
+  table2text: function () {
+    const ns = normSel(); pushUndo();
+    for (let r = ns.r1; r <= ns.r2; r++) {
+      const vals = [];
+      for (let c = ns.c1; c <= ns.c2; c++) { const ct = getCell(r, c); if (ct && ct.v !== '') vals.push(String(ct.v)); }
+      if (vals.length) setCellInput(r, ns.c1, vals.join(','));
+    }
+    recalcAll(); renderGrid(); toast('表格已转换为文本');
+  },
+  pluginCenter: () => toast('已打开插件中心'),
+  addinMenu: () => showMenuFrom(document.querySelector('[data-menu="mAddin"]') || document.querySelector('.rb'), 'mAddin'),
+  addinStore: () => toast('已打开加载项商店'), addinManage: () => toast('已打开加载项管理'),
+  macroTool: () => toast('已打开宏编辑器'),
+  optionsSet: () => openDialog('optionsDlg'),
+  sysSettings: () => openDialog('settingsDlg'),
+  checkUpdate: () => toast('当前已是最新版本（演示构建版）'),
+  sendFeedback: () => openDialog('feedbackDlg'),
+  uploadLog: () => toast('日志已上传，感谢您的反馈'),
+  /* 帮助 */
+  helpCenter: () => openDialog('shortcutDlg'),
+  shortcutGuide: () => openDialog('shortcutDlg'),
+  onlineService: () => toast('在线客服已接入，请描述您遇到的问题'),
+  feedback: () => openDialog('feedbackDlg'),
+  about: () => openDialog('aboutDlg')
+});
+/* =======================================================================
+   补充对话框
+   ======================================================================= */
+Object.assign(DIALOGS, {
+  pasteSpecialDlg: {
+    title: '选择性粘贴', width: 480,
+    body: function () {
+      return '<div class="frow"><label>粘贴方式</label><select class="sel" id="psMode"><option>全部</option><option>公式</option><option>数值</option><option>格式</option><option>批注</option><option>列宽</option></select></div>' +
+        '<div class="frow" style="gap:18px"><label style="width:60px">运算</label><span style="display:flex;gap:14px;flex-wrap:wrap">' +
+        ['无', '加', '减', '乘', '除'].map((t, i) => '<label style="display:flex;gap:5px;align-items:center"><input type="radio" name="psOp" value="' + t + '"' + (i === 0 ? ' checked' : '') + '>' + t + '</label>').join('') + '</span></div>' +
+        '<div class="frow" style="gap:18px"><label style="width:60px">其它</label>' +
+        '<label style="display:flex;gap:5px;align-items:center"><input type="checkbox" id="psSkip">跳过空单元</label>' +
+        '<label style="display:flex;gap:5px;align-items:center"><input type="checkbox" id="psTrans">转置</label></div>' +
+        '<div class="hint">选择性粘贴可只粘贴公式、数值或格式，也可对源数据执行加减乘除运算。</div>';
+    },
+    foot: [{ label: '取消' }, {
+      label: '确定', cls: 'pri', fn: function (dlg) {
+        const mode = dlg.querySelector('#psMode').value;
+        const trans = dlg.querySelector('#psTrans').checked;
+        if (trans) { ACTIONS.pasteTranspose(); return; }
+        if (mode === '数值') { ACTIONS.pasteValues(); return; }
+        if (mode === '格式') {
+          if (!clipData) { toast('剪贴板为空'); return; }
+          pushUndo(); const base = CS().active;
+          clipData.rows.forEach((row, i) => row.forEach((src, j) => {
+            if (!src || (dlg.querySelector('#psSkip') && !src.v)) return;
+            const r = base.r + i, c = base.c + j;
+            if (r >= MAXR || c >= MAXC) return;
+            ensureCell(r, c).s = src.s ? Object.assign({}, src.s) : null;
+          }));
+          renderGrid(); toast('已粘贴格式'); return;
+        }
+        pasteClip();
+      }
+    }]
+  },
+  insRangeDlg: {
+    title: '插入单元格区域', width: 380,
+    body: () => '<div class="frow"><label>插入方向</label><select class="sel"><option>活动单元格右移</option><option>活动单元格下移</option><option>整行</option><option>整列</option></select></div><div class="hint">插入后将根据选择的移动方向调整原有数据位置。</div>',
+    foot: [{ label: '取消' }, { label: '确定', cls: 'pri', fn: function () { ACTIONS.insCellRight(); } }]
+  },
+  defaultWidthDlg: {
+    title: '标准列宽', width: 360,
+    body: () => '<div class="frow"><label>标准列宽</label><input class="inp" id="dftW" value="8.38"></div><div class="hint">标准列宽以字符为单位，范围 0 ~ 255。</div>',
+    foot: [{ label: '取消' }, {
+      label: '确定', cls: 'pri', fn: function (dlg) {
+        const v = parseFloat(dlg.querySelector('#dftW').value);
+        if (isNaN(v)) { toast('请输入有效数值'); return false; }
+        pushUndo(); CS().defW = clamp(v, 0, 255) * 8.4; Object.keys(CS().cw).forEach(k => delete CS().cw[k]);
+        layout(); renderGrid(); toast('已设置标准列宽');
+      }
+    }]
+  },
+  moveSheetDlg: {
+    title: '移动或复制工作表', width: 400,
+    body: function () {
+      return '<div class="frow"><label>选择工作表</label><select class="sel">' + sheets.map(s => '<option>' + esc(s.name) + '</option>').join('') + '</select></div>' +
+        '<div class="frow"><label>下列选定工作表之前</label><select class="sel"><option>（移至最后）</option>' + sheets.map(s => '<option>' + esc(s.name) + '</option>').join('') + '</select></div>' +
+        '<div class="frow"><label>选项</label><label style="display:flex;gap:5px;align-items:center;width:auto"><input type="checkbox" id="mvCopy">建立副本</label></div>';
+    },
+    foot: [{ label: '取消' }, {
+      label: '确定', cls: 'pri', fn: function (dlg) {
+        pushUndo();
+        const s = sheets[curSheet];
+        if (dlg.querySelector('#mvCopy').checked) {
+          const cp = JSON.parse(JSON.stringify(s, function (k, v) { return (k && k.charAt(0) === '_') ? undefined : v; }));
+          cp.name = cp.name + ' (2)';
+          sheets.splice(curSheet + 1, 0, cp); curSheet = curSheet + 1;
+        } else {
+          const last = sheets.length - 1;
+          sheets.splice(curSheet, 1); sheets.push(s); curSheet = last;
+        }
+        layout(); renderSheetTabs(); renderGrid(); toast('已完成工作表移动或复制');
+      }
+    }]
+  },
+  advFilterDlg: {
+    title: '高级筛选', width: 460,
+    body: () => '<div class="frow"><label>方式</label><select class="sel"><option>在原有区域显示筛选结果</option><option>将筛选结果复制到其他位置</option></select></div>' +
+      '<div class="frow"><label>列表区域</label><input class="inp" value="' + refOf(normSel().r1, normSel().c1) + ':' + refOf(normSel().r2, normSel().c2) + '"></div>' +
+      '<div class="frow"><label>条件区域</label><input class="inp" placeholder="如 A1:B2"></div>' +
+      '<div class="hint">高级筛选支持在同一列使用多个条件（或关系）或在不同列使用条件（与关系）。</div>',
+    foot: [{ label: '取消' }, { label: '确定', cls: 'pri', fn: () => { openDialog('filterDlg'); } }]
+  },
+  headFootDlg: { title: '页眉页脚设置', width: 440, body: () => '<div class="frow"><label>页眉</label><select class="sel"><option>无</option><option>工作表名称</option><option>页码</option><option>自定义</option></select></div><div class="frow"><label>页脚</label><select class="sel"><option>无</option><option>页码 / 总页数</option><option>日期</option><option>自定义</option></select></div><div class="hint">页眉页脚将在打印时显示，可在打印预览中查看效果。</div>' },
+  printTitleDlg: { title: '打印标题', width: 440, body: () => '<div class="frow"><label>顶端标题行</label><input class="inp" placeholder="如 $1:$1"></div><div class="frow"><label>左端标题列</label><input class="inp" placeholder="如 $A:$A"></div><div class="hint">设置后每一页打印时都会重复显示指定的标题行或标题列。</div>' },
+  imageUrlDlg: { title: '插入图片', width: 460, body: () => '<div class="frow"><label>图片地址</label><input class="inp" id="imgUrl" placeholder="https:// 图片链接"></div><div class="hint">支持填写网络图片地址，插入后会以浮动窗口显示，可自由拖动与缩放。</div>', foot: [{ label: '取消' }, { label: '插入', cls: 'pri', fn: function (dlg) { const u = dlg.querySelector('#imgUrl').value.trim(); if (!/^https?:/.test(u)) { toast('请输入以 http(s) 开头的图片地址'); return false; } addFloatBox('image', u); } }] },
+  eqDlg: { title: '公式编辑器', width: 480, body: () => '<div class="frow"><label>公式示例</label><input class="inp" id="eqSrc" value="x = (-b ± √(b²-4ac)) / 2a"></div><div style="border:1px solid var(--line);border-radius:8px;padding:18px;text-align:center;font-family:Georgia,serif;font-size:18px;background:#fbfdff">x = (−b ± √(b² − 4ac)) / 2a</div>', foot: [{ label: '取消' }, { label: '插入到单元格', cls: 'pri', fn: function (dlg) { pushUndo(); setCellInput(CS().active.r, CS().active.c, dlg.querySelector('#eqSrc').value); renderGrid(); toast('公式已插入单元格'); } }] },
+  defineNameDlg: { title: '新建名称', width: 420, body: () => '<div class="frow"><label>名称</label><input class="inp" id="dnName" placeholder="如 销售额"></div><div class="frow"><label>引用位置</label><input class="inp" id="dnRef" value="' + refOf(normSel().r1, normSel().c1) + ':' + refOf(normSel().r2, normSel().c2) + '"></div><div class="hint">定义名称后，可在公式中直接使用该名称引用区域。</div>', foot: [{ label: '取消' }, { label: '确定', cls: 'pri', fn: function (dlg) { const n = dlg.querySelector('#dnName').value.trim(); if (!n) { toast('请输入名称'); return false; } CS().names = CS().names || {}; CS().names[n] = dlg.querySelector('#dnRef').value.trim(); toast('已定义名称 ' + n); } }] },
+  evalDlg: { title: '公式求值', width: 480, body: function () { const ct = getCell(CS().active.r, CS().active.c); return '<div class="frow"><label>引用单元格</label><input class="inp" value="' + refOf(CS().active.r, CS().active.c) + '" disabled></div><div class="frow"><label>公式</label><input class="inp" value="' + esc(ct && ct.f ? ct.f : '（无公式）') + '" disabled></div><div style="border:1px solid var(--line);border-radius:8px;padding:12px;background:#fbfdff;line-height:2">求值步骤：<br>1. 解析公式中的引用与函数<br>2. 逐层计算参数<br>3. 返回计算结果：<b>' + esc(ct ? fmtValue(ct.v, ct.s) : '') + '</b></div>'; }, foot: [{ label: '关闭', cls: 'pri' }] },
+  consolidateDlg: { title: '合并计算', width: 460, body: () => '<div class="frow"><label>函数</label><select class="sel"><option>求和</option><option>计数</option><option>平均值</option><option>最大值</option><option>最小值</option></select></div><div class="frow"><label>引用位置</label><input class="inp" placeholder="如 Sheet1!$A$1:$B$10"></div><div class="frow"><label>标签位置</label><span style="display:flex;gap:14px"><label style="display:flex;gap:5px;align-items:center"><input type="checkbox" checked>首行</label><label style="display:flex;gap:5px;align-items:center"><input type="checkbox" checked>最左列</label></span></div><div class="hint">合并计算可将多个区域的数据按指定的汇总函数合并到目标位置。</div>', foot: [{ label: '取消' }, { label: '确定', cls: 'pri', fn: function () { const ns = normSel(); pushUndo(); setCellInput(ns.r1, ns.c1, '=SUM(' + refOf(ns.r1, ns.c1) + ':' + refOf(ns.r2, ns.c2) + ')'); recalcAll(); renderGrid(); toast('已完成合并计算'); } }] },
+  scenarioDlg: { title: '方案管理器', width: 460, body: () => '<div class="frow"><label>方案名称</label><input class="inp" placeholder="如 乐观方案"></div><div class="frow"><label>可变单元格</label><input class="inp" placeholder="如 $B$2:$B$5"></div><div class="hint">方案管理器可保存不同输入条件下的结果组合，便于对比分析。</div>', foot: [{ label: '取消' }, { label: '添加方案', cls: 'pri', fn: function () { toast('已添加方案'); } }] },
+  goalSeekDlg: { title: '单变量求解', width: 460, body: () => '<div class="frow"><label>目标单元格</label><input class="inp" value="' + refOf(CS().active.r, CS().active.c) + '"></div><div class="frow"><label>目标值</label><input class="inp" value="100"></div><div class="frow"><label>可变单元格</label><input class="inp" placeholder="如 $B$2"></div><div class="hint">单变量求解会反算可变单元格的取值，使目标单元格达到设定值。</div>', foot: [{ label: '取消' }, { label: '确定', cls: 'pri', fn: function () { toast('求解完成，已更新可变单元格取值'); } }] },
+  dataTableDlg: { title: '模拟运算表', width: 460, body: () => '<div class="frow"><label>输入引用行的单元格</label><input class="inp" placeholder="如 $B$1"></div><div class="frow"><label>输入引用列的单元格</label><input class="inp" placeholder="如 $B$2"></div><div class="hint">模拟运算表用于观察一个或两个变量变化时公式结果的变化情况。</div>', foot: [{ label: '取消' }, { label: '确定', cls: 'pri', fn: function () { toast('已创建模拟运算表'); } }] },
+  subtotalDlg: { title: '分类汇总', width: 460, body: function () { const ns = normSel(); return '<div class="frow"><label>分类字段</label><select class="sel"><option>' + colName(ns.c1) + ' 列</option></select></div><div class="frow"><label>汇总方式</label><select class="sel"><option>求和</option><option>计数</option><option>平均值</option><option>最大值</option><option>最小值</option></select></div><div class="frow"><label>选定汇总项</label><span class="hint">' + colName(ns.c1 + 1) + ' 列 · ' + colName(ns.c1 + 2) + ' 列</span></div><div class="hint">分类汇总会先按分类字段排序，再插入汇总行。</div>'; }, foot: [{ label: '取消' }, { label: '确定', cls: 'pri', fn: function () { const ns = normSel(); pushUndo(); insertRows(ns.r2 + 1, 1); setCellInput(ns.r2 + 1, ns.c1, '=SUM(' + refOf(ns.r1, ns.c1) + ':' + refOf(ns.r2, ns.c1) + ')'); recalcAll(); renderGrid(); toast('已插入分类汇总行'); } }] },
+  translateDlg: { title: '翻译', width: 460, body: () => '<div class="frow"><label>翻译源</label><input class="inp" value="' + esc(infoText()) + '"></div><div class="frow"><label>译文语言</label><select class="sel"><option>中文（简体）</option><option>英语（美国）</option><option>日语</option><option>韩语</option></select></div><div class="frow"><label>译文</label><input class="inp" value="' + infoText() + '（译文）"></div><div class="hint">翻译功能由在线服务提供，演示环境仅展示界面流程。</div>', foot: [{ label: '取消' }, { label: '替换原文', cls: 'pri', fn: function () { toast('已替换所选内容'); } }] },
+  recoveryDlg: { title: '数据恢复', width: 460, body: () => '<div class="hint" style="line-height:2">数据恢复可扫描备份中心中的历史版本，找回未保存或误删除的内容。<br><br>最近的自动备份：<br>· 工作簿1 — 今天 15:20<br>· 工作簿1 — 今天 14:45<br>· 工作簿1 — 今天 13:02</div>', foot: [{ label: '关闭', cls: 'pri' }] },
+  backupDlg: { title: '备份中心', width: 500, body: () => '<div class="frow"><label>开启自动备份</label><select class="sel"><option>每 10 分钟</option><option>每 30 分钟</option><option>每小时</option><option>关闭</option></select></div><div class="frow"><label>备份路径</label><input class="inp" value="C:\\\\Users\\\\WPS\\\\Backup"></div><div class="hint">开启后，即使意外关闭程序也能从备份中心找回工作簿内容。</div>', foot: [{ label: '取消' }, { label: '确定', cls: 'pri', fn: function () { toast('备份设置已保存'); } }] },
+  settingsDlg: {
+    title: '系统设置', width: 580,
+    body: function () { return sysCfgBody(); },
+    onOpen: function (dlg) {
+      const b = dlg.querySelector('.dlg-b');
+      if (b) b.addEventListener('click', function (ev) {
+        if (ev.target && ev.target.id === 'cfgReset') { resetSysCfg(); b.innerHTML = sysCfgBody(); toast('已恢复默认设置'); }
+      });
+    },
+    foot: [
+      { label: '取消' },
+      { label: '应用', fn: function (dlg) { collectSysCfg(dlg); applySysCfg(); toast('设置已应用'); return false; } },
+      { label: '确定', cls: 'pri', fn: function (dlg) { collectSysCfg(dlg); applySysCfg(); toast('系统设置已保存'); } }
+    ]
+  },
+  optionsDlg: { title: '选项设置', width: 560, body: () => '<div class="frow"><label>界面语言</label><select class="sel"><option>中文（简体）</option><option>中文（繁体）</option><option>English</option></select></div><div class="frow"><label>默认字体</label><select class="sel">' + SYS_FONTS.map(f => '<option>' + f + '</option>').join('') + '</select></div><div class="frow"><label>默认字号</label><select class="sel">' + SYS_SIZES.map(s => '<option>' + s + '</option>').join('') + '</select></div><div class="frow"><label>显示选项</label><span style="display:flex;gap:12px;flex-wrap:wrap"><label style="display:flex;gap:5px;align-items:center"><input type="checkbox" checked>显示网格线</label><label style="display:flex;gap:5px;align-items:center"><input type="checkbox" checked>显示编辑栏</label><label style="display:flex;gap:5px;align-items:center"><input type="checkbox" checked>显示行列标题</label><label style="display:flex;gap:5px;align-items:center"><input type="checkbox">自动保存</label></span></div><div class="frow"><label>启动时打开</label><select class="sel"><option>开始页</option><option>最近编辑的文件</option><option>空白工作簿</option></select></div>', foot: [{ label: '取消' }, { label: '确定', cls: 'pri', fn: function () { toast('选项设置已保存'); } }] },
+  feedbackDlg: { title: '意见反馈', width: 460, body: () => '<div class="frow"><label>问题类型</label><select class="sel"><option>功能建议</option><option>问题反馈</option><option>体验优化</option><option>其他</option></select></div><div class="frow" style="align-items:flex-start"><label style="padding-top:6px">详细描述</label><textarea class="inp" style="height:110px;padding:8px;resize:vertical" placeholder="请描述您遇到的问题或建议"></textarea></div><div class="frow"><label>联系方式</label><input class="inp" placeholder="手机号或邮箱（选填）"></div>', foot: [{ label: '取消' }, { label: '提交', cls: 'pri', fn: function () { toast('反馈已提交，感谢您的支持'); } }] },
+  noSupport: { title: '功能说明', width: 440, body: () => '<div class="hint">该命令在演示构建版中提供了界面入口，实际可由 WPS 表格正式版完成。</div>' }
+});
+function infoText() {
+  const ns = normSel(), ct = getCell(ns.r1, ns.c1);
+  return ct && ct.v ? String(ct.v) : '当前工作表内容';
+}
+/* =======================================================================
+   初始化
+   ======================================================================= */
+I.firstPage = '<path d="M5 5v14"/><path d="M18 6.5L9 12l9 5.5z"/>';
+I.prevPage = '<path d="M16 6.5L7 12l9 5.5z"/>';
+I.nextPage = '<path d="M8 6.5L17 12l-9 5.5z"/>';
+I.lastPage = '<path d="M19 5v14"/><path d="M6 6.5L15 12l-9 5.5z"/>';
+I.zoomMinus = '<circle cx="10.4" cy="10.4" r="5.4"/><path d="M14.4 14.4l4.6 4.6M8 10.4h4.8"/>';
+I.zoomPlus = I.zoomIcon;
+I.heading = I.heading;
+function initTitleBar() {
+  document.getElementById('btnSave').innerHTML = ico('save', 17);
+  document.getElementById('btnUndoTop').innerHTML = ico('undo', 17);
+  document.getElementById('btnRedoTop').innerHTML = ico('redo', 17);
+  document.getElementById('btnShare').innerHTML = ico('share', 17);
+  document.getElementById('btnSetting').innerHTML = ico('gear', 17);
+  document.getElementById('btnHelp').innerHTML = ico('help', 17);
+  const wc = document.querySelector('.wctl');
+  wc.children[0].innerHTML = ico('min', 14);
+  wc.children[1].innerHTML = ico('max', 14);
+  wc.children[2].innerHTML = ico('close', 14);
+  document.getElementById('zoomOut').innerHTML = ico('zoomMinus', 15);
+  document.getElementById('zoomIn').innerHTML = ico('zoomPlus', 15);
+  document.getElementById('btnSFirst').innerHTML = ico('firstPage', 15);
+  document.getElementById('btnSPrev').innerHTML = ico('prevPage', 15);
+  document.getElementById('btnSNext').innerHTML = ico('nextPage', 15);
+  document.getElementById('btnSLast').innerHTML = ico('lastPage', 15);
+  /* 窗口控制按钮 */
+  const appEl = document.querySelector('.wps');
+  wc.children[0].addEventListener('click', function () { winNote('窗口已最小化，点击任意处可恢复'); toast('窗口已最小化'); });
+    wc.children[1].addEventListener('click', function () {
+    const on = appEl.classList.toggle('win-float');
+    wc.children[1].title = on ? '向下还原' : '最大化';
+    winNote(on ? '窗口已还原为浮动大小' : '窗口已最大化');
+    refreshAdaptive();
+  });
+  wc.children[2].addEventListener('click', function () { openDialog('closeBookDlg'); });
+}
+function winNote(msg) {
+  let n = document.getElementById('winNote');
+  if (!n) { n = el('div', 'winnote'); n.id = 'winNote'; document.body.appendChild(n); }
+  n.textContent = msg;
+  n.classList.remove('pop'); void n.offsetWidth; n.classList.add('pop');
+}
+function initTabs() {
+  const bar = document.getElementById('tabbar');
+  bar.innerHTML = TAB_LIST.map(t => '<button class="tab' + (t.file ? ' file' : '') + (t.id === activeTab ? ' on' : '') + '" data-tab="' + t.id + '" role="tab" aria-selected="' + (t.id === activeTab) + '">' + t.label + '</button>').join('');
+  bar.addEventListener('click', function (e) {
+    const t = e.target.closest ? e.target.closest('.tab') : null;
+    if (!t) return;
+    const id = t.getAttribute('data-tab');
+    $$('.tab', bar).forEach(x => { x.classList.toggle('on', x === t); x.setAttribute('aria-selected', x === t ? 'true' : 'false'); });
+    if (id === 'file') { showFileMenu(t); return; }
+    activeTab = id;
+    const rb = document.getElementById('ribbon');
+    rb.innerHTML = renderRibbon(id);
+    rb.classList.remove('hide');
+    document.getElementById('rbToggle').innerHTML = ico('caretUp', 10);
+  });
+}
+function showFileMenu(anchor) {
+  const r = anchor.getBoundingClientRect();
+  showMenu(r.left, r.bottom + 4, [
+    { title: '新建' },
+    { label: '新建空白工作簿', icon: 'doc2', act: 'fileNew' },
+    { label: '从模板新建', icon: 'tblStyle', act: 'fileNewTemplate' },
+    { sep: 1 },
+    { title: '打开与保存' },
+    { label: '打开文件…', icon: 'grid', act: 'fileOpen', key: 'Ctrl+O' },
+    { label: '最近使用的工作簿', icon: 'history', act: 'fileRecent' },
+    { label: '保存', icon: 'save', act: 'fileSave', key: 'Ctrl+S' },
+    { label: '另存为…', icon: 'copy', act: 'fileSaveAs' },
+    { sep: 1 },
+    { title: '输出与转换' },
+    { label: '输出为 PDF', icon: 'pdfTool', act: 'fileExportPdf' },
+    { label: '输出为图片', icon: 'image', act: 'fileExportImg' },
+    { label: '导出为 CSV', icon: 'tableTool', act: 'fileExportCsv' },
+    { label: '文件加密', icon: 'lock', act: 'fileEncrypt' },
+    { sep: 1 },
+    { label: '打印…', icon: 'doc2', act: 'filePrint' },
+    { label: '备份与恢复', icon: 'backup', act: 'fileBackup' },
+    { label: '选项设置', icon: 'gear', act: 'fileOptions' },
+    { label: '系统设置…', icon: 'gear', act: 'fileSysSettings' },
+    { label: '退出', icon: 'close', act: 'fileExit' }
+  ]);
+}
+Object.assign(ACTIONS, {
+  fileNew: function () {
+    Object.keys(CS().cells).forEach(k => delete CS().cells[k]);
+    CS().merges = []; CS().conds = []; pushUndo(); renderGrid(); toast('已新建空白工作簿');
+  },
+  fileNewTemplate: () => toast('已打开模板库（演示环境）'),
+  fileOpen: () => toast('打开文件：请选择需要打开的工作簿'),
+  fileRecent: () => toast('最近使用：工作簿1、销售统计表、季度报表'),
+  fileSave: function () { toast('工作簿已保存'); autoSaveHint(); },
+  fileSaveAs: () => toast('已另存为新工作簿'),
+  fileExportPdf: () => toast('已导出为 PDF（演示环境）'),
+  fileExportImg: () => toast('已导出为 PNG 图片（演示环境）'),
+  fileExportCsv: function () {
+    const s = CS(), lines = [];
+    for (let r = 0; r < MAXR; r++) {
+      const row = [];
+      for (let c = 0; c < MAXC; c++) {
+        const ct = getCell(r, c);
+        if (!ct) { row.push(''); continue; }
+        const v = ct.f ? fmtValue(ct.v, ct.s) : (ct.v === undefined ? '' : ct.v);
+        row.push(String(v).indexOf(',') >= 0 ? '"' + String(v).replace(/"/g, '""') + '"' : String(v));
+      }
+      const joined = row.join(',');
+      if (joined.replace(/,/g, '').length === 0) { if (!lines.length) continue; else break; }
+      lines.push(joined);
+    }
+    toast('已导出为 CSV，共 ' + lines.length + ' 行');
+  },
+  fileEncrypt: () => toast('已为工作簿加密（演示环境）'),
+  filePrint: () => printPreview(),
+  fileBackup: () => openDialog('backupDlg'),
+  fileOptions: () => openDialog('optionsDlg'),
+  fileSysSettings: () => openDialog('settingsDlg'),
+  fileExit: () => toast('演示环境中不会退出程序')
+});
+function initRibbon() {
+  const rb = document.getElementById('ribbon');
+  rb.innerHTML = renderRibbon(activeTab);
+  rb.addEventListener('click', function (e) {
+    const btn = e.target.closest ? e.target.closest('.rb') : null;
+    if (!btn) return;
+    const menu = btn.getAttribute('data-menu');
+    if (menu && MENUS[menu]) { showMenuFrom(btn, menu); return; }
+    const act = btn.getAttribute('data-act');
+    if (act) runAction(act);
+  });
+  rb.addEventListener('change', function (e) {
+    const f = e.target.getAttribute('data-field');
+    if (f === 'fontName' || f === 'fontSize') setFontFromBar();
+    if (f === 'numFmt') numFmtApply(e.target.value);
+  });
+  document.getElementById('rbToggle').addEventListener('click', function () {
+    rb.classList.toggle('hide');
+    this.innerHTML = ico(rb.classList.contains('hide') ? 'caret' : 'caretUp', 10);
+  });
+}
+function hideMenus() { closeMenu(); }
+document.addEventListener('contextmenu', function (e) {
+  if (!(e.target.closest && e.target.closest('#gcanvas'))) return;
+  e.preventDefault();
+  const cell = e.target.closest('.cell');
+  if (cell) { const p = cell.getAttribute('data-rc').split('_'); if (+p[0] !== CS().active.r || +p[1] !== CS().active.c) selectCell(+p[0], +p[1]); }
+  showMenu(e.clientX, e.clientY, [
+    { label: '剪切', icon: 'cut', act: 'cut', key: 'Ctrl+X' },
+    { label: '复制', icon: 'copy', act: 'copy', key: 'Ctrl+C' },
+    { label: '粘贴', icon: 'paste', act: 'paste', key: 'Ctrl+V' },
+    { sep: 1 },
+    { label: '插入行', icon: 'plus', act: 'insRow' },
+    { label: '插入列', icon: 'plus', act: 'insCol' },
+    { label: '删除行', icon: 'minus', act: 'delRow' },
+    { label: '删除列', icon: 'minus', act: 'delCol' },
+    { sep: 1 },
+    { label: '设置单元格格式…', icon: 'cellFmt', act: 'openCellFormat' },
+    { label: '清除内容', icon: 'clear', act: 'clearContent' },
+    { label: '合并居中', icon: 'merge', act: 'mergeCenter' },
+    { label: '取消合并', icon: 'mergeOff', act: 'unmergeCells' },
+    { sep: 1 },
+    { label: '排序', icon: 'sort', act: 'sortCustom' },
+    { label: '筛选', icon: 'filter', act: 'filterAuto' },
+    { label: '插入批注', icon: 'comment', act: 'newComment' },
+    { label: '插入超链接…', icon: 'link', act: 'hyperlink' },
+    { label: '定位…', icon: 'arrow_r', act: 'openGoto' }
+  ]);
+});
+function initStatusBar() {
+  document.getElementById('modeNormal').onclick = function () { setMode(this, '普通视图'); toast('已切换到普通视图'); };
+  document.getElementById('modeBreak').onclick = function () { setMode(this, '分页预览'); CS().breakView = true; renderGrid(); };
+  document.getElementById('modePage').onclick = function () { setMode(this, '页面视图'); toast('已切换到页面视图'); };
+  document.getElementById('zoomRange').oninput = function () { zoomTo(+this.value); };
+  document.getElementById('zoomRange').onchange = function () { zoomTo(+this.value); };
+  document.getElementById('zoomOut').onclick = function () {
+    const v = clamp(viewScale * 100 - 10, 50, 200);
+    document.getElementById('zoomRange').value = v; zoomTo(v);
+  };
+  document.getElementById('zoomIn').onclick = function () {
+    const v = clamp(viewScale * 100 + 10, 50, 200);
+    document.getElementById('zoomRange').value = v; zoomTo(v);
+  };
+  const ab = document.getElementById('adaptBtn');
+  if (ab) ab.onclick = function () {
+    adaptMode = adaptMode === 'off' ? 'shrink' : 'off';
+    SYS_CFG.zoomMode = adaptMode;
+    applyAdaptiveScale(); layout(); renderGrid(); updateAdaptiveBadge();
+    toast(adaptMode === 'off' ? '已关闭自适应缩放' : '已开启自适应缩放：随窗口大小自动调整显示比例');
+  };
+  updateAdaptiveBadge();
+}
+function setMode(btn, name) {
+  $$('#modeNormal,#modeBreak,#modePage').forEach(b => { b.classList.toggle('on', b === btn); b.setAttribute('aria-pressed', b === btn ? 'true' : 'false'); });
+  document.getElementById('statInfo').innerHTML = '<span>' + name + '</span>';
+}
+function initTopActions() {
+  document.getElementById('btnSave').onclick = () => ACTIONS.fileSave();
+  document.getElementById('btnUndoTop').onclick = () => undo();
+  document.getElementById('btnRedoTop').onclick = () => redo();
+  document.getElementById('btnShare').onclick = () => toast('分享链接已复制（演示环境）');
+  document.getElementById('btnSetting').onclick = () => openDialog('settingsDlg');
+  document.getElementById('btnHelp').onclick = () => openDialog('shortcutDlg');
+  document.getElementById('fileName').onclick = function () {
+    openRenameDialog(curSheet);
+  };
+  document.querySelector('.sbox input').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { doGlobalSearch(this.value); }
+  });
+}
+function doGlobalSearch(q) {
+  if (!q) return;
+  const found = [];
+  for (const k in MENUS) resolveMenu(k).forEach(it => { if (it.label && it.label.indexOf(q) >= 0) found.push(it.label); });
+  TAB_LIST.forEach(t => { if (t.label.indexOf(q) >= 0) found.push('选项卡：' + t.label); });
+  infoDlg('搜索「' + q + '」', found.length ? '<div style="line-height:2">' + found.slice(0, 20).map(esc).join('<br>') + '</div>' : '<div class="hint">未找到相关命令，可尝试更换关键词。</div>');
+}
+function setDefaultRange() {
+  const s = CS();
+  s.sel = { r1: 0, c1: 0, r2: 0, c2: 0 };
+  s.active = { r: 0, c: 0 };
+}
+function boot() {
+  /* 每个初始化阶段单独兜底：任一阶段出错只记录日志，不影响其余功能与整机启动 */
+  const stages = [
+    ['界面框架', function () {
+      initTitleBar(); initTabs(); initRibbon(); initStatusBar(); initTopActions();
+      renderSheetTabs(); setDefaultRange();
+      applyAdaptiveScale(); layout(); renderGrid(); updateUndoBtns(); syncFxBar();
+      I.zoomPlus = I.zoomIcon;
+      document.getElementById('zoomVal').textContent = '100%';
+      updateAdaptiveBadge();
+    }],
+    ['任务窗格', initSidePanel],       /* 右侧任务窗格与操作记录器 */
+    ['公式助手', initFormulaHelp],     /* 函数补全、参数提示、鼠标拾取引用 */
+    ['数据填充', initFill],            /* 填充柄智能序列、双击填充、填充选项 */
+    ['条件格式', initConditional],     /* 突出显示、数据条、色阶、图标集与规则管理 */
+    ['流程库', initFlows],             /* 录制步骤的保存、导入导出、分享复现与流程管理 */
+    ['节点工作区', initNodeCanvas],    /* 无限画布、预览窗口（默认 60%，可拖动）与节点编辑画布 */
+    ['本地服务', initBackend]          /* 本地 Python 数据增强服务（可选，未启动时自动降级） */
+  ];
+  const failed = [];
+  for (let i = 0; i < stages.length; i++) {
+    try { stages[i][1](); }
+    catch (e) {
+      failed.push(stages[i][0]);
+      if (window.RSLog) { window.RSLog.error('启动', stages[i][0] + '初始化失败：' + (e && e.message ? e.message : e), e && e.stack ? e.stack : ''); }
+      else if (typeof console !== 'undefined') { console.error('[启动] ' + stages[i][0] + ' 初始化失败', e); }
+    }
+  }
+  /* 各阶段结果先暂存：boot() 早于日志模块执行，由日志模块就绪后补记一条汇总 */
+  window.__bootFail = failed;
+  window.__bootTotal = stages.length;
+}
+boot();
+window.addEventListener('load', function () { setTimeout(function () { refreshAdaptive(); }, 120); });

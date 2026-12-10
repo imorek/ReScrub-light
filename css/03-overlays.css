@@ -1,0 +1,74 @@
+/* ===========================================================================
+ * 03-overlays.css —— 浮层类样式
+ * ---------------------------------------------------------------------------
+ *   弹出菜单 .menu / 对话框 .mask+.dlg / 右键菜单 .ctx / 提示 .toast
+ *   图表浮动窗 .float-win / 系统设置表单 .cfgsec / 小窗口提示 .winnote
+ *   以及窄屏媒体查询（<=900px 收缩搜索框、隐藏次要文字）
+ * =========================================================================== */
+/* ==================== 弹出菜单 ==================== */
+.menu{position:fixed;z-index:120;min-width:120px;background:#fff;border:1px solid #dcE3ec;border-radius:8px;box-shadow:var(--shadow-1);padding:5px;font-size:12.5px;color:#2f3844;animation:pop .13s cubic-bezier(.2,.8,.2,1)}
+@keyframes pop{from{opacity:.92;transform:translateY(-3px) scale(.985)}to{opacity:1;transform:none}}
+.mi{display:flex;align-items:center;gap:8px;padding:5px 9px;border-radius:5px;cursor:pointer;white-space:nowrap;line-height:1.5}
+.mi:hover{background:var(--hover);color:var(--brand-d)}
+.mi.dis{opacity:.4;cursor:default}
+.mi.dis:hover{background:transparent;color:#2f3844}
+.mi .k{margin-left:auto;font-size:11px;color:var(--txt-3);font-family:var(--mono);padding-left:18px}
+.mi .ic{width:15px;height:15px;flex:0 0 auto;color:#5b6675}
+.mi:hover .ic{color:var(--brand)}
+.msep{height:1px;background:var(--line-2);margin:4px 6px}
+.mtitle{padding:5px 9px 3px;font-size:11px;color:var(--txt-3);letter-spacing:.3px}
+.mrow{display:flex;gap:1px;padding:2px 3px}
+.mgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;padding:3px}
+.mtile{display:flex;align-items:center;justify-content:center;height:28px;border:1px solid transparent;border-radius:5px;font-size:11.5px;background:#f8fafc}
+.mtile:hover{background:var(--brand-l);border-color:#c4dcfb;color:var(--brand-d)}
+.cbox{width:15px;height:15px;border:1px solid var(--line-3);border-radius:3px;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;background:#fff}
+.cbox.on{background:var(--brand);border-color:var(--brand);color:#fff}
+/* ==================== 对话框 ==================== */
+.mask{position:fixed;inset:0;background:rgba(20,32,50,.34);backdrop-filter:blur(1.5px);z-index:200;display:flex;align-items:center;justify-content:center;animation:fadeIn .15s ease}
+@keyframes fadeIn{from{opacity:.9}to{opacity:1}}
+.dlg{width:min(560px,92vw);max-height:86vh;display:flex;flex-direction:column;background:#fff;border-radius:10px;box-shadow:0 24px 60px rgba(18,32,54,.3);overflow:hidden;animation:rise .19s cubic-bezier(.2,.8,.2,1)}
+@keyframes rise{from{opacity:.94;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
+.dlg-h{flex:0 0 42px;display:flex;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid var(--line-2);background:linear-gradient(180deg,#fff,#fafcff);font-size:13.5px;font-weight:700;color:#1e2733}
+.dlg-h .x{margin-left:auto;width:26px;height:26px;border:0;background:transparent;border-radius:5px;color:#6b7583;display:flex;align-items:center;justify-content:center;padding:0}
+.dlg-h .x:hover{background:#fdeceb;color:var(--red)}
+.dlg-b{flex:1 1 auto;overflow:auto;padding:14px 16px;font-size:12.5px;color:#333c48;line-height:1.7}
+.dlg-f{flex:0 0 48px;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:0 14px;border-top:1px solid var(--line-2);background:#fafbfd}
+.btn{height:28px;padding:0 16px;border-radius:6px;border:1px solid var(--line-3);background:linear-gradient(180deg,#fff,#f4f7fb);color:#33404f;font-size:12.5px;transition:filter .12s,box-shadow .12s}
+.btn:hover{filter:brightness(.98);box-shadow:0 1px 4px rgba(24,42,70,.12)}
+.btn.pri{background:linear-gradient(180deg,#22b57e,#0ca76d);border-color:#09885a;color:#fff;font-weight:600}
+.btn.pri:hover{filter:brightness(1.06)}
+.btn.dgr{background:linear-gradient(180deg,#e4554a,#d63a2f);border-color:#c03328;color:#fff}
+.frow{display:flex;align-items:center;gap:10px;margin-bottom:11px}
+.frow>label{width:104px;flex:0 0 auto;text-align:right;color:#4d5764}
+.inp,.sel{height:28px;flex:1 1 auto;min-width:0;border:1px solid var(--line-3);border-radius:6px;padding:0 8px;background:#fff;font-size:12.5px;outline:0;transition:border-color .15s,box-shadow .15s}
+.inp:focus,.sel:focus{border-color:#9adcc0;box-shadow:0 0 0 3px rgba(12,167,109,.14)}
+.sel{cursor:pointer}
+.hint{font-size:11.5px;color:var(--txt-3);line-height:1.6}
+/* ==================== 上下文菜单 / 提示 ==================== */
+.ctx{position:fixed;z-index:150;min-width:150px;background:#fff;border:1px solid #dcE3ec;border-radius:8px;box-shadow:var(--shadow-1);padding:5px;font-size:12.5px;animation:pop .12s cubic-bezier(.2,.8,.2,1)}
+.ctx .mi{padding:5px 10px}
+.ctx .msep{margin:4px 6px}
+.toast{position:fixed;left:50%;bottom:56px;transform:translateX(-50%);z-index:300;background:rgba(29,40,56,.94);color:#fff;font-size:12.5px;padding:9px 18px;border-radius:8px;box-shadow:var(--shadow-2);animation:tin .2s cubic-bezier(.2,.8,.2,1);pointer-events:none}
+@keyframes tin{from{opacity:.9;transform:translate(-50%,8px)}to{opacity:1;transform:translate(-50%,0)}}
+/* ==================== 图表浮层 ==================== */
+.float-win{position:absolute;z-index:130;background:#fff;border:1px solid var(--line-3);border-radius:10px;box-shadow:0 18px 44px rgba(18,32,54,.24);display:flex;flex-direction:column;overflow:hidden;min-width:280px;min-height:200px;animation:rise .2s cubic-bezier(.2,.8,.2,1)}
+.fw-h{flex:0 0 34px;display:flex;align-items:center;gap:8px;padding:0 8px 0 12px;background:linear-gradient(180deg,#fbfcff,#f2f5fa);border-bottom:1px solid var(--line-2);font-size:12.5px;font-weight:600;cursor:move;user-select:none}
+.fw-h .x{margin-left:auto;width:24px;height:24px;border:0;background:transparent;border-radius:5px;color:#6b7583;display:flex;align-items:center;justify-content:center;padding:0}
+.fw-h .x:hover{background:#fdeceb;color:var(--red)}
+.fw-b{flex:1 1 auto;min-height:0;padding:6px}
+.fw-resize{position:absolute;right:2px;bottom:2px;width:14px;height:14px;cursor:se-resize;z-index:3;opacity:.6}
+/* ==================== 系统设置 ==================== */
+.cfgsec{padding:10px 0 6px;border-bottom:1px dashed var(--line-2)}
+.cfgsec:last-child{border-bottom:0}
+.cfgsec>b{display:block;margin-bottom:8px;color:var(--brand-d);font-size:12.5px;letter-spacing:.2px}
+.cfgck{display:inline-flex;align-items:center;gap:5px;margin:2px 12px 2px 0;font-size:12.5px;color:#333c48}
+.cfgrow{display:grid;grid-template-columns:96px 1fr;gap:10px;align-items:center;margin:8px 0}
+.cfgrow>label{color:var(--txt-2)}
+/* ==================== 缩放适配 ==================== */
+@media (max-width:900px){
+  .sbox{width:120px}
+  .fname .sub{display:none}
+  .recbtn .rtxt{display:none}
+  .sidepanel{width:250px}
+  :root{--ribbon-h:84px}
+}

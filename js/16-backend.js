@@ -1,0 +1,434 @@
+/* ===========================================================================
+ * 16-backend.js —— 本地数据增强服务客户端（可选模块）
+ * ---------------------------------------------------------------------------
+ * 说明：本界面的主体仍是纯前端，双击 HTML 就能用。本模块额外提供一个「可选的
+ *   本地 Python 服务」接入层：把重数据处理交给本机 Python（server/server.py），
+ *   前端只负责取数与回写。服务默认监听 http://127.0.0.1:8765。
+ *
+ * 一、通信层
+ *   - beCall(path, body, cb)  用 fetch 调后端接口，5 秒超时自动中止
+ *   - beCheck(silent, cb)     调 /api/health 探测服务是否在运行（启动时静默探测）
+ *   - 用 text/plain 发送 JSON，避免跨域预检，file:// 打开也能连本机服务
+ *
+ * 二、数据准备与回写
+ *   - beSelRows()   当前选区内容 → 二维数组
+ *   - beUsedRows()  当前工作表已用区域 → 二维数组
+ *   - beWrite(r,c,rows) 把二维数组写回工作表（带撤销、重算、重绘）
+ *   - beCsv(rows) / beDownload(name,text) 生成 CSV 文本并触发下载
+ *
+ * 三、对话框「数据增强」（数据选项卡 · 数据工具 → 数据增强）
+ *   - 服务状态条 + 7 个操作：检测服务 / 导入 CSV / 导出 CSV / 描述统计 /
+ *     透视汇总 / 按首列排序 / 去除重复行；结果表格就地展示
+ *   - 需要后端的三项在未连接时自动置灰，并在下方给出启动命令提示
+ *
+ * 对外：initBackend()（由 17-bootstrap.js 的 boot() 调用）、ACTIONS.dataBoost
+ * 依赖：01-core.js、03-model.js、04-render.js、05-formula.js、07-history.js、11-dialogs.js
+ * =========================================================================== */
+const BE = { url: 'http://127.0.0.1:8765', on: false, info: null, msg: '未检测', checking: false };
+const BE_NEED = ['stats', 'pivot', 'sort', 'dedup'];
+/* ------------------------- 通信层 ------------------------- */
+function beCall(path, body, cb) {
+  if (typeof fetch !== 'function' || typeof AbortController !== 'function') {
+    if (window.RSLog) { window.RSLog.warn('本地服务', '当前浏览器环境不支持网络请求，已跳过 ' + path); }
+    cb(new Error('当前环境不支持网络请求'), null);
+    return;
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(function () { ctrl.abort(); }, 5000);
+  const opt = { method: body ? 'POST' : 'GET', signal: ctrl.signal, cache: 'no-store' };
+  if (body) {
+    opt.body = JSON.stringify(body);
+    opt.headers = { 'Content-Type': 'text/plain;charset=UTF-8' };
+  }
+  fetch(BE.url + path, opt).then(function (r) {
+    clearTimeout(timer);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }).then(function (j) {
+    cb(null, j);
+  }).catch(function (e) {
+    clearTimeout(timer);
+    /* 静默探测（/api/health）失败属常态，只记调试级；其余接口失败记警告并保留原文 */
+    if (window.RSLog) {
+      window.RSLog.log(path === '/api/health' ? 'debug' : 'warn', '本地服务',
+        (body ? 'POST ' : 'GET ') + path + ' 调用失败：' + (e && e.message ? e.message : e));
+    }
+    cb(e, null);
+  });
+}
+function beCheck(silent, cb) {
+  if (BE.checking) return;
+  BE.checking = true;
+  beCall('/api/health', null, function (err, j) {
+    BE.checking = false;
+    if (err || !j || !j.ok) { BE.on = false; BE.info = null; BE.msg = '未检测到服务'; }
+    else { BE.on = true; BE.info = j; BE.msg = '已连接'; }
+    if (!silent) toast(BE.on ? '已连接本地数据服务（Python ' + (BE.info.python_short || '') + '）' : '未检测到本地服务，请先运行 python server/server.py');
+    if (cb) cb();
+  });
+}
+/* ------------------------- 取数与回写 ------------------------- */
+function beNum(v) {
+  if (v === '' || v == null) return null;
+  const n = Number(v);
+  return isNaN(n) ? null : n;
+}
+function beSelRows() {
+  const ns = normSel(), rows = [];
+  for (let r = ns.r1; r <= ns.r2; r++) {
+    const row = [];
+    for (let c = ns.c1; c <= ns.c2; c++) { const ct = getCell(r, c); row.push(ct ? (ct.v == null ? '' : ct.v) : ''); }
+    rows.push(row);
+  }
+  return rows;
+}
+function beUsedRows() {
+  const s = CS();
+  let r1 = -1, c1 = -1, r2 = -1, c2 = -1;
+  Object.keys(s.cells).forEach(function (k) {
+    const ct = s.cells[k];
+    if (!ct || (ct.v === '' && !ct.f)) return;
+    const p = k.split('_'), r = +p[0], c = +p[1];
+    if (r1 < 0 || r < r1) r1 = r;
+    if (c1 < 0 || c < c1) c1 = c;
+    if (r > r2) r2 = r;
+    if (c > c2) c2 = c;
+  });
+  if (r2 < 0) return null;
+  const rows = [];
+  for (let r = r1; r <= r2; r++) {
+    const row = [];
+    for (let c = c1; c <= c2; c++) { const ct = getCell(r, c); row.push(ct ? (ct.v == null ? '' : ct.v) : ''); }
+    rows.push(row);
+  }
+  return { rows: rows, r1: r1, c1: c1 };
+}
+function beWrite(r0, c0, rows) {
+  pushUndo();
+  for (let i = 0; i < rows.length; i++) {
+    for (let j = 0; j < rows[i].length; j++) {
+      const r = r0 + i, c = c0 + j;
+      if (r >= MAXR || c >= MAXC) continue;
+      const v = rows[i][j];
+      if (typeof v === 'number') { const ct = ensureCell(r, c); ct.f = ''; ct.err = null; ct.v = v; }
+      else setCellInput(r, c, String(v == null ? '' : v));
+    }
+  }
+  recalcAll();
+  renderGrid();
+  syncFxBar();
+  autoSaveHint();
+}
+function beCsvCell(v) {
+  const t = String(v == null ? '' : v);
+  return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+}
+function beCsv(rows) { return rows.map(function (r) { return r.map(beCsvCell).join(','); }).join('\r\n'); }
+function beDownload(name, text) {
+  const blob = new Blob(['\ufeff' + text], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 400);
+}
+/* ------------------------- 对话框 ------------------------- */
+function beSyncDlg(dlg) {
+  const dot = dlg.querySelector('.be-dot'), tt = dlg.querySelector('.tt'), sub = dlg.querySelector('.sub');
+  if (BE.on) {
+    dot.classList.add('on');
+    tt.textContent = '本地服务已连接';
+    sub.textContent = BE.url.replace('http://', '') + (BE.info && BE.info.pandas ? ' · pandas 可用' : '');
+  } else {
+    dot.classList.remove('on');
+    tt.textContent = '未连接本地服务（纯前端模式）';
+    sub.textContent = BE.msg;
+  }
+  $$('.be-actions button', dlg).forEach(function (b) {
+    b.disabled = BE_NEED.indexOf(b.getAttribute('data-be')) >= 0 && !BE.on;
+  });
+}
+function beShowTable(dlg, headers, rows, note) {
+  const box = dlg.querySelector('.be-out');
+  if (!rows || !rows.length) { box.innerHTML = '<div class="empty">没有可显示的结果。</div>'; return; }
+  let h = '<table>';
+  if (headers && headers.length) h += '<tr>' + headers.map(function (x) { return '<th>' + esc(x) + '</th>'; }).join('') + '</tr>';
+  h += rows.map(function (r) { return '<tr>' + r.map(function (x) { return '<td>' + esc(x == null ? '' : x) + '</td>'; }).join('') + '</tr>'; }).join('');
+  h += '</table>';
+  box.innerHTML = h;
+  if (note) toast(note);
+}
+function beShowText(dlg, text) { dlg.querySelector('.be-out').innerHTML = '<div class="empty">' + esc(text) + '</div>'; }
+/* 各操作：cmd 与按钮 data-be 对应 */
+function beRun(cmd, dlg) {
+  if (cmd === 'check') { beCheck(false, function () { beSyncDlg(dlg); }); return; }
+  if (cmd === 'export') {
+    const u = beUsedRows();
+    if (!u) { beShowText(dlg, '当前工作表还没有数据。'); return; }
+    beDownload(CS().name + '.csv', beCsv(u.rows));
+    beShowText(dlg, '已导出 ' + u.rows.length + ' 行 × ' + (u.rows[0] ? u.rows[0].length : 0) + ' 列到 ' + CS().name + '.csv');
+    return;
+  }
+  if (cmd === 'import') {
+    const input = dlg.querySelector('#beFile');
+    input.value = '';
+    input.click();
+    return;
+  }
+  /* 以下四项需要后端 */
+  if (!BE.on) { beShowText(dlg, '该操作依赖本地 Python 服务，请先在命令行运行：python server/server.py'); return; }
+  const ns = normSel();
+  const rows = beSelRows();
+  if (cmd === 'stats') {
+    const vals = [];
+    for (let i = 0; i < rows.length; i++) for (let j = 0; j < rows[i].length; j++) { const n = beNum(rows[i][j]); if (n != null) vals.push(n); }
+    if (!vals.length) { beShowText(dlg, '选区内没有数值，无法统计。'); return; }
+    beCall('/api/stats', { values: vals }, function (err, j) {
+      if (err || !j || !j.ok) { beShowText(dlg, '统计失败：' + (err ? err.message : '服务返回异常')); return; }
+      const s = j.stats;
+      beShowTable(dlg, ['统计量', '数值'], [
+        ['样本个数', s.count], ['求和', s.sum], ['平均值', s.mean], ['中位数', s.median],
+        ['最小值', s.min], ['最大值', s.max], ['标准差', s.stdev], ['方差', s.variance],
+        ['下四分位', s.q1], ['上四分位', s.q3], ['去重个数', s.distinct]
+      ]);
+    });
+    return;
+  }
+  if (cmd === 'pivot') {
+    beCall('/api/pivot', { rows: rows, keyCol: 0, valCol: -1, agg: 'sum' }, function (err, j) {
+      if (err || !j || !j.ok) { beShowText(dlg, '透视失败：' + (err ? err.message : '服务返回异常')); return; }
+      beShowTable(dlg, j.headers, j.rows);
+      const out = [j.headers].concat(j.rows);
+      beWrite(ns.r1, ns.c2 + 2, out);
+      toast('已把透视结果写到 ' + refOf(ns.r1, ns.c2 + 2) + ' 右侧');
+    });
+    return;
+  }
+  if (cmd === 'sort' || cmd === 'dedup') {
+    const body = cmd === 'sort' ? { rows: rows, col: 0, desc: false, numeric: true, hasHeader: false } : { rows: rows, cols: null };
+    beCall(cmd === 'sort' ? '/api/sort' : '/api/dedup', body, function (err, j) {
+      if (err || !j || !j.ok) { beShowText(dlg, '处理失败：' + (err ? err.message : '服务返回异常')); return; }
+      beWrite(ns.r1, ns.c1, j.rows);
+      beShowTable(dlg, null, j.rows.slice(0, 30), cmd === 'sort' ? '已按首列升序重排选区' : '已删除重复行');
+    });
+    return;
+  }
+}
+function openDataBoostDlg() {
+  const mask = el('div', 'mask'), dlg = el('div', 'dlg');
+  dlg.style.width = '580px';
+  const btns = [
+    ['check', '检测本地服务'],
+    ['import', '导入 CSV 到表格'],
+    ['export', '导出当前工作表 CSV'],
+    ['stats', '选区描述统计（后端）'],
+    ['pivot', '选区透视汇总（后端）'],
+    ['sort', '选区按首列排序（后端）'],
+    ['dedup', '选区去除重复行（后端）'],
+    ['close', '关闭']
+  ];
+  dlg.innerHTML = '<div class="dlg-h">数据增强 · 本地 Python 服务<button class="x">' + ico('close', 14) + '</button></div>' +
+    '<div class="dlg-b">' +
+    '<div class="be-stat"><span class="be-dot"></span><span class="tt">检测中…</span><span class="sub"></span></div>' +
+    '<div class="be-actions">' + btns.map(function (b) {
+      return '<button data-be="' + b[0] + '">' + b[1] + '</button>';
+    }).join('') + '</div>' +
+    '<div class="be-out"><div class="empty">选择上面任意一项操作，结果会显示在这里。</div></div>' +
+    '<div class="be-note">本地服务启动方式：在工程目录下执行 <code>python server/server.py</code>；' +
+    '未启动时界面仍可正常使用（纯前端模式），只有标注「后端」的操作不可用。' +
+    '服务只监听本机地址，可在命令后加 <code>--port 8888</code> 换端口，前端需相应修改服务地址。</div>' +
+    '<input type="file" id="beFile" accept=".csv,.txt" style="display:none">' +
+    '</div>';
+  mask.appendChild(dlg);
+  document.body.appendChild(mask);
+  dlg.querySelector('.x').onclick = function () { mask.remove(); };
+  dlg.querySelector('.be-actions').addEventListener('click', function (e) {
+    const b = e.target.closest ? e.target.closest('button[data-be]') : null;
+    if (!b) return;
+    const cmd = b.getAttribute('data-be');
+    if (cmd === 'close') { mask.remove(); return; }
+    beRun(cmd, dlg);
+  });
+  dlg.querySelector('#beFile').addEventListener('change', function () {
+    const f = this.files && this.files[0];
+    if (!f) return;
+    const fr = new FileReader();
+    fr.onload = function () {
+      const text = String(fr.result || '');
+      if (BE.on) {
+        beCall('/api/csv/parse', { text: text }, function (err, j) {
+          if (err || !j || !j.ok) { beShowText(dlg, '解析失败：' + (err ? err.message : '服务返回异常')); return; }
+          const ns = normSel();
+          beWrite(ns.r1, ns.c1, j.rows);
+          beShowTable(dlg, null, j.rows.slice(0, 30), '已导入 ' + j.rows.length + ' 行到 ' + refOf(ns.r1, ns.c1) + '（后端解析）');
+        });
+      } else {
+        const rows = beParseCsv(text);
+        const ns = normSel();
+        beWrite(ns.r1, ns.c1, rows);
+        beShowTable(dlg, null, rows.slice(0, 30), '已导入 ' + rows.length + ' 行到 ' + refOf(ns.r1, ns.c1));
+      }
+    };
+    fr.readAsText(f, 'utf-8');
+  });
+  beSyncDlg(dlg);
+  beCheck(true, function () { beSyncDlg(dlg); });
+}
+/* 前端最小 CSV 解析（后端不可用时的兜底） */
+function beParseCsv(text) {
+  const rows = [];
+  let row = [], cell = '', q = false;
+  const s = String(text).replace(/\r\n?/g, '\n');
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charAt(i);
+    if (q) {
+      if (ch === '"') { if (s.charAt(i + 1) === '"') { cell += '"'; i++; } else q = false; }
+      else cell += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ',') { row.push(cell); cell = ''; }
+    else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += ch;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+/* ------------------------- 数据库连接（数据选项卡 · 数据工具） ------------------------- */
+const DBC_KINDS = [
+  ['sqlite', 'SQLite 文件'], ['duckdb', 'DuckDB'], ['mysql', 'MySQL / MariaDB'], ['postgresql', 'PostgreSQL'],
+  ['sqlserver', 'SQL Server'], ['oracle', 'Oracle'], ['clickhouse', 'ClickHouse'], ['dameng', '达梦 DM'], ['mongodb', 'MongoDB']
+];
+const DBC_PORT = { sqlite: 0, duckdb: 0, mysql: 3306, postgresql: 5432, sqlserver: 1433, oracle: 1521, clickhouse: 9000, dameng: 5236, mongodb: 27017 };
+const DBC_ST = { rows: null, heads: null };
+function dbcField(dlg, k) { return dlg.querySelector('[data-dbc="' + k + '"]'); }
+function dbcCfg(dlg) {
+  const o = {};
+  Array.prototype.forEach.call(dlg.querySelectorAll('[data-dbc]'), function (e) { o[e.getAttribute('data-dbc')] = e.value; });
+  return o;
+}
+function dbcNote(dlg, text, kind) {
+  const e = dlg.querySelector('.dbc-note');
+  if (e) { e.className = 'dbc-note ' + (kind || ''); e.textContent = text || ''; }
+}
+function dbcSync(dlg) {
+  const on = BE.on, stat = dlg.querySelector('.be-stat');
+  if (stat) {
+    stat.querySelector('.be-dot').className = 'be-dot ' + (on ? 'on' : '');
+    stat.querySelector('.sub').textContent = on ? '已连接 127.0.0.1:8765' : '未连接';
+  }
+  Array.prototype.forEach.call(dlg.querySelectorAll('[data-dbc-cmd="test"],[data-dbc-cmd="tables"],[data-dbc-cmd="load"]'), function (b) { b.disabled = !on; });
+}
+function dbcShow(dlg, heads, rows) {
+  DBC_ST.rows = rows || []; DBC_ST.heads = heads || [];
+  beShowTable(dlg, DBC_ST.heads, DBC_ST.rows.slice(0, 40), null);
+  const w = dlg.querySelector('[data-dbc-cmd="write"]');
+  if (w) w.disabled = !(DBC_ST.rows && DBC_ST.rows.length);
+}
+function dbcRun(cmd, dlg) {
+  if (cmd === 'write') {
+    if (!DBC_ST.rows || !DBC_ST.rows.length) { toast('还没有可写入的数据'); return; }
+    const ns = normSel(), all = [];
+    if (DBC_ST.heads.length) all.push(DBC_ST.heads.slice());
+    DBC_ST.rows.forEach(function (r) { all.push(r.slice()); });
+    beWrite(ns.r1, ns.c1, all);
+    dbcNote(dlg, '已写入 ' + DBC_ST.rows.length + ' 行到 ' + refOf(ns.r1, ns.c1), 'ok');
+    return;
+  }
+  const cfg = dbcCfg(dlg);
+  if (!cfg.database && cfg.kind !== 'sqlite' && cfg.kind !== 'duckdb') { dbcNote(dlg, '请先填写数据库名或文件路径', 'err'); return; }
+  if (cmd === 'test') {
+    dbcNote(dlg, '正在连接…');
+    beCall('/api/db/test', cfg, function (err, j) {
+      if (err) { dbcNote(dlg, '连接失败：' + err.message + '（本地服务未启动？）', 'err'); return; }
+      if (!j || !j.ok) { dbcNote(dlg, (j && j.message) || '连接失败', 'err'); return; }
+      dbcNote(dlg, j.message || '连接成功', 'ok');
+    });
+    return;
+  }
+  if (cmd === 'tables') {
+    dbcNote(dlg, '正在读取表列表…');
+    beCall('/api/db/tables', cfg, function (err, j) {
+      if (err) { dbcNote(dlg, '读取失败：' + err.message, 'err'); return; }
+      if (!j || !j.ok) { dbcNote(dlg, (j && j.error) || '读取失败', 'err'); return; }
+      const ts = j.tables || [];
+      dbcNote(dlg, ts.length ? ('共 ' + ts.length + ' 张表 / 集合，点一下即填入 SQL') : '这个库里没有可用的表', ts.length ? 'ok' : 'err');
+      dlg.querySelector('.dbc-tips').innerHTML = ts.map(function (t) {
+        return '<button class="dbc-tag" data-t="' + ncAttr(t) + '">' + esc(t) + '</button>';
+      }).join('');
+    });
+    return;
+  }
+  if (cmd === 'load') {
+    if (!String(cfg.sql || '').trim()) { dbcNote(dlg, '请填写 SQL 或数据表名', 'err'); return; }
+    dbcNote(dlg, '正在读取数据…');
+    beCall('/api/db/query', cfg, function (err, j) {
+      if (err) { dbcNote(dlg, '读取失败：' + err.message + '（本地服务未启动？）', 'err'); return; }
+      if (!j || !j.ok) { dbcNote(dlg, (j && j.error) || '读取失败', 'err'); return; }
+      dbcNote(dlg, '读取到 ' + j.count + ' 行 × ' + (j.headers || []).length + ' 列' + (j.truncated ? '（已截断）' : '') +
+        ' · 来源 ' + cfg.kind + (cfg.database ? ' · ' + cfg.database : ''), 'ok');
+      dbcShow(dlg, j.headers, j.rows);
+    });
+  }
+}
+function openDbConnDlg() {
+  const mask = el('div', 'mask'), dlg = el('div', 'dlg');
+  dlg.style.width = '640px';
+  const opts = DBC_KINDS.map(function (k) { return '<option value="' + k[0] + '">' + k[1] + '</option>'; }).join('');
+  function row(lb, inner) { return '<label class="dbc-r"><span>' + lb + '</span>' + inner + '</label>'; }
+  dlg.innerHTML = '<div class="dlg-h">数据库连接 · 读取常用数据库到表格<button class="x">' + ico('close', 14) + '</button></div>' +
+    '<div class="dlg-b">' +
+      '<div class="be-stat"><span class="be-dot"></span><span class="tt">本地服务</span><span class="sub"></span></div>' +
+      '<div class="dbc-grid">' +
+        row('类型', '<select data-dbc="kind">' + opts + '</select>') +
+        row('主机', '<input data-dbc="host" value="127.0.0.1">') +
+        row('端口', '<input data-dbc="port" value="3306">') +
+        row('库 / 文件', '<input data-dbc="database" placeholder="库名；SQLite / DuckDB 写文件路径">') +
+        row('用户', '<input data-dbc="user" autocomplete="off">') +
+        row('密码', '<input data-dbc="password" type="password" autocomplete="off">') +
+        row('SQL / 表', '<input data-dbc="sql" placeholder="SELECT * FROM 表名（只填表名会自动补全）">') +
+        row('行数上限', '<input data-dbc="limit" value="5000">') +
+      '</div>' +
+      '<div class="dbc-btns">' +
+        '<button data-dbc-cmd="test" type="button">测试连接</button>' +
+        '<button data-dbc-cmd="tables" type="button">列出数据表</button>' +
+        '<button data-dbc-cmd="load" type="button">读取数据</button>' +
+        '<button data-dbc-cmd="write" type="button" disabled>写入当前工作表</button>' +
+      '</div>' +
+      '<div class="dbc-note">数据库能力来自可选的本地服务组件；未启动时请先运行 python server/server.py。</div>' +
+      '<div class="be-out"><div class="empty">读取结果会显示在这里。</div></div>' +
+      '<div class="dbc-tips"></div>' +
+    '</div>';
+  mask.appendChild(dlg);
+  document.body.appendChild(mask);
+  const sel = dlg.querySelector('[data-dbc="kind"]');
+  sel.addEventListener('change', function () {
+    const p = DBC_PORT[sel.value];
+    if (p) dbcField(dlg, 'port').value = p;
+    const need = sel.value !== 'sqlite' && sel.value !== 'duckdb';
+    ['user', 'password'].forEach(function (k) { dbcField(dlg, k).closest('.dbc-r').style.display = need ? '' : 'none'; });
+  });
+  dlg.querySelector('.x').onclick = function () { mask.remove(); };
+  dlg.querySelector('.dbc-btns').addEventListener('click', function (e) {
+    const b = e.target.closest ? e.target.closest('[data-dbc-cmd]') : null;
+    if (b) dbcRun(b.getAttribute('data-dbc-cmd'), dlg);
+  });
+  dlg.querySelector('.dbc-tips').addEventListener('click', function (e) {
+    const b = e.target.closest ? e.target.closest('[data-t]') : null;
+    if (!b) return;
+    const t = b.getAttribute('data-t');
+    dbcField(dlg, 'sql').value = 'SELECT * FROM ' + t;
+    dbcNote(dlg, '已填入查询：SELECT * FROM ' + t, 'ok');
+  });
+  dbcSync(dlg);
+  beCheck(true, function () { dbcSync(dlg); });
+}
+/* ------------------------- 初始化与动作 ------------------------- */
+function initBackend() {
+  setTimeout(function () { beCheck(true, null); }, 800);
+}
+Object.assign(ACTIONS, {
+  /* 数据选项卡 · 数据工具 → 数据增强 */
+  dataBoost: function () { openDataBoostDlg(); },
+  /* 数据选项卡 · 数据工具 → 数据库 */
+  dbConnect: function () { openDbConnDlg(); }
+});

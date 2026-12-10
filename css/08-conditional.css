@@ -1,0 +1,27 @@
+/* ===========================================================================
+ * 08-conditional.css —— 条件格式（数据条 / 色阶 / 图标集 / 规则管理）
+ * ---------------------------------------------------------------------------
+ * 配合 js/18-conditional.js：
+ *   .cf-bar    数据条（绝对定位在单元格内，文字在其上层）
+ *   .cf-icon   图标集图标（绝对定位在单元格左侧）
+ *   .cf-mgr*   管理规则对话框中的规则列表
+ * =========================================================================== */
+/* 单元格文本提升层级，保证数据条绘制在文字下方 */
+.cell .txt{position:relative;z-index:1}
+/* 数据条：从单元格左侧起按比例铺开 */
+.cf-bar{position:absolute;left:1px;top:1px;bottom:1px;border-radius:1px;z-index:0;pointer-events:none}
+/* 图标集：贴在单元格左侧垂直居中 */
+.cf-icon{position:absolute;left:3px;top:50%;transform:translateY(-50%);z-index:2;pointer-events:none;font-size:11px;line-height:1}
+.cell.cf-has-icon .txt{padding-left:15px}
+/* 管理规则对话框 */
+.cf-mgr{max-height:330px;overflow:auto;border:1px solid var(--line);border-radius:8px;background:#fff}
+.cf-mgrrow{display:flex;align-items:center;gap:10px;padding:8px 10px;border-bottom:1px solid var(--line-2);font-size:12.5px}
+.cf-mgrrow:last-child{border-bottom:0}
+.cf-mgrrow:hover{background:var(--brand-l)}
+.cf-mgrpri{width:18px;height:18px;border-radius:50%;background:var(--brand-l);color:var(--brand-d);font-size:11px;line-height:18px;text-align:center;flex:none}
+.cf-mgrrange{font-family:var(--mono);color:var(--txt-2);min-width:96px;flex:none}
+.cf-mgrdesc{flex:1;color:var(--txt-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cf-mgrfmt{flex:none}
+.cf-mgrdel{flex:none;width:22px;height:22px;border:0;background:transparent;color:var(--txt-3);cursor:pointer;border-radius:4px;display:flex;align-items:center;justify-content:center}
+.cf-mgrdel:hover{background:#ffe6e6;color:var(--red)}
+.cf-mgrfoot{display:flex;align-items:center;justify-content:space-between;margin-top:10px}

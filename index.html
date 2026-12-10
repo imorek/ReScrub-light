@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ReScrub-light</title>
+<!-- ==========================================================================
+     入口文件：只负责挂载样式与脚本，界面结构在下方 body 中。
+     样式顺序：设计令牌/基础 → 骨架布局 → 浮层 → 功能区补充
+     脚本顺序（严格不可调换）：
+       01-core        基础工具 + 图标库      （无依赖）
+       02-ribbon      功能区数据与渲染      → 依赖 01
+       03-model       表格数据模型          （纯数据）
+       04-render      网格渲染与视图同步    → 03
+       05-formula     公式引擎             → 03
+       06-interaction 选区/填充/单元格编辑  → 04、05
+       07-history     撤销重做 + 剪贴板      → 06
+       08-structure   行列结构/格式/工作表   → 07
+       09-menu        弹出菜单系统          → 02
+       10-actions     动作分发 + 缩放自适应  → 09
+       11-dialogs     对话框与系统设置       → 10
+       12-charts      图表与浮动窗          → 外部 echarts
+       13-commands    各选项卡命令实现      → 11、12
+       14-sidepanel   右侧任务窗格 + 操作记录器 → 10、12
+       15-formulahelp 函数补全/参数提示/鼠标拾取 → 06
+       16-backend     本地 Python 数据增强客户端 → 11
+       17-fill        单元格数据填充（填充柄/序列/智能填充）→ 06、09、11
+       18-conditional 条件格式（突出显示/数据条/色阶/图标集）→ 04、09、11
+       19-flows       流程库与流程管理（录制步骤导入导出/分享复现）→ 14
+       20-nodecanvas  节点工作区（无限画布/预览窗口/节点编辑画布）→ 19
+       21-bootstrap   初始化与全局事件       → 全部
+       22-errorlog    全局错误捕获与运行日志中心 → 01、10（最后加载）
+     详见 README.md 的模块说明。
+     ========================================================================== -->
+<script src="vendors/echarts-5.6.0.min.js"></script>
+<link rel="stylesheet" href="css/01-tokens-base.css">
+<link rel="stylesheet" href="css/02-layout.css">
+<link rel="stylesheet" href="css/03-overlays.css">
+<link rel="stylesheet" href="css/04-ribbon-extra.css">
+<link rel="stylesheet" href="css/05-sidepanel.css">
+<link rel="stylesheet" href="css/06-formulahelp.css">
+<link rel="stylesheet" href="css/07-fill.css">
+<link rel="stylesheet" href="css/08-conditional.css">
+<link rel="stylesheet" href="css/09-flows.css">
+<link rel="stylesheet" href="css/10-nodecanvas.css">
+<link rel="stylesheet" href="css/11-errorlog.css">
+</head>
+<body>
+<div class="wps">
+  <!-- ============ 标题栏 ============ -->
+  <header class="tbar">
+    <div class="logo">R</div>
+    <button class="tb-btn" id="btnFlows" title="流程管理：管理自己录制的步骤、他人分享导入的步骤与节点工作流"></button>
+    <button class="tb-btn" id="btnNode" title="节点工作区：无限画布节点工作流（上面为预览窗口，下面为节点编辑画布）"></button>
+    <button class="tb-btn" id="btnSave" title="保存 (Ctrl+S)"></button>
+    <button class="tb-btn" id="btnUndoTop" title="撤销 (Ctrl+Z)"></button>
+    <button class="tb-btn" id="btnRedoTop" title="重做 (Ctrl+Y)"></button>
+    <div class="fname" id="fileName" title="点击重命名工作簿">
+      <span class="nm">工作簿1</span>
+      <span class="dot" id="dirtyDot"></span>
+      <span class="sub" id="fileSub">未保存</span>
+      <svg class="ar" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 5l3 3 3-3"/></svg>
+    </div>
+    <span class="spacer"></span>
+    <label class="sbox" for="globalSearch">
+      <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.5 12.5l4 4"/></svg>
+      <input id="globalSearch" placeholder="搜索功能、命令、文件" autocomplete="off">
+      <kbd>Ctrl+F</kbd>
+    </label>
+    <button class="recbtn" id="btnRecord" title="开始记录：捕捉接下来的界面操作步骤">
+      <span class="rd"></span><span class="rtxt">开始记录</span>
+    </button>
+    <button class="tb-btn" id="btnShare" title="分享"></button>
+    <button class="tb-btn" id="btnSetting" title="设置"></button>
+    <button class="tb-btn" id="btnHelp" title="帮助"></button>
+    <div class="wctl">
+      <button title="最小化"></button>
+      <button title="最大化"></button>
+      <button class="cls" title="关闭"></button>
+    </div>
+  </header>
+
+  <!-- ============ 标签栏 ============ -->
+  <nav class="tabbar" id="tabbar"></nav>
+
+  <!-- ============ 功能区 ============ -->
+  <div class="rbwrap">
+    <div class="ribbon" id="ribbon"></div>
+    <button class="rb-toggle" id="rbToggle" title="折叠功能区">
+      <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 7l3-3 3 3"/></svg>
+    </button>
+  </div>
+
+  <!-- ============ 公式栏 ============ -->
+  <div class="fbar">
+    <div class="namebox" id="nameBoxWrap" title="名称框：输入单元格或区域地址">
+      <input id="nameBox" aria-label="名称框" autocomplete="off" spellcheck="false">
+    </div>
+    <button class="fxbtn" id="fxBtn" title="插入函数">ƒx</button>
+    <div class="fedt"><input id="fxInput" aria-label="编辑栏" autocomplete="off" spellcheck="false" placeholder=""></div>
+  </div>
+
+  <!-- ============ 表格区（左侧网格 + 右侧任务窗格） ============ -->
+  <div class="sheet-area">
+    <div class="gwrap" id="gwrap">
+      <div class="corner" id="corner" title="全选"><span class="tri"></span></div>
+      <div class="colheads" id="colHeads"></div>
+      <div class="rowheads" id="rowHeads"></div>
+      <div class="gscroll" id="gscroll">
+        <div class="gcanvas" id="gcanvas"></div>
+      </div>
+    </div>
+
+    <!-- ---------- 右侧任务窗格：记录 / 格式 / 信息 ---------- -->
+    <aside class="sidepanel" id="sidePanel">
+      <div class="sp-resize" id="spResize" title="拖动调整任务窗格宽度"></div>
+      <div class="sp-head">
+        <span class="sp-ic" id="spHeadIcon"></span>
+        <span class="sp-title" id="spTitle">任务窗格 · 记录</span>
+        <button class="sp-x" id="spClose" title="收起任务窗格"></button>
+      </div>
+      <div class="sp-tabs" id="spTabs">
+        <button class="sp-tab on" data-pane="record">记录</button>
+        <button class="sp-tab" data-pane="format">格式</button>
+        <button class="sp-tab" data-pane="info">信息</button>
+      </div>
+      <div class="sp-body">
+
+        <!-- 面板一：操作记录（与顶栏「开始记录」联动） -->
+        <section class="sp-pane on" data-pane="record">
+          <div class="rec-bar">
+            <span class="rec-led" id="recLed"></span>
+            <span class="rec-state" id="recState">未开始记录</span>
+            <span class="rec-count" id="recCount">0 步</span>
+          </div>
+          <div class="rec-hint">删除某一步会连同其后的所有步骤一起删除，表格同步回退到该步执行之前。</div>
+          <div class="rec-list" id="recList">
+            <div class="sp-empty">点击顶栏「开始记录」，界面操作会被逐步记入此处。</div>
+          </div>
+          <div class="rec-foot">
+            <button class="sp-btn" id="recStop">停止记录</button>
+            <button class="sp-btn" id="recClear">清空</button>
+            <button class="sp-btn" id="recCopy">复制</button>
+            <button class="sp-btn" id="recImport">导入</button>
+            <button class="sp-btn" id="recExport">导出</button>
+          </div>
+        </section>
+
+        <!-- 面板二：当前选区格式（可直接修改） -->
+        <section class="sp-pane" data-pane="format">
+          <div class="sp-sec">字体</div>
+          <div class="sp-row">
+            <select class="sp-sel" id="spFont" data-pane-field="fontName" style="flex:1 1 120px"></select>
+            <select class="sp-sel" id="spSize" data-pane-field="fontSize" style="width:66px"></select>
+          </div>
+          <div class="sp-row">
+            <button class="sp-tool" data-pane-act="bold" title="加粗"></button>
+            <button class="sp-tool" data-pane-act="italic" title="倾斜"></button>
+            <button class="sp-tool" data-pane-act="underline" title="下划线"></button>
+            <button class="sp-tool" data-pane-act="strike" title="删除线"></button>
+            <span class="sp-gap"></span>
+            <button class="sp-tool" data-pane-act="fontColor" title="字体颜色"></button>
+            <button class="sp-tool" data-pane-act="fillColor" title="填充颜色"></button>
+          </div>
+          <div class="sp-sec">对齐</div>
+          <div class="sp-row">
+            <button class="sp-tool" data-pane-act="alignL" title="左对齐"></button>
+            <button class="sp-tool" data-pane-act="alignC" title="居中"></button>
+            <button class="sp-tool" data-pane-act="alignR" title="右对齐"></button>
+            <span class="sp-gap"></span>
+            <button class="sp-tool" data-pane-act="alignT" title="顶端对齐"></button>
+            <button class="sp-tool" data-pane-act="alignM" title="垂直居中"></button>
+            <button class="sp-tool" data-pane-act="alignB" title="底端对齐"></button>
+          </div>
+          <div class="sp-sec">数字与边框</div>
+          <div class="sp-row">
+            <span class="sp-lab">数字格式</span>
+            <select class="sp-sel" id="spNumFmt" data-pane-field="numFmt" style="flex:1 1 auto"></select>
+          </div>
+          <div class="sp-row">
+            <button class="sp-btn" id="spClearFmt">清除格式</button>
+            <button class="sp-btn" id="spWrap">自动换行</button>
+          </div>
+        </section>
+
+        <!-- 面板三：活动单元格与选区信息 -->
+        <section class="sp-pane" data-pane="info">
+          <div class="sp-sec">活动单元格</div>
+          <div class="sp-card">
+            <div class="sp-kv"><span>地址</span><b id="infoAddr">A1</b></div>
+            <div class="sp-kv"><span>内容</span><b id="infoVal">—</b></div>
+            <div class="sp-kv"><span>公式</span><b id="infoFml">—</b></div>
+            <div class="sp-kv"><span>数据类型</span><b id="infoType">空</b></div>
+          </div>
+          <div class="sp-sec">当前选区</div>
+          <div class="sp-card">
+            <div class="sp-kv"><span>范围</span><b id="infoRange">A1</b></div>
+            <div class="sp-kv"><span>行列数</span><b id="infoDim">1 × 1</b></div>
+            <div class="sp-kv"><span>求和</span><b id="infoSum">—</b></div>
+            <div class="sp-kv"><span>平均值</span><b id="infoAvg">—</b></div>
+            <div class="sp-kv"><span>计数</span><b id="infoCnt">0 个非空格</b></div>
+            <div class="sp-kv"><span>最小 / 最大</span><b id="infoMinMax">— / —</b></div>
+          </div>
+          <div class="sp-sec">工作表</div>
+          <div class="sp-card">
+            <div class="sp-kv"><span>名称</span><b id="infoSheet">Sheet1</b></div>
+            <div class="sp-kv"><span>已用单元格</span><b id="infoUsed">0</b></div>
+            <div class="sp-kv"><span>行列上限</span><b id="infoMax">500 × 100</b></div>
+          </div>
+        </section>
+
+      </div>
+    </aside>
+  </div>
+
+  <!-- ============ 工作表标签栏 ============ -->
+  <div class="stabs">
+    <div class="navbtns">
+      <button class="navbtn" id="btnSFirst" title="第一张工作表"></button>
+      <button class="navbtn" id="btnSPrev" title="前一张工作表"></button>
+      <button class="navbtn" id="btnSNext" title="后一张工作表"></button>
+      <button class="navbtn" id="btnSLast" title="最后一张工作表"></button>
+    </div>
+    <div id="stabsList" style="display:flex;gap:2px"></div>
+    <button class="addsheet" id="addSheet" title="插入工作表">
+      <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 3v10M3 8h10"/></svg>
+    </button>
+  </div>
+
+  <!-- ============ 状态栏 ============ -->
+  <footer class="sbar">
+    <div class="stat" id="statInfo">
+      <span>就绪</span>
+    </div>
+    <div class="right">
+      <button class="modebtn" id="modeNormal">普通视图</button>
+      <button class="modebtn" id="modeBreak">分页预览</button>
+      <button class="modebtn" id="modePage">页面视图</button>
+      <span style="width:1px;height:14px;background:var(--line)"></span>
+      <button class="modebtn" id="paneBtn" title="显示 / 隐藏右侧任务窗格">任务窗格</button>
+      <span style="width:1px;height:14px;background:var(--line)"></span>
+      <button class="modebtn" id="adaptBtn" title="自适应缩放：随窗口大小自动调整显示比例">自适应</button>
+      <span style="width:1px;height:14px;background:var(--line)"></span>
+      <div class="zoom">
+        <button class="navbtn" id="zoomOut" title="缩小"></button>
+        <input type="range" id="zoomRange" aria-label="缩放比例" min="50" max="200" step="5" value="100">
+        <button class="navbtn" id="zoomIn" title="放大"></button>
+        <span id="zoomVal" style="width:38px;text-align:right;font-family:var(--mono)">100%</span>
+      </div>
+    </div>
+  </footer>
+</div>
+<div id="menuLayer"></div>
+<script src="js/01-core.js"></script>
+<script src="js/02-ribbon.js"></script>
+<script src="js/03-model.js"></script>
+<script src="js/04-render.js"></script>
+<script src="js/05-formula.js"></script>
+<script src="js/06-interaction.js"></script>
+<script src="js/07-history.js"></script>
+<script src="js/08-structure.js"></script>
+<script src="js/09-menu.js"></script>
+<script src="js/10-actions.js"></script>
+<script src="js/11-dialogs.js"></script>
+<script src="js/12-charts.js"></script>
+<script src="js/13-commands.js"></script>
+<script src="js/14-sidepanel.js"></script>
+<script src="js/15-formulahelp.js"></script>
+<script src="js/16-backend.js"></script>
+<script src="js/17-fill.js"></script>
+<script src="js/18-conditional.js"></script>
+<script src="js/19-flows.js"></script>
+<script src="js/20-nodecanvas.js"></script>
+<script src="js/21-bootstrap.js"></script>
+<script src="js/22-errorlog.js"></script>
+</body>
+</html>

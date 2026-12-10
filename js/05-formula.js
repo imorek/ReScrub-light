@@ -1,0 +1,295 @@
+/* ===========================================================================
+ * 05-formula.js —— 公式引擎
+ * ---------------------------------------------------------------------------
+ * 手写的公式解析与求值实现，包含：
+ *   - tokenize(src) 词法分析：数字、字符串、区域引用、运算符、函数名、括号
+ *   - evalFormula(text, stack) 递归下降语法分析（优先级：& < 比较 < +- < *÷ < ^）
+ *   - 单元格 / 区域取值：refValue / rangeValues / cellValue（含循环引用保护 stack）
+ *   - matchCriteria(v, crit) 条件匹配（供 COUNTIF/SUMIF 使用）
+ *   - 内置函数表 FN：SUM/AVERAGE/COUNT/COUNTA/MAX/MIN/IF/AND/OR/ROUND/ABS/
+ *     LEN/LEFT/RIGHT/MID/TODAY/NOW/COUNTIF/SUMIF/VLOOKUP 等，callFn 统一分发
+ *   - computeCell(r,c) 计算单格；recalcAll() 全表重算（迭代 4 次处理依赖）
+ *   - setCellInput(r,c,text) 写入原始输入（以 = 开头视为公式）
+ * 新增函数：在 FN 中加入 { 函数名: function(args, ctx){...} } 即可。
+ * 依赖：03-model.js
+ * =========================================================================== */
+function tokenize(src) {
+  const t = []; let i = 0; const s = src;
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === ' ' || ch === '\t' || ch === '\n') { i++; continue; }
+    if (ch === '"') { let j = i + 1, v = ''; while (j < s.length && s[j] !== '"') { v += s[j]; j++; } t.push({ t: 'str', v: v }); i = j + 1; continue; }
+    if ((ch >= '0' && ch <= '9') || (ch === '.' && s[i + 1] >= '0' && s[i + 1] <= '9')) {
+      let j = i, v = ''; while (j < s.length && ((s[j] >= '0' && s[j] <= '9') || s[j] === '.')) { v += s[j]; j++; }
+      t.push({ t: 'num', v: parseFloat(v) }); i = j; continue;
+    }
+    const refM = /^\$?[A-Za-z]{1,3}\$?[0-9]+/.exec(s.slice(i));
+    if (refM) {
+      const len = refM[0].length;
+      const rngM = /^:\$?[A-Za-z]{1,3}\$?[0-9]+/.exec(s.slice(i + len));
+      if (rngM) { t.push({ t: 'range', v: refM[0] + rngM[0] }); i += len + rngM[0].length; continue; }
+      t.push({ t: 'ref', v: refM[0] }); i += len; continue;
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      let j = i, v = ''; while (j < s.length && /[A-Za-z0-9_.]/.test(s[j])) { v += s[j]; j++; }
+      t.push({ t: 'name', v: v.toUpperCase() }); i = j; continue;
+    }
+    const two = s.slice(i, i + 2);
+    if (two === '<=' || two === '>=' || two === '<>') { t.push({ t: 'op', v: two }); i += 2; continue; }
+    if ('+-*/^&%(),<>='.indexOf(ch) >= 0) { t.push({ t: 'op', v: ch }); i++; continue; }
+    i++;
+  }
+  return t;
+}
+function asNum(v) {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'number') return v;
+  if (typeof v === 'boolean') return v ? 1 : 0;
+  const n = Number(String(v).replace(/[￥,，%]/g, ''));
+  return isNaN(n) ? null : n;
+}
+function numOf(v) {
+  if (v && v.range) { const n = asNum(v.values[0]); return n == null ? 0 : n; }
+  if (v && v.str !== undefined) { const n = asNum(v.str); return n == null ? 0 : n; }
+  const n = asNum(v); return n == null ? 0 : n;
+}
+function strOf(v) {
+  if (v && v.str !== undefined) return v.str;
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'number') return String(v);
+  return String(v);
+}
+function toNums(args) {
+  const arr = [];
+  args.forEach(a => {
+    if (a && a.range) { a.values.forEach(v => { const n = asNum(v); if (n != null) arr.push(n); }); }
+    else { const n = asNum(a && a.str !== undefined ? a.str : a); if (n != null) arr.push(n); }
+  });
+  return arr;
+}
+function toArr(args, skipEmpty) {
+  const arr = [];
+  args.forEach(a => { if (a && a.range) { a.values.forEach(v => { if (!skipEmpty || (v !== '' && v != null)) arr.push(v); }); } else if (!skipEmpty || (a !== '' && a != null)) arr.push(a && a.str !== undefined ? a.str : a); });
+  return arr;
+}
+function cmpVal(a, b) {
+  const na = asNum(a), nb = asNum(b);
+  if (na != null && nb != null) return na - nb;
+  return String(strOf(a)).localeCompare(String(strOf(b)));
+}
+function matchCriteria(v, crit) {
+  if (crit == null) return false;
+  let c = crit && crit.str !== undefined ? crit.str : crit;
+  if (typeof c === 'number') return asNum(v) === c;
+  c = String(c);
+  const m = /^([<>]=?|<>)(.+)$/.exec(c);
+  if (m) {
+    const op = m[1], target = m[2];
+    const a = asNum(v), b = asNum(target);
+    const cmp = (a != null && b != null) ? (a - b) : String(strOf(v)).localeCompare(target);
+    if (op === '>') return cmp > 0; if (op === '<') return cmp < 0;
+    if (op === '>=') return cmp >= 0; if (op === '<=') return cmp <= 0;
+    if (op === '<>') return cmp !== 0;
+    return cmp === 0;
+  }
+  if (c.indexOf('*') >= 0) {
+    const re = new RegExp('^' + c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\*/g, '.*').replace(/\\\?/g, '.') + '$', 'i');
+    return re.test(String(strOf(v)));
+  }
+  return String(strOf(v)).toLowerCase() === c.toLowerCase();
+}
+const FN = {
+  SUM: a => toNums(a).reduce((x, y) => x + y, 0),
+  AVERAGE: a => { const n = toNums(a); return n.length ? n.reduce((x, y) => x + y, 0) / n.length : 0; },
+  AVG: a => { const n = toNums(a); return n.length ? n.reduce((x, y) => x + y, 0) / n.length : 0; },
+  MAX: a => { const n = toNums(a); return n.length ? Math.max.apply(null, n) : 0; },
+  MIN: a => { const n = toNums(a); return n.length ? Math.min.apply(null, n) : 0; },
+  COUNT: a => toNums(a).length,
+  COUNTA: a => toArr(a, true).length,
+  COUNTBLANK: a => { const all = a[0] && a[0].range ? a[0].values.length : 0; return all - toArr(a, true).length; },
+  PRODUCT: a => toNums(a).reduce((x, y) => x * y, 1),
+  SUMPRODUCT: a => { const lists = a.map(x => x && x.range ? x.values : [x]); const len = lists[0].length; let s = 0; for (let i = 0; i < len; i++) { let p = 1; lists.forEach(l => { if (l[i] !== undefined) p *= (asNum(l[i]) || 0); }); s += p; } return s; },
+  SUMIF: a => { const rng = a[0] && a[0].range ? a[0].values : [a[0]]; const sumRng = a[2] && a[2].range ? a[2].values : (a[2] !== undefined ? [a[2]] : rng); let s = 0; for (let i = 0; i < rng.length; i++) if (matchCriteria(rng[i], a[1])) s += (asNum(sumRng[i]) || 0); return s; },
+  COUNTIF: a => { const rng = a[0] && a[0].range ? a[0].values : [a[0]]; let n = 0; rng.forEach(v => { if (matchCriteria(v, a[1])) n++; }); return n; },
+  AVERAGEIF: a => { const rng = a[0] && a[0].range ? a[0].values : [a[0]]; const av = a[2] && a[2].range ? a[2].values : rng; let s = 0, n = 0; for (let i = 0; i < rng.length; i++) if (matchCriteria(rng[i], a[1])) { s += (asNum(av[i]) || 0); n++; } return n ? s / n : 0; },
+  IF: a => (numOf(a[0]) ? a[1] : (a.length > 2 ? a[2] : 0)),
+  AND: a => toNums(a).every(x => x) ? 1 : 0,
+  OR: a => toNums(a).some(x => x) ? 1 : 0,
+  NOT: a => (numOf(a[0]) ? 0 : 1),
+  IFERROR: a => a[0],
+  ABS: a => Math.abs(numOf(a[0])),
+  INT: a => Math.floor(numOf(a[0])),
+  ROUND: a => { const d = a.length > 1 ? numOf(a[1]) : 0; const f = Math.pow(10, d); return Math.round(numOf(a[0]) * f) / f; },
+  ROUNDUP: a => { const d = a.length > 1 ? numOf(a[1]) : 0; const f = Math.pow(10, d); return Math.ceil(numOf(a[0]) * f) / f; },
+  ROUNDDOWN: a => { const d = a.length > 1 ? numOf(a[1]) : 0; const f = Math.pow(10, d); return Math.floor(numOf(a[0]) * f) / f; },
+  MOD: a => numOf(a[0]) % numOf(a[1]),
+  POWER: a => Math.pow(numOf(a[0]), numOf(a[1])),
+  SQRT: a => Math.sqrt(Math.abs(numOf(a[0]))),
+  SIGN: a => Math.sign(numOf(a[0])),
+  MEDIAN: a => { const n = toNums(a).sort((x, y) => x - y); if (!n.length) return 0; const m = Math.floor(n.length / 2); return n.length % 2 ? n[m] : (n[m - 1] + n[m]) / 2; },
+  LARGE: a => { const n = toNums(a).sort((x, y) => y - x); return n[numOf(a[1]) - 1] || 0; },
+  SMALL: a => { const n = toNums(a).sort((x, y) => x - y); return n[numOf(a[1]) - 1] || 0; },
+  LEN: a => strOf(a[0]).length,
+  LEFT: a => strOf(a[0]).substr(0, a.length > 1 ? numOf(a[1]) : 1),
+  RIGHT: a => { const n = a.length > 1 ? numOf(a[1]) : 1; const st = strOf(a[0]); return st.substr(Math.max(0, st.length - n)); },
+  MID: a => strOf(a[0]).substr(numOf(a[1]) - 1, numOf(a[2])),
+  UPPER: a => strOf(a[0]).toUpperCase(),
+  LOWER: a => strOf(a[0]).toLowerCase(),
+  PROPER: a => strOf(a[0]).replace(/\w+/g, w => w[0].toUpperCase() + w.slice(1).toLowerCase()),
+  TRIM: a => strOf(a[0]).trim(),
+  CONCATENATE: a => a.map(x => strOf(x)).join(''),
+  CONCAT: a => toArr(a, false).map(strOf).join(''),
+  TEXTJOIN: a => toArr(a, false).map(strOf).join(strOf(a[0])),
+  REPT: a => strOf(a[0]).repeat(Math.max(0, numOf(a[1]) || 0)),
+  SUBSTITUTE: a => strOf(a[0]).split(strOf(a[1])).join(strOf(a[2] === undefined ? '' : a[2])),
+  FIND: a => strOf(a[1]).indexOf(strOf(a[0])) + 1,
+  VALUE: a => numOf(a[0]),
+  TEXT: a => strOf(a[0]),
+  TODAY: () => Math.round(Date.now() / 86400000) + 25569,
+  NOW: () => (Math.round(Date.now() / 86400000) + 25569 + (Date.now() % 86400000) / 86400000),
+  YEAR: a => new Date(Date.now()).getFullYear(),
+  MONTH: a => new Date(Date.now()).getMonth() + 1,
+  DAY: a => new Date(Date.now()).getDate(),
+  DAYS: a => Math.round(numOf(a[0]) - numOf(a[1])) || 1,
+  VLOOKUP: a => {
+    const tbl = a[1] && a[1].range ? a[1].values : [];
+    const cols = a[1] && a[1].cols ? a[1].cols : 1;
+    const idx = numOf(a[2]) - 1;
+    for (let i = 0; i + idx < tbl.length; i += cols) { if (String(strOf(tbl[i])) === String(strOf(a[0]))) return tbl[i + idx]; }
+    return '#N/A';
+  },
+  ISBLANK: a => (a[0] === '' || a[0] == null ? 1 : 0),
+  ISNUMBER: a => (asNum(a[0]) != null ? 1 : 0),
+  ISTEXT: a => (typeof a[0] === 'string' ? 1 : 0),
+  RANK: a => { const n = toNums(a[1]); return n.filter(x => x > numOf(a[0])).length + 1; },
+  STDEV: a => { const n = toNums(a); if (n.length < 2) return 0; const m = n.reduce((x, y) => x + y, 0) / n.length; return Math.sqrt(n.reduce((x, y) => x + Math.pow(y - m, 2), 0) / (n.length - 1)); },
+  ROW: () => 0, COLUMN: () => 0, ROWS: a => (a[0] && a[0].rows ? a[0].rows : 1), COLUMNS: a => (a[0] && a[0].cols ? a[0].cols : 1)
+};
+function callFn(name, args, ctx) {
+  const f = FN[name];
+  if (!f) { const e = new Error('未知函数'); e.fnErr = '#NAME?'; throw e; }
+  try { const r = f(args); return r === undefined ? 0 : r; }
+  catch (err) { const e = new Error('函数错误'); e.fnErr = '#VALUE!'; throw e; }
+}
+function refValue(ref, ctx) {
+  const clean = ref.replace(/\$/g, '');
+  const m = /^([A-Za-z]{1,3})([0-9]+)$/.exec(clean);
+  if (!m) throw new Error('引用错误');
+  const c = colIndex(m[1]), r = parseInt(m[2], 10) - 1;
+  return cellValue(r, c, ctx.stack || []);
+}
+function rangeValues(ref, ctx) {
+  const parts = ref.replace(/\$/g, '').split(':');
+  const a = /^([A-Za-z]{1,3})([0-9]+)$/.exec(parts[0]);
+  const b = /^([A-Za-z]{1,3})([0-9]+)$/.exec(parts[1]);
+  if (!a || !b) throw new Error('区域错误');
+  const c1 = colIndex(a[1]), r1 = parseInt(a[2], 10) - 1, c2 = colIndex(b[1]), r2 = parseInt(b[2], 10) - 1;
+  const values = [];
+  for (let r = Math.min(r1, r2); r <= Math.max(r1, r2); r++)
+    for (let c = Math.min(c1, c2); c <= Math.max(c1, c2); c++)
+      values.push(cellValue(r, c, ctx.stack || []));
+  return { range: true, values: values, rows: Math.abs(r2 - r1) + 1, cols: Math.abs(c2 - c1) + 1 };
+}
+function cellValue(r, c, stack) {
+  if (r < 0 || c < 0 || r >= MAXR || c >= MAXC) return 0;
+  const ct = getCell(r, c);
+  if (!ct) return '';
+  if (ct.err) return 0;
+  if (ct.f) {
+    const key = r + ',' + c;
+    if ((stack || []).indexOf(key) >= 0) return 0;
+    try { return evalFormula(ct.f, (stack || []).concat(key)); } catch (e) { return 0; }
+  }
+  return ct.v;
+}
+function evalFormula(text, stack) {
+  let src = String(text).trim();
+  if (src.charAt(0) === '=') src = src.slice(1);
+  if (src === '') return '';
+  const toks = tokenize(src);
+  let p = 0;
+  function peek() { return toks[p]; }
+  function eat(v) { const tk = toks[p]; if (tk && tk.t === 'op' && tk.v === v) { p++; return true; } return false; }
+  function primary() {
+    const tk = toks[p];
+    if (!tk) throw new Error('表达式不完整');
+    if (tk.t === 'num') { p++; return tk.v; }
+    if (tk.t === 'str') { p++; return { str: tk.v }; }
+    if (tk.t === 'ref') { p++; return refValue(tk.v, { stack: stack }); }
+    if (tk.t === 'range') { p++; return rangeValues(tk.v, { stack: stack }); }
+    if (tk.t === 'name') {
+      p++;
+      if (peek() && peek().t === 'op' && peek().v === '(') {
+        p++; const args = [];
+        if (!(peek() && peek().t === 'op' && peek().v === ')')) {
+          args.push(expr());
+          while (eat(',')) args.push(expr());
+        }
+        eat(')');
+        return callFn(tk.v, args, { stack: stack });
+      }
+      if (tk.v === 'TRUE') return 1;
+      if (tk.v === 'FALSE') return 0;
+      const e = new Error('未定义名称'); e.fnErr = '#NAME?'; throw e;
+    }
+    if (tk.t === 'op' && tk.v === '(') { p++; const v = expr(); eat(')'); return v; }
+    if (tk.t === 'op' && (tk.v === '-' || tk.v === '+')) { p++; const v = primary(); return tk.v === '-' ? -numOf(v) : numOf(v); }
+    throw new Error('语法错误');
+  }
+  function power() { let a = primary(); while (peek() && peek().t === 'op' && peek().v === '^') { p++; a = Math.pow(numOf(a), numOf(primary())); } return a; }
+  function mul() {
+    let a = power();
+    while (peek() && peek().t === 'op' && (peek().v === '*' || peek().v === '/')) {
+      const o = peek().v; p++;
+      const b = numOf(power());
+      a = o === '*' ? numOf(a) * b : (b === 0 ? 0 : numOf(a) / b);
+    }
+    return a;
+  }
+  function add() {
+    let a = mul();
+    while (peek() && peek().t === 'op' && (peek().v === '+' || peek().v === '-')) {
+      const o = peek().v; p++; const b = numOf(mul());
+      a = o === '+' ? numOf(a) + b : numOf(a) - b;
+    }
+    return a;
+  }
+  function cat() { let a = add(); while (peek() && peek().t === 'op' && peek().v === '&') { p++; a = strOf(a) + strOf(add()); } return a; }
+  function expr() {
+    let a = cat();
+    const tk = peek();
+    if (tk && tk.t === 'op' && ['<', '>', '<=', '>=', '<>', '='].indexOf(tk.v) >= 0) {
+      const o = tk.v; p++; const b = cat();
+      const cv = cmpVal(a, b);
+      if (o === '<') a = cv < 0 ? 1 : 0; else if (o === '>') a = cv > 0 ? 1 : 0;
+      else if (o === '<=') a = cv <= 0 ? 1 : 0; else if (o === '>=') a = cv >= 0 ? 1 : 0;
+      else if (o === '<>') a = cv !== 0 ? 1 : 0; else a = cv === 0 ? 1 : 0;
+    }
+    return a;
+  }
+  const v = expr();
+  if (v && v.range) return numOf(v.values[0]);
+  if (v && v.str !== undefined) return v.str;
+  return v;
+}
+/* 单元格公式计算与全表重算 */
+function computeCell(r, c) {
+  const ct = getCell(r, c);
+  if (!ct || !ct.f) return;
+  try {
+    const v = evalFormula(ct.f, [r + ',' + c]);
+    if (typeof v === 'string' && v.charAt(0) === '#') { ct.err = v; }
+    else { ct.v = v; ct.err = null; }
+  } catch (e) { ct.err = e.fnErr || '#ERROR!'; }
+}
+function recalcAll() {
+  const s = CS();
+  const keys = Object.keys(s.cells).filter(k => s.cells[k].f || s.cells[k].err);
+  for (let i = 0; i < 4; i++) keys.forEach(k => { const p = k.split('_'); computeCell(+p[0], +p[1]); });
+}
+function setCellInput(r, c, text) {
+  const ct = ensureCell(r, c);
+  const txt = String(text);
+  if (txt.charAt(0) === '=') { ct.f = txt; computeCell(r, c); }
+  else { ct.f = ''; ct.err = null; ct.v = txt; }
+}

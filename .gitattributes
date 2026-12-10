@@ -1,0 +1,27 @@
+# ===========================================================================
+# .gitattributes —— 统一换行符与文本/二进制判定
+# 目标：无论作者使用 Windows(CRLF) 还是 Linux/macOS(LF)，入库一律用 LF，
+#       检出时按 LF 还原，避免整个文件被"全行改动"的假 diff 淹没。
+# ===========================================================================
+
+# 默认：由 git 自动判文本，并按 LF 归一化
+* text=auto eol=lf
+
+# 显式声明为文本，参与 diff 与换行归一化
+*.html  text
+*.css   text
+*.js    text
+*.md    text
+*.json  text
+*.txt   text
+
+# 压缩后的第三方库：按二进制处理，避免无意义的逐行 diff
+vendors/*.min.js  -text -diff
+
+# 图片等二进制资源
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.webp  binary
+*.ico   binary

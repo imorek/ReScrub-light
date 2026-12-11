@@ -1,0 +1,61 @@
+# test/ · 门禁与基准
+
+只引入 Node 标准库，**不引入任何第三方依赖作为硬前提**；Web 自动化相关的 `jsdom` 是**可选**依赖，没装也能跑（覆盖会变浅，门禁不会失效）。
+
+| 文件 | 作用 | 依赖 |
+|---|---|---|
+| `smoke.js` | 加载冒烟：页面能否完整启动（模块齐全、boot 阶段、动作表规模、对话框体检） | jsdom 可选 |
+| `formula.assert.js` | 公式引擎断言（53 条，含 `%`、`#REF!`、`#DIV/0!`、日期函数等） | 无 |
+| `security.assert.js` | 安全断言：转义、口令不落盘 / 不进分享码 | jsdom |
+| `guard.assert.js` | 加载期防护断言：故障注入后必须出现可见错误卡片 | jsdom |
+| `server.assert.py` | 可选后端接口断言：版本、Origin 拦截、413 上限 | python3 |
+| `bench.js` | 30 万行规模基准，支持 `--baseline` 劣化检出 | 无 |
+| `ci.sh` | 一键门禁（8 步） | node；python3 可选 |
+| `dialog-probe.js` | 被 `smoke.js` 复用的对话框体检探针 | 无 |
+| `README.md` | 本文件 | — |
+
+## 快速开始
+
+```bash
+bash test/ci.sh                # 全量（含 30 万行基准，约 1–2 分钟）
+bash test/ci.sh --quick        # 跳过基准
+
+# 装 jsdom 以获得「真机加载」覆盖（可选，不装也能跑）
+cd test && npm install --no-save jsdom
+```
+
+## 各脚本用法
+
+```bash
+node test/smoke.js                        # 有 jsdom 走真机，没有自动退到 vm
+node test/formula.assert.js               # 53 条断言
+node test/security.assert.js
+node test/guard.assert.js                 # 故障注入（在临时副本上进行，不动工作树）
+python3 test/server.assert.py             # 本机 PYTHONHOME 异常时：env -u PYTHONHOME -u PYTHONPATH python3 …
+node test/bench.js                        # 30 万行基准
+node test/bench.js --save baseline.json   # 建基线
+node test/bench.js --baseline baseline.json   # 对比，劣化超阈值退出 1
+BENCH_ROWS=100000 BENCH_COLS=8 node test/bench.js
+```
+
+## 当前状态
+
+全部 8 个门禁步骤通过：加载冒烟（真机 + vm 双路径）、公式断言 53/53、安全断言 5/5、加载期防护 8/8、后端接口 7/7、Python 编译通过、规模基准可采集。
+
+**规模基准里有 ⚠ 标记是预期的**——它标出的是「已超过 `docs/optimization-plan.md` 第 9 节目标值」的项，正是待优化项（编辑 1 格重算 ~3.3 s vs 目标 16 ms、撤销 ~1.4 s vs 目标 50 ms）。用 `--baseline` 建立基线后，这些数字的任何劣化都会被拦住。
+
+## 三条使用约定
+
+1. **改 `js/` 后必须跑 `bash test/ci.sh`**。其中 `smoke.js` 是 P0 探测器：本项目曾因 `js/11-dialogs.js` 缺失，
+   导致 3 个文件顶层 `Object.assign(DIALOGS, …)` 抛错、`21-bootstrap.js` 在 125 行后被截断、`boot()` 永不执行——
+   表现为**整个界面不初始化**而不是「少一个功能」。这类问题只有加载冒烟能稳定抓住。
+2. **动到公式求值热路径时，必须跑 `node test/bench.js` 看秒数。** 曾有一次「给 `refValue` 加越界检查」的改动，
+   让 30 万公式格的全表重算从 4.6 s 涨到 16 s——原因是热路径上新增 `throw` 站点导致 V8 不再内联。
+   详见 `docs/optimization-plan.md` 第 1.1 节。
+3. **不要在本目录引入测试框架依赖。** 保持零硬依赖，`node test/xxx.js` 直接跑就是最高门槛最低的验证方式。
+
+## 不在本目录放什么
+
+- 业务代码（放 `js/`、`css/`、`server/`）
+- 需要真实 DOM 交互的浏览器端测试（当前桩环境按「加载期 + 纯逻辑」切分，交互仍需人工验收）
+- 任何第三方测试框架

@@ -23,7 +23,9 @@
 ReScrub-light/
 ├── index.html                     入口：只做样式/脚本挂载，不含业务逻辑
 ├── README.md                      本文件（维护说明）
-├── 项目文档.md                    完整项目文档（架构 / 功能清单 / 使用指南 / 维护约定）
+├── docs/
+│   ├── project.md                 完整项目文档（架构 / 功能清单 / 使用指南 / 维护约定）
+│   └── optimization-plan.md       30 万行规模优化方案（S1 止血 / S2 存储 / S3 计算 / S4 IO / S5 回归）
 ├── css/
 │   ├── 01-tokens-base.css         设计令牌（颜色/尺寸变量）与基础重置
 │   ├── 02-layout.css              界面骨架六段布局
@@ -63,8 +65,18 @@ ReScrub-light/
 │   ├── server.py                  可选本地数据增强 HTTP 服务（仅监听 127.0.0.1）
 │   ├── README.md                  服务启动与接口说明
 │   └── logs/                      服务日志目录（server.log 自动轮转，运行时生成）
-└── vendors/
-    └── echarts-5.6.0.min.js        图表库（本地化，离线可用）
+├── vendors/
+│   ├── README.md                  第三方库许可与升级说明
+│   └── echarts-5.6.0.min.js       图表库（本地化，离线可用）
+├── test/
+│   ├── ci.sh                      最小 CI 入口：bash test/ci.sh
+│   ├── smoke.js                   加载冒烟（两版真机加载，10 秒内发现白屏类回归）
+│   ├── formula.assert.js          公式引擎断言（53 条）
+│   ├── security.assert.js         安全断言（转义 / 口令不进快照与分享码）
+│   ├── guard.assert.js            加载期防护断言（缺文件必须可见报错）
+│   ├── server.assert.py           可选后端接口断言（版本 / 跨站拦截 / 413 上限）
+│   └── bench.js                   30 万行性能基准（node --expose-gc test/bench.js）
+└── LICENSE                        本项目许可（MIT；第三方库许可见 vendors/README.md）
 ```
 
 ---
@@ -565,7 +577,45 @@ fmt:{ col, bg, bd }, priority }`，存放在工作表的 `conds` 数组，随撤
 
 ---
 
-## 十四、版本管理（Git）
+## 十四、质量门禁与测试
+
+改完代码先跑门禁，再提交：
+
+```bash
+bash test/ci.sh
+```
+
+门禁共七步，任一失败即整体失败：
+
+| 步骤 | 脚本 | 查什么 |
+|---|---|---|
+| 1 | `node --check` 全部 js | 语法错误、括号不闭合这类硬错误 |
+| 2 | `test/smoke.js` | 两版真机加载：加载期无脚本错误、关键模块齐全、`boot()` 各阶段全成功、动作表达标 |
+| 3 | `test/formula.assert.js` | 公式引擎：百分比、`TEXTJOIN`、日期函数、除零与越界错误码等 53 条 |
+| 4 | `test/security.assert.js` | `esc()` 转义、单元格原文进属性前转义、口令字段遮蔽、导出剔除 `password` |
+| 5 | `test/guard.assert.js` | 加载期防护：正常时 `__rsReady === true`，缺文件时必须出现可见错误卡片 |
+| 6 | `python3 -m py_compile server/server.py` | 可选后端语法 |
+| 7 | `test/server.assert.py` | 可选后端接口：版本、`Origin` 跨站拦截、请求体 > 16 MB 返 413 |
+
+冒烟与断言脚本用 jsdom **真机加载页面**（不是静态扫描），所以能挡住「某个 js 丢失 /
+加载顺序被打乱 / 初始化阶段抛错」这类会让界面白屏的阻断级问题。依赖安装见下。
+
+```bash
+# 在 test/ 目录安装 jsdom（若已在 _verify/node_modules 装过，脚本会自动回退复用）
+cd test && npm i jsdom
+```
+
+规模基准单独跑（耗时较长，不进门禁）：
+
+```bash
+node --expose-gc test/bench.js
+```
+
+基准数字与后续优化路线见 `docs/optimization-plan.md`。
+
+---
+
+## 十五、版本管理（Git）
 
 本工程已用 Git 做版本管理，仓库建在 `ReScrub-light/` 目录内。常用操作：
 

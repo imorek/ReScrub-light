@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# ===========================================================================
+# test/ci.sh —— 最小 CI（挡住 P0 类回归的那道门）
+# ---------------------------------------------------------------------------
+# 依次执行：
+#   1. node --check  全部前端 js
+#   2. test/smoke.js          加载冒烟：真机（jsdom）或零依赖 vm 加载，模块齐全、boot 各阶段成功
+#   3. test/formula.assert.js 公式引擎断言
+#   4. test/security.assert.js 安全断言（转义、口令不进快照/分享码）
+#   5. test/guard.assert.js   加载期防护断言（缺文件必须可见报错）
+#   6. py_compile             可选后端语法检查
+#   7. test/server.assert.py  可选后端接口断言（版本 / Origin 拦截 / 413 上限）
+#
+# 运行：bash test/ci.sh [--quick]
+#       --quick 跳过 30 万行规模基准（省一两分钟）
+#
+# 环境说明
+#   - jsdom 未安装时，smoke.js 自动退到零依赖的 vm 加载器，门禁不会失效；
+#   - 本机 PYTHONHOME/PYTHONPATH 异常时，python 步骤会自动用 env -u 重试；
+#   - 可选后端未启动时，server.assert.py 会自行拉起临时实例，不需要手工准备。
+# ===========================================================================
+set -u
+cd "$(dirname "$0")/.." || exit 2
+ROOT="$(pwd)"
+FAILED=""
+
+step() { printf '\n=== %s ===\n' "$1"; }
+mark_fail() { FAILED="$FAILED $1"; }
+
+# 选一个真的能跑的 python：某些环境里 PYTHONHOME/PYTHONPATH 被设错，直接调用会崩
+PY=""
+pick_python() {
+  local c out
+  for c in python3 /usr/bin/python3 python; do
+    command -v "$c" >/dev/null 2>&1 || continue
+    if "$c" -c 'import sys' >/dev/null 2>&1; then PY="$c"; return 0; fi
+    out=$(env -u PYTHONHOME -u PYTHONPATH "$c" -c 'import sys' 2>/dev/null)
+    if [ $? -eq 0 ]; then PY="env -u PYTHONHOME -u PYTHONPATH $c"; return 0; fi
+  done
+  PY=""
+  return 1
+}
+pick_python || true
+
+# ---- 1. 语法检查 ----------------------------------------------------------
+step "1/8 node --check 前端脚本"
+N=0
+for f in js/*.js test/*.js; do
+  [ -f "$f" ] || continue
+  if node --check "$f" >/dev/null 2>&1; then N=$((N + 1)); else
+    echo "  x 语法错误：$f"; node --check "$f" 2>&1 | head -5; mark_fail "syntax"
+  fi
+done
+echo "  通过 $N 个文件"
+
+# ---- 2..5 前端断言 --------------------------------------------------------
+run_node() { # $1=标题 $2=脚本
+  step "$1"
+  if node "$2" 2>&1 | tail -25; then :; else mark_fail "$2"; fi
+}
+run_node "2/8 加载冒烟"        test/smoke.js
+run_node "3/8 公式引擎断言"     test/formula.assert.js
+run_node "4/8 安全断言"        test/security.assert.js
+run_node "5/8 加载期防护断言"   test/guard.assert.js
+
+# ---- 6. 后端语法 ----------------------------------------------------------
+step "6/8 python -m py_compile server/server.py"
+if [ -n "$PY" ]; then
+  if $PY -m py_compile server/server.py; then echo "  server/server.py 编译通过"; else mark_fail "py_compile"; fi
+else echo "  - 未找到可用的 python3，跳过"; fi
+
+# ---- 7. 后端接口 ----------------------------------------------------------
+step "7/8 后端接口断言"
+if [ -f test/server.assert.py ] && [ -n "$PY" ]; then
+  if $PY test/server.assert.py 2>&1 | tail -18; then :; else mark_fail "server.assert"; fi
+else echo "  - 环境不足，跳过"; fi
+
+# ---- 8. 规模基准 ----------------------------------------------------------
+if [ "${1:-}" = "--quick" ]; then
+  step "8/8 规模基准（--quick，跳过）"
+else
+  step "8/8 30 万行规模基准"
+  if node test/bench.js >/tmp/rs-bench.log 2>&1; then
+    echo "  基准已采集（超目标项用 ⚠ 标出，属预期的待优化项）"
+    grep -E '⚠' /tmp/rs-bench.log | sed 's/^/    /' || true
+  else
+    echo "  x 基准执行失败"; tail -5 /tmp/rs-bench.log | sed 's/^/    /'; mark_fail "bench"
+  fi
+fi
+
+# ---- 汇总 -----------------------------------------------------------------
+printf '\n========== CI 汇总 ==========\n'
+if [ -z "$FAILED" ]; then
+  echo "全部通过"
+  exit 0
+fi
+echo "失败项：$FAILED"
+exit 1

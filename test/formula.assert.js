@@ -1,0 +1,135 @@
+#!/usr/bin/env node
+/* ===========================================================================
+ * test/formula.assert.js —— 公式引擎断言（P1-2 回归基线）
+ * ---------------------------------------------------------------------------
+ * 在 jsdom 里真机加载工程版，逐条写入公式并核对计算结果，覆盖：
+ *   · 百分号语义（50% → 0.5）
+ *   · TEXTJOIN 首参为分隔符（不再把分隔符混入内容）
+ *   · YEAR / MONTH / DAY 读取引用单元格的日期
+ *   · 除零 #DIV/0!、越界引用 #REF! 错误码
+ *   · SUM/IF/ROUND/文本函数等常规功能回归
+ * 运行：node test/formula.assert.js
+ * =========================================================================== */
+'use strict';
+const path = require('path');
+
+function resolveJsdom() {
+  const cands = ['jsdom',
+    path.join(__dirname, 'node_modules', 'jsdom'),
+    path.join(__dirname, '..', '..', '_verify', 'node_modules', 'jsdom')];
+  for (const c of cands) { try { return require(c); } catch (e) {} }
+  console.error('× 未找到 jsdom 依赖：请在 test/ 目录执行 `npm i jsdom`。');
+  process.exit(2);
+}
+const { JSDOM, VirtualConsole } = resolveJsdom();
+
+const ROOT = path.resolve(__dirname, '..');
+const CUR_YEAR = new Date().getFullYear();
+
+/* 前置数据：A2=甲 A3=乙 A4=2020/3/5 A5=10 A6=20（列号 0 起） */
+const SETUP = [
+  { r: 1, c: 0, v: '甲' }, { r: 2, c: 0, v: '乙' },
+  { r: 3, c: 0, v: '2020/3/5' },
+  { r: 4, c: 0, v: '10' }, { r: 5, c: 0, v: '20' },
+];
+
+/* 断言用例：input 写入 (r,c)，expect 为期望结果；以 # 开头表示期望错误码 */
+const CASES = [
+  { n: '百分号相加 =50%+50%', r: 0, c: 1, input: '=50%+50%', expect: 1 },
+  { n: '纯百分号 =100%', r: 1, c: 1, input: '=100%', expect: 1 },
+  { n: '百分号乘法 =200%*2', r: 2, c: 1, input: '=200%*2', expect: 4 },
+  { n: '整数加百分号 =1+50%', r: 3, c: 1, input: '=1+50%', expect: 1.5 },
+  { n: '百分号乘整数 =25%*4', r: 4, c: 1, input: '=25%*4', expect: 1 },
+  { n: '单个百分号 =50%', r: 5, c: 1, input: '=50%', expect: 0.5 },
+  { n: '百分号与区域求和', r: 6, c: 1, input: '=10%+20%', expect: 0.3 },
+
+  { n: 'TEXTJOIN 短横分隔', r: 7, c: 1, input: '=TEXTJOIN("-",TRUE,A2:A3)', expect: '甲-乙' },
+  { n: 'TEXTJOIN 逗号分隔', r: 8, c: 1, input: '=TEXTJOIN(",",TRUE,A2:A3)', expect: '甲,乙' },
+  { n: 'TEXTJOIN 多文本参数', r: 9, c: 1, input: '=TEXTJOIN("-",TRUE,"x","y")', expect: 'x-y' },
+  { n: 'TEXTJOIN 空分隔符', r: 10, c: 1, input: '=TEXTJOIN("",TRUE,A2:A3)', expect: '甲乙' },
+  { n: 'TEXTJOIN 忽略空值', r: 11, c: 1, input: '=TEXTJOIN("-",FALSE,A2:A3)', expect: '甲-乙' },
+
+  { n: 'YEAR 读引用日期', r: 12, c: 1, input: '=YEAR(A4)', expect: 2020 },
+  { n: 'MONTH 读引用日期', r: 13, c: 1, input: '=MONTH(A4)', expect: 3 },
+  { n: 'DAY 读引用日期', r: 14, c: 1, input: '=DAY(A4)', expect: 5 },
+  { n: 'YEAR 读文本日期', r: 15, c: 1, input: '=YEAR("2021-06-15")', expect: 2021 },
+  { n: 'MONTH 读文本日期', r: 16, c: 1, input: '=MONTH("2021-06-15")', expect: 6 },
+  { n: 'YEAR(TODAY()) 为当年', r: 17, c: 1, input: '=YEAR(TODAY())', expect: CUR_YEAR },
+
+  { n: '除零 =1/0', r: 18, c: 1, input: '=1/0', expect: '#DIV/0!' },
+  { n: '除零 =(5/(3-3))', r: 19, c: 1, input: '=5/(3-3)', expect: '#DIV/0!' },
+  { n: '除零 =A5/0', r: 20, c: 1, input: '=A5/0', expect: '#DIV/0!' },
+  { n: 'MOD 除零', r: 21, c: 1, input: '=MOD(7,0)', expect: '#DIV/0!' },
+  { n: '越界行 =A600', r: 22, c: 1, input: '=A600', expect: '#REF!' },
+  { n: '越界列 =ZZ1', r: 23, c: 1, input: '=ZZ1', expect: '#REF!' },
+
+  { n: '优先级 =1+2*3', r: 24, c: 1, input: '=1+2*3', expect: 7 },
+  { n: '括号 =(1+2)*3', r: 25, c: 1, input: '=(1+2)*3', expect: 9 },
+  { n: '幂运算 =2^10', r: 26, c: 1, input: '=2^10', expect: 1024 },
+  { n: 'SUM 区域', r: 27, c: 1, input: '=SUM(A5:A6)', expect: 30 },
+  { n: 'AVERAGE 区域', r: 28, c: 1, input: '=AVERAGE(A5:A6)', expect: 15 },
+  { n: 'MAX 区域', r: 29, c: 1, input: '=MAX(A5:A6)', expect: 20 },
+  { n: 'MIN 区域', r: 30, c: 1, input: '=MIN(A5:A6)', expect: 10 },
+  { n: 'COUNT 数值计数', r: 31, c: 1, input: '=COUNT(A5:A6)', expect: 2 },
+  { n: 'COUNTA 非空计数', r: 32, c: 1, input: '=COUNTA(A2:A3)', expect: 2 },
+  { n: 'IF 真分支', r: 33, c: 1, input: '=IF(1>0,"是","否")', expect: '是' },
+  { n: 'IF 假分支', r: 34, c: 1, input: '=IF(1>2,"是","否")', expect: '否' },
+  { n: 'ROUND 保留两位', r: 35, c: 1, input: '=ROUND(3.14159,2)', expect: 3.14 },
+  { n: 'ABS 绝对值', r: 36, c: 1, input: '=ABS(-5)', expect: 5 },
+  { n: 'INT 向下取整', r: 37, c: 1, input: '=INT(3.9)', expect: 3 },
+  { n: 'MOD 正常取余', r: 38, c: 1, input: '=MOD(7,3)', expect: 1 },
+  { n: 'LEN 文本长度', r: 39, c: 1, input: '=LEN("abc")', expect: 3 },
+  { n: 'LEFT 截取', r: 40, c: 1, input: '=LEFT("hello",2)', expect: 'he' },
+  { n: 'RIGHT 截取', r: 41, c: 1, input: '=RIGHT("hello",2)', expect: 'lo' },
+  { n: 'UPPER 大写', r: 42, c: 1, input: '=UPPER("ab")', expect: 'AB' },
+  { n: 'LOWER 小写', r: 43, c: 1, input: '=LOWER("AB")', expect: 'ab' },
+  { n: 'TRIM 去空白', r: 44, c: 1, input: '=TRIM("  x  ")', expect: 'x' },
+  { n: 'CONCATENATE 拼接', r: 45, c: 1, input: '=CONCATENATE("a","b")', expect: 'ab' },
+  { n: 'CONCAT 区域拼接', r: 46, c: 1, input: '=CONCAT(A2:A3)', expect: '甲乙' },
+  { n: '文本连接符 &', r: 47, c: 1, input: '="a"&"b"', expect: 'ab' },
+  { n: '比较运算 <>', r: 48, c: 1, input: '=1<>2', expect: 1 },
+  { n: 'SQRT 开方', r: 49, c: 1, input: '=SQRT(9)', expect: 3 },
+  { n: 'POWER 乘方', r: 50, c: 1, input: '=POWER(2,3)', expect: 8 },
+  { n: '普通除法 =1/4', r: 51, c: 1, input: '=1/4', expect: 0.25 },
+  { n: '自引用不死循环', r: 52, c: 1, input: '=B53', expect: 0 },
+];
+
+let pass = 0, fail = 0;
+const bad = [];
+
+JSDOM.fromFile(path.join(ROOT, 'index.html'), {
+  runScripts: 'dangerously', resources: 'usable', pretendToBeVisual: true,
+  virtualConsole: new VirtualConsole(),
+}).then(dom => {
+  const w = dom.window;
+  const run = () => setTimeout(() => {
+    const res = w.eval(`(function(){
+      var setup = ${JSON.stringify(SETUP)};
+      setup.forEach(function (s) { setCellInput(s.r, s.c, s.v); });
+      var cases = ${JSON.stringify(CASES)};
+      var out = [];
+      cases.forEach(function (c) {
+        try { setCellInput(c.r, c.c, c.input); } catch (e) {}
+        var ct = getCell(c.r, c.c);
+        out.push({ n: c.n, expect: c.expect, v: ct ? ct.v : undefined, err: ct ? ct.err : undefined });
+      });
+      return out;
+    })()`);
+
+    res.forEach(t => {
+      let got = t.v, isErr = (typeof t.expect === 'string' && t.expect.charAt(0) === '#');
+      if (isErr) got = t.err;
+      let good;
+      if (isErr) good = String(got) === String(t.expect);
+      else if (typeof t.expect === 'number') good = typeof got === 'number' && Math.abs(got - t.expect) < 1e-9;
+      else good = String(got) === String(t.expect);
+      if (good) { pass++; console.log('  \u2713 ' + t.n); }
+      else { fail++; bad.push(t.n + ' → 实际 ' + (isErr ? t.err : t.v) + '，期望 ' + t.expect); console.log('  \u2717 ' + t.n + ' → 实际 ' + (isErr ? t.err : t.v) + '，期望 ' + t.expect); }
+    });
+    console.log('\n=== 公式断言汇总 ===');
+    console.log('PASS ' + pass + ' / FAIL ' + fail + '（共 ' + CASES.length + ' 条）');
+    process.exit(fail ? 1 : 0);
+  }, 900);
+  if (w.document.readyState === 'complete') run();
+  else w.addEventListener('load', run);
+}).catch(e => { console.error(e); process.exit(1); });

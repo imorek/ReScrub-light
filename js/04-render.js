@@ -132,7 +132,7 @@ function renderGrid() {
   renderHeads(c0, c1, r0, r1);
   renderSelection();
 }
-function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
 function renderHeads(c0, c1, r0, r1) {
   const s = CS(), g = gscroll;
   const ch = $id('colHeads'), rheads = $id('rowHeads');

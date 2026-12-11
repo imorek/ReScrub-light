@@ -40,6 +40,7 @@ import collections
 import json
 import logging
 import os
+import re
 import statistics
 import sys
 import threading
@@ -56,6 +57,7 @@ from urllib.parse import urlparse
 # 日志级别可用 --log-level 调整（DEBUG/INFO/WARNING/ERROR）。
 LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
 LOG_BUF_LIMIT = 500
+MAX_BODY = 16 * 1024 * 1024   # 单个请求体上限（16 MB），超出返回 413
 LOG_FILE = ""          # 由 setup_logging() 填充，供 /api/logs 与 /api/health 展示
 LOG_LEVEL = "INFO"
 LOG_BUF = collections.deque(maxlen=LOG_BUF_LIMIT)
@@ -268,8 +270,11 @@ def _db_sql_exec(cfg, sql, limit):
             if name == "pymssql":
                 conn = mod.connect(server=host, port=port or 1433, user=user, password=pwd, database=db or None)
             else:
-                conn = mod.connect("DRIVER={ODBC Driver 18 for SQL Server};SERVER=%s,%d;DATABASE=%s;UID=%s;PWD=%s;TrustServerCertificate=yes"
-                                   % (host, port or 1433, db, user, pwd))
+                # 用关键字传参代替手拼连接串，避免密码 / 库名里的特殊字符破坏连接串
+                conn = mod.connect(driver="ODBC Driver 18 for SQL Server",
+                                   server="%s,%d" % (host, port or 1433),
+                                   database=db or None, uid=user, pwd=pwd,
+                                   TrustServerCertificate="yes")
         elif kind == "oracle":
             conn = mod.connect(user=user, password=pwd, dsn="%s:%d/%s" % (host, port or 1521, db))
         elif kind == "dameng":
@@ -398,7 +403,7 @@ def db_query(p):
 
 
 SERVICE = "rescrub-light-backend"
-VERSION = "1.2"
+VERSION = "1.3"
 
 INDEX_HTML = """<!DOCTYPE html>
 <html lang="zh-CN"><meta charset="utf-8"><title>ReScrub-light · 本地数据增强服务</title>
@@ -615,8 +620,25 @@ class Handler(BaseHTTPRequestHandler):
     def log_error(self, fmt, *args):
         log.warning("HTTP %s", fmt % args)
 
+    def _origin_ok(self):
+        # 仅放行：无 Origin（本机直接调用 / file:// 场景）、Origin: null，
+        # 以及 127.0.0.1 / localhost / ::1 回环地址发起的请求；其余视为跨站
+        org = self.headers.get("Origin")
+        if not org or org == "null":
+            return True
+        return bool(re.match(r"^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$", org))
+
+    def _reject_origin(self):
+        log.warning("已拒绝跨站请求：Origin=%s 路径=%s", self.headers.get("Origin"), self.path)
+        self._json({"ok": False, "error": "跨站请求已被拒绝：仅允许本机页面访问（Origin 校验未通过）"}, 403)
+
     def _cors(self):
-        self.send_header("Access-Control-Allow-Origin", "*")
+        org = self.headers.get("Origin")
+        if org and self._origin_ok():
+            self.send_header("Access-Control-Allow-Origin", org)
+            self.send_header("Vary", "Origin")
+        elif not org:
+            self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Access-Control-Allow-Private-Network", "true")
@@ -644,6 +666,10 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = 0
+        if n > MAX_BODY:
+            log.warning("请求体过大已拒绝：%d 字节（上限 %d）", n, MAX_BODY)
+            self._json({"ok": False, "error": "请求体过大：单次上限 16 MB"}, 413)
+            return None
         raw = self.rfile.read(n) if n > 0 else b""
         if not raw:
             return {}
@@ -654,12 +680,18 @@ class Handler(BaseHTTPRequestHandler):
             return {}
 
     def do_OPTIONS(self):
+        if not self._origin_ok():
+            self._reject_origin()
+            return
         self.send_response(204)
         self._cors()
         self.send_header("Content-Length", "0")
         self.end_headers()
 
     def do_GET(self):
+        if not self._origin_ok():
+            self._reject_origin()
+            return
         path = urlparse(self.path).path
         if path == "/api/health":
             self._json({
@@ -683,9 +715,14 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok": False, "error": "未知路径 " + path}, 404)
 
     def do_POST(self):
+        if not self._origin_ok():
+            self._reject_origin()
+            return
         t0 = time.time()
         path = urlparse(self.path).path
         p = self._body()
+        if p is None:
+            return
         try:
             if path == "/api/stats":
                 self._json({"ok": True, "stats": calc_stats(p.get("values") or [])})
@@ -730,6 +767,9 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     setup_logging(args.log_level, None if args.no_log_file else args.log_file)
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        log.warning("监听地址 %s 不是本机回环地址：服务将对局域网 / 外部开放，"
+                    "如非必要请改用 --host 127.0.0.1 仅在本机使用", args.host)
     try:
         srv = ThreadingHTTPServer((args.host, args.port), Handler)
     except OSError as e:

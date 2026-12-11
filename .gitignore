@@ -39,3 +39,8 @@ node_modules/
 npm-debug.log*
 yarn-error.log*
 package-lock.json
+
+# ---- Python 相关（可选本地后端与验收脚本）----
+__pycache__/
+*.pyc
+*.pyo

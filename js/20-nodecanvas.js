@@ -96,7 +96,7 @@ const NC_TYPES = {
                 {k:'port',lb:'端口',t:'text',d:'3306'},
                 {k:'database',lb:'库 / 文件',t:'text',d:''},
                 {k:'user',lb:'用户',t:'text',d:''},
-                {k:'password',lb:'密码',t:'text',d:''},
+                {k:'password',lb:'密码',t:'password',d:''},
                 {k:'sql',lb:'SQL / 集合',t:'area',d:'SELECT * FROM 表名'},
                 {k:'head',lb:'首行标题',t:'sel',d:'1',o:[['1','是'],['0','否']]},
                 {k:'headRows',lb:'标题行数',t:'num',d:'1',min:0,step:1,when:function(n){return String(n.f.head)==='0';}} ] },
@@ -1629,6 +1629,8 @@ function ncFieldHtml(nd, fd) {
     body = '<textarea data-f="' + fd.k + '"' + (ro ? ' readonly title="由所选文件载入；把「来源」切成手动粘贴即可编辑"' : '') + '>' + esc(v) + '</textarea>';
   } else if (fd.t === 'num') {
     body = '<input data-f="' + fd.k + '" type="number"' + (fd.min != null ? ' min="' + fd.min + '"' : '') + (fd.step != null ? ' step="' + fd.step + '"' : '') + ' value="' + ncAttr(v) + '">';
+  } else if (fd.t === 'password') {
+    body = '<input data-f="' + fd.k + '" type="password" autocomplete="new-password" value="' + ncAttr(v) + '">';
   } else {
     body = '<input data-f="' + fd.k + '" type="text" value="' + ncAttr(v) + '">';
   }
@@ -2237,6 +2239,15 @@ function ncWireSplit() {
 }
 
 /* ============================ 流程库联动 ============================ */
+/* 保存 / 导出 / 生成分享码时剔除节点参数中的敏感字段，避免密码等随流程外泄 */
+function ncStripSecrets(f) {
+  var o = {};
+  Object.keys(f || {}).forEach(function (k) {
+    if (/pass|pwd|secret|token|credential/i.test(k)) return;
+    o[k] = f[k];
+  });
+  return o;
+}
 function ncToFlow() {
   return {
     v: 1, sig: (typeof FLOW_SIG !== 'undefined' ? FLOW_SIG : 'ReScrub-light/flow@1'),
@@ -2246,7 +2257,7 @@ function ncToFlow() {
     created: (typeof flowNow === 'function' ? flowNow() : ''),
     init: null, steps: [],
     nodes: {
-      nodes: NC.nodes.map(function (n) { return { id: n.id, type: n.type, name: n.name, x: n.x, y: n.y, f: Object.assign({}, n.f) }; }),
+      nodes: NC.nodes.map(function (n) { return { id: n.id, type: n.type, name: n.name, x: n.x, y: n.y, f: ncStripSecrets(n.f) }; }),
       edges: NC.edges.map(function (e) { return { from: e.from, to: e.to }; }),
       view: { x: NC.view.x, y: NC.view.y, k: NC.view.k },
       split: NC.split

@@ -4,6 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ReScrub-light</title>
+<script>
+/* 加载期防护：任一脚本文件加载失败时先记录下来，供末尾自检统一给出可见提示 */
+window.__rsLoadErr = window.__rsLoadErr || [];
+window.addEventListener('error', function (e) {
+  var t = e && e.target;
+  if (t && t.tagName === 'SCRIPT') { window.__rsLoadErr.push(t.src || '(内联脚本)'); }
+}, true);
+</script>
 <!-- ==========================================================================
      入口文件：只负责挂载样式与脚本，界面结构在下方 body 中。
      样式顺序：设计令牌/基础 → 骨架布局 → 浮层 → 功能区补充
@@ -32,7 +40,7 @@
        22-errorlog    全局错误捕获与运行日志中心 → 01、10（最后加载）
      详见 README.md 的模块说明。
      ========================================================================== -->
-<script src="vendors/echarts-5.6.0.min.js"></script>
+<script src="vendors/echarts-5.6.0.min.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
 <link rel="stylesheet" href="css/01-tokens-base.css">
 <link rel="stylesheet" href="css/02-layout.css">
 <link rel="stylesheet" href="css/03-overlays.css">
@@ -251,27 +259,51 @@
   </footer>
 </div>
 <div id="menuLayer"></div>
-<script src="js/01-core.js"></script>
-<script src="js/02-ribbon.js"></script>
-<script src="js/03-model.js"></script>
-<script src="js/04-render.js"></script>
-<script src="js/05-formula.js"></script>
-<script src="js/06-interaction.js"></script>
-<script src="js/07-history.js"></script>
-<script src="js/08-structure.js"></script>
-<script src="js/09-menu.js"></script>
-<script src="js/10-actions.js"></script>
-<script src="js/11-dialogs.js"></script>
-<script src="js/12-charts.js"></script>
-<script src="js/13-commands.js"></script>
-<script src="js/14-sidepanel.js"></script>
-<script src="js/15-formulahelp.js"></script>
-<script src="js/16-backend.js"></script>
-<script src="js/17-fill.js"></script>
-<script src="js/18-conditional.js"></script>
-<script src="js/19-flows.js"></script>
-<script src="js/20-nodecanvas.js"></script>
-<script src="js/21-bootstrap.js"></script>
-<script src="js/22-errorlog.js"></script>
+<script src="js/01-core.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/02-ribbon.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/03-model.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/04-render.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/05-formula.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/06-interaction.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/07-history.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/08-structure.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/09-menu.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/10-actions.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/11-dialogs.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/12-charts.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/13-commands.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/14-sidepanel.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/15-formulahelp.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/16-backend.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/17-fill.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/18-conditional.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/19-flows.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/20-nodecanvas.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/21-bootstrap.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/22-errorlog.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script>
+/* 启动自检：核心模块是否到位、各初始化阶段是否成功；异常时给出可见提示，避免静默白屏 */
+(function () {
+  var need = ['toast', 'CS', 'getCell', 'renderGrid', 'evalFormula', 'openDialog', 'ACTIONS', 'boot', 'RSLog'];
+  var miss = [], i;
+  for (i = 0; i < need.length; i++) {
+    try { if (typeof window.eval(need[i]) === 'undefined') miss.push(need[i]); } catch (e) { miss.push(need[i]); }
+  }
+  var loadErr = window.__rsLoadErr || [];
+  var bootFail = window.__bootFail || [];
+  window.__rsReady = !miss.length && !loadErr.length && !bootFail.length;
+  if (miss.length || loadErr.length) {
+    var d = document.createElement('div');
+    d.className = 'rs-loaderr';
+    d.setAttribute('role', 'alert');
+    d.style.cssText = 'position:fixed;left:16px;bottom:16px;z-index:99999;max-width:560px;padding:12px 14px;border:1px solid #e0a03a;border-radius:8px;background:#fff7e6;color:#7a4a00;font:13px/1.7 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.18)';
+    d.innerHTML = '<b>界面未能完整启动</b>' +
+      '<div>缺失模块：' + (miss.join('、') || '无') + '</div>' +
+      '<div>加载失败：' + (loadErr.join('；') || '无') + '</div>' +
+      '<div>请确认 js / css 目录与本文件同级且完整；也可改用单文件版。</div>';
+    (document.body || document.documentElement).appendChild(d);
+  }
+})();
+</script>
 </body>
 </html>

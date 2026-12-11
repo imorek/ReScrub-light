@@ -58,6 +58,13 @@ function datePart(a, k) {
   if (k === 'm') return d.getMonth() + 1;
   return d.getDate();
 }
+/* 将解析器包装值还原为标量：字符串字面量是 {str}，区域取首值。
+   IS* 等检查函数必须先解包，不能把包装对象本身当作单元格值。 */
+function unwrap(v) {
+  if (v && v.range) return v.values[0];
+  if (v && v.str !== undefined) return v.str;
+  return v;
+}
 function asNum(v) {
   if (v === null || v === undefined || v === '') return null;
   if (typeof v === 'number') return v;
@@ -115,6 +122,8 @@ function matchCriteria(v, crit) {
   }
   return String(strOf(v)).toLowerCase() === c.toLowerCase();
 }
+/* 只有这些函数接收 {value, ref} 延迟实参；其余函数仍收急切求值后的值。 */
+const DEFERRED_FN = { IFERROR: 1, ROW: 1, COLUMN: 1 };
 const FN = {
   SUM: a => toNums(a).reduce((x, y) => x + y, 0),
   AVERAGE: a => { const n = toNums(a); return n.length ? n.reduce((x, y) => x + y, 0) / n.length : 0; },
@@ -133,7 +142,11 @@ const FN = {
   AND: a => toNums(a).every(x => x) ? 1 : 0,
   OR: a => toNums(a).some(x => x) ? 1 : 0,
   NOT: a => (numOf(a[0]) ? 0 : 1),
-  IFERROR: a => a[0],
+  /* 延迟实参：第一参求值失败时才求第二参，避免 1/0 在进入函数前已抛出。 */
+  IFERROR: a => {
+    try { return a[0].value(); }
+    catch (e) { return a.length > 1 ? a[1].value() : 0; }
+  },
   ABS: a => Math.abs(numOf(a[0])),
   INT: a => Math.floor(numOf(a[0])),
   ROUND: a => { const d = a.length > 1 ? numOf(a[1]) : 0; const f = Math.pow(10, d); return Math.round(numOf(a[0]) * f) / f; },
@@ -141,7 +154,7 @@ const FN = {
   ROUNDDOWN: a => { const d = a.length > 1 ? numOf(a[1]) : 0; const f = Math.pow(10, d); return Math.floor(numOf(a[0]) * f) / f; },
   MOD: a => { const d = numOf(a[1]); if (d === 0) throwErr('#DIV/0!'); return numOf(a[0]) % d; },
   POWER: a => Math.pow(numOf(a[0]), numOf(a[1])),
-  SQRT: a => Math.sqrt(Math.abs(numOf(a[0]))),
+  SQRT: a => { const n = numOf(a[0]); if (n < 0) throwErr('#NUM!'); return Math.sqrt(n); },
   SIGN: a => Math.sign(numOf(a[0])),
   MEDIAN: a => { const n = toNums(a).sort((x, y) => x - y); if (!n.length) return 0; const m = Math.floor(n.length / 2); return n.length % 2 ? n[m] : (n[m - 1] + n[m]) / 2; },
   LARGE: a => { const n = toNums(a).sort((x, y) => y - x); return n[numOf(a[1]) - 1] || 0; },
@@ -167,7 +180,7 @@ const FN = {
   YEAR: a => datePart(a, 'y'),
   MONTH: a => datePart(a, 'm'),
   DAY: a => datePart(a, 'd'),
-  DAYS: a => Math.round(numOf(a[0]) - numOf(a[1])) || 1,
+  DAYS: a => Math.round(numOf(a[0]) - numOf(a[1])),
   VLOOKUP: a => {
     const tbl = a[1] && a[1].range ? a[1].values : [];
     const cols = a[1] && a[1].cols ? a[1].cols : 1;
@@ -175,18 +188,34 @@ const FN = {
     for (let i = 0; i + idx < tbl.length; i += cols) { if (String(strOf(tbl[i])) === String(strOf(a[0]))) return tbl[i + idx]; }
     return '#N/A';
   },
-  ISBLANK: a => (a[0] === '' || a[0] == null ? 1 : 0),
-  ISNUMBER: a => (asNum(a[0]) != null ? 1 : 0),
-  ISTEXT: a => (typeof a[0] === 'string' ? 1 : 0),
+  ISBLANK: a => { const v = unwrap(a[0]); return (v === '' || v == null) ? 1 : 0; },
+  ISNUMBER: a => (typeof unwrap(a[0]) === 'number' ? 1 : 0),
+  ISTEXT: a => (typeof unwrap(a[0]) === 'string' ? 1 : 0),
   RANK: a => { const n = toNums(a[1]); return n.filter(x => x > numOf(a[0])).length + 1; },
   STDEV: a => { const n = toNums(a); if (n.length < 2) return 0; const m = n.reduce((x, y) => x + y, 0) / n.length; return Math.sqrt(n.reduce((x, y) => x + Math.pow(y - m, 2), 0) / (n.length - 1)); },
-  ROW: () => 0, COLUMN: () => 0, ROWS: a => (a[0] && a[0].rows ? a[0].rows : 1), COLUMNS: a => (a[0] && a[0].cols ? a[0].cols : 1)
+  ROW: (a, ctx) => {
+    if (!a.length) return ctx && ctx.at ? ctx.at.r + 1 : 0;
+    const pos = a[0].ref ? refPosition(a[0].ref) : null;
+    return pos ? pos.r + 1 : 0;
+  },
+  COLUMN: (a, ctx) => {
+    if (!a.length) return ctx && ctx.at ? ctx.at.c + 1 : 0;
+    const pos = a[0].ref ? refPosition(a[0].ref) : null;
+    return pos ? pos.c + 1 : 0;
+  },
+  ROWS: a => (a[0] && a[0].rows ? a[0].rows : 1), COLUMNS: a => (a[0] && a[0].cols ? a[0].cols : 1)
 };
 function callFn(name, args, ctx) {
   const f = FN[name];
   if (!f) { const e = new Error('未知函数'); e.fnErr = '#NAME?'; throw e; }
-  try { const r = f(args); return r === undefined ? 0 : r; }
+  try { const r = f(args, ctx); return r === undefined ? 0 : r; }
   catch (err) { if (err && err.fnErr) throw err; const e = new Error('函数错误'); e.fnErr = '#VALUE!'; throw e; }
+}
+/* 只解析地址，不读取单元格值；供 ROW/COLUMN 的延迟引用参数使用。 */
+function refPosition(ref) {
+  const first = String(ref).replace(/\$/g, '').split(':')[0];
+  const m = /^([A-Za-z]{1,3})([0-9]+)$/.exec(first);
+  return m ? { r: parseInt(m[2], 10) - 1, c: colIndex(m[1]) } : null;
 }
 function refValue(ref, ctx) {
   const clean = ref.replace(/\$/g, '');
@@ -215,11 +244,11 @@ function cellValue(r, c, stack) {
   if (ct.f) {
     const key = r + ',' + c;
     if ((stack || []).indexOf(key) >= 0) return 0;
-    try { return evalFormula(ct.f, (stack || []).concat(key)); } catch (e) { return 0; }
+    try { return evalFormula(ct.f, (stack || []).concat(key), { r: r, c: c }); } catch (e) { return 0; }
   }
   return ct.v;
 }
-function evalFormula(text, stack) {
+function evalFormula(text, stack, at) {
   let src = String(text).trim();
   if (src.charAt(0) === '=') src = src.slice(1);
   if (src === '') return '';
@@ -239,11 +268,34 @@ function evalFormula(text, stack) {
       if (peek() && peek().t === 'op' && peek().v === '(') {
         p++; const args = [];
         if (!(peek() && peek().t === 'op' && peek().v === ')')) {
-          args.push(expr());
-          while (eat(',')) args.push(expr());
+          if (DEFERRED_FN[tk.v]) {
+            /* 只扫描实参 token 区间，不在扫描阶段求值。该逻辑内联在冷分支里，
+               避免普通公式为 deferredArgs() 额外创建一个闭包。 */
+            do {
+              const from = p;
+              let depth = 0;
+              while (p < toks.length) {
+                const argTk = toks[p];
+                if (argTk.t === 'op' && argTk.v === '(') depth++;
+                else if (argTk.t === 'op' && argTk.v === ')') { if (depth === 0) break; depth--; }
+                else if (argTk.t === 'op' && argTk.v === ',' && depth === 0) break;
+                p++;
+              }
+              const ref = p === from + 1 && (toks[from].t === 'ref' || toks[from].t === 'range') ? toks[from].v : null;
+              args.push({
+                ref: ref,
+                value: function () {
+                  const saved = p;
+                  p = from;
+                  try { return expr(); } finally { p = saved; }
+                }
+              });
+              if (!eat(',')) break;
+            } while (p < toks.length);
+          } else { args.push(expr()); while (eat(',')) args.push(expr()); }
         }
         eat(')');
-        return callFn(tk.v, args, { stack: stack });
+        return callFn(tk.v, args, { stack: stack, at: at });
       }
       if (tk.v === 'TRUE') return 1;
       if (tk.v === 'FALSE') return 0;
@@ -317,7 +369,7 @@ function computeCell(r, c) {
   const bad = fnCheck(ct.f);
   if (bad) { ct.err = bad; ct.v = ''; return; }
   try {
-    const v = evalFormula(ct.f, [r + ',' + c]);
+    const v = evalFormula(ct.f, [r + ',' + c], { r: r, c: c });
     if (typeof v === 'string' && v.charAt(0) === '#') { ct.err = v; }
     else { ct.v = v; ct.err = null; }
   } catch (e) { ct.err = e.fnErr || '#ERROR!'; }

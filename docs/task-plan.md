@@ -55,25 +55,20 @@
 
 ### P1-1 最小 CI ✅ 已完成
 
-`test/ci.sh` 一键 7 步：`node --check` → `smoke.js` → `formula.assert.js` → `security.assert.js` → `guard.assert.js` → `py_compile` → `server.assert.py`。任一环节失败整体退出 1。
+`test/ci.sh` 一键 8 步：`node --check` → `smoke.js` → `formula.assert.js` → `security.assert.js` → `guard.assert.js` → `py_compile` → `server.assert.py` → 30 万行基准。任一环节失败整体退出 1；`--quick` 跳过基准。
 
-### P1-2 公式引擎修正 🟡 部分完成
+### P1-2 公式引擎修正 ✅ 已完成
 
-已修（随合并引入 6 项）：`%` 后缀运算符（`postfix()` 正确接入优先级链）、`YEAR/MONTH/DAY` 取入参、`TEXTJOIN` 分隔符与 `ignore_empty` 语义、`MOD` 除零抛 `#DIV/0!`、坏引用抛 `#REF!`、错误码沿调用链传播。
+随合并引入 6 项：`%` 后缀运算符、`YEAR/MONTH/DAY` 取入参、`TEXTJOIN` 分隔符与 `ignore_empty` 语义、`MOD` 除零抛 `#DIV/0!`、坏引用抛 `#REF!`、错误码沿调用链传播。
 
-**仍未修**（已由 `test/formula.assert.js` 以 xfail 记录）：
+本轮收尾 7 项：
 
-| 公式 | 当前 | 应为 | 根因 |
-|---|---|---|---|
-| `=SQRT(-4)` | 2 | `#NUM!` | 用 `Math.abs` 掩盖错误 |
-| `=DAYS(a,a)` | 1 | 0 | `FN.DAYS` 的 `\|\| 1` 改写合法结果 |
-| `=IFERROR(1/0,0)` | 0（碰巧对） | 0 | 实现是 `a => a[0]`，并不捕获错误 |
-| `=ROW()` / `=COLUMN()` | 0 | 引用行/列号 | 恒返回 0，等于造假 |
-| `=ISTEXT("a")` | 0 | 1 | `FN` 用 `typeof a[0]==='string'`，引擎把字面量包成 `{str:…}` |
-| `=ISBLANK("")` | 0 | 1 | 同上，`a[0]===''` 恒假 |
-| `=ISNUMBER("5")` | 0（碰巧对） | 0 | `String({str:'5'})` 得 `[object Object]`，结论对但实现脆弱 |
+- `SQRT(-4)` 返回 `#NUM!`，不再用 `Math.abs` 掩盖错误；`DAYS(a,a)` 返回 0。
+- `IFERROR` 使用 token 区间延迟实参，能捕获 `#DIV/0!`、`#NUM!`、`#NAME?`，且只在需要时求值备用分支。
+- `ROW()` / `COLUMN()` 通过 `evalFormula(..., at)` 获得当前位置；显式引用只解析地址、不读取值。
+- 新增 `unwrap()`，`ISTEXT` / `ISBLANK` / `ISNUMBER` 不再把 `{str}` 包装对象当标量。
 
-**系统性解法**：给 `FN` 加一个 `unwrap(v)` 前置（`{str}` → 字符串、`{range}` → 首值/数组），所有函数统一走它，而不是逐个打补丁。
+**验收**：`node test/formula.assert.js` 60/60；非错误用例同时要求 `ct.err` 为空。`bash test/ci.sh` 全绿。30 万行同环境对照：修改前 3.535 s/轮、修改后 3.491 s/轮，无重算性能回归。
 
 ### P1-3 凭据泄漏封堵 ✅ 已完成（随合并引入）
 
@@ -150,4 +145,4 @@
 
 ## 下一步建议
 
-按性价比排序：**P1-2 剩余的 7 项公式缺陷**（`unwrap()` 一次性解决大部分，已有 xfail 当验收表）→ **P3-S1 止血**（差分撤销 + 视口二分，三天内让 30 万行从「不能用」变「敢用」）→ 其余。
+按性价比排序：**P3-S1 止血**（差分撤销 + 视口二分，三天内让 30 万行从「不能用」变「敢用」，详见 `docs/scale-s1-plan.md`）→ 其余。P1-2 公式缺陷已全部关闭。

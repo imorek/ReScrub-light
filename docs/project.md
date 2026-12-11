@@ -774,13 +774,13 @@ myDlg: {
 bash test/ci.sh
 ```
 
-七步依次为：语法检查（`node --check` 全部 js）→ 加载冒烟（`test/smoke.js`，两版真机加载、
-`boot()` 八阶段全成功、动作表达标）→ 公式断言（`test/formula.assert.js`，53 条）→
+八步依次为：语法检查（`node --check` 全部 js）→ 加载冒烟（`test/smoke.js`，真机或 vm 加载、
+`boot()` 八阶段全成功、动作表达标）→ 公式断言（`test/formula.assert.js`，60 条）→
 安全断言（`test/security.assert.js`）→ 加载期防护断言（`test/guard.assert.js`，缺文件时必须
 出现可见错误卡片）→ 后端语法（`py_compile`）→ 后端接口断言（`test/server.assert.py`，
-版本 / 跨站拦截 / 413）。任一步失败即整体失败。
+版本 / 跨站拦截 / 413）→ 30 万行规模基准。任一步失败即整体失败；`bash test/ci.sh --quick` 跳过基准。
 
-规模基准单独跑，不进日常门禁：
+规模基准也可单独跑：
 
 ```bash
 node --expose-gc test/bench.js

@@ -6,7 +6,8 @@
  *   · 百分号语义（50% → 0.5）
  *   · TEXTJOIN 首参为分隔符（不再把分隔符混入内容）
  *   · YEAR / MONTH / DAY 读取引用单元格的日期
- *   · 除零 #DIV/0!、越界引用 #REF! 错误码
+ *   · 除零 #DIV/0!、越界引用 #REF!、负数开方 #NUM! 错误码
+ *   · IFERROR 延迟求值、ROW/COLUMN 当前位置、IS* 标量解包
  *   · SUM/IF/ROUND/文本函数等常规功能回归
  * 运行：node test/formula.assert.js
  * =========================================================================== */
@@ -92,6 +93,14 @@ const CASES = [
   { n: 'POWER 乘方', r: 50, c: 1, input: '=POWER(2,3)', expect: 8 },
   { n: '普通除法 =1/4', r: 51, c: 1, input: '=1/4', expect: 0.25 },
   { n: '自引用不死循环', r: 52, c: 1, input: '=B53', expect: 0 },
+
+  { n: 'SQRT 负数返回 #NUM!', r: 53, c: 1, input: '=SQRT(-4)', expect: '#NUM!' },
+  { n: 'DAYS 同日期差为零', r: 54, c: 1, input: '=DAYS(10,10)', expect: 0 },
+  { n: 'IFERROR 捕获除零错误', r: 55, c: 1, input: '=IFERROR(1/0,0)', expect: 0 },
+  { n: 'ROW/COLUMN 返回当前位置', r: 56, c: 1, input: '=ROW()+COLUMN()', expect: 59 },
+  { n: 'ISTEXT 解包字符串字面量', r: 57, c: 1, input: '=ISTEXT("a")', expect: 1 },
+  { n: 'ISBLANK 解包空字符串', r: 58, c: 1, input: '=ISBLANK("")', expect: 1 },
+  { n: 'ISNUMBER 不把数字文本当数值', r: 59, c: 1, input: '=ISNUMBER("5")', expect: 0 },
 ];
 
 let pass = 0, fail = 0;
@@ -121,8 +130,8 @@ JSDOM.fromFile(path.join(ROOT, 'index.html'), {
       if (isErr) got = t.err;
       let good;
       if (isErr) good = String(got) === String(t.expect);
-      else if (typeof t.expect === 'number') good = typeof got === 'number' && Math.abs(got - t.expect) < 1e-9;
-      else good = String(got) === String(t.expect);
+      else if (typeof t.expect === 'number') good = typeof got === 'number' && Math.abs(got - t.expect) < 1e-9 && !t.err;
+      else good = String(got) === String(t.expect) && !t.err;
       if (good) { pass++; console.log('  \u2713 ' + t.n); }
       else { fail++; bad.push(t.n + ' → 实际 ' + (isErr ? t.err : t.v) + '，期望 ' + t.expect); console.log('  \u2717 ' + t.n + ' → 实际 ' + (isErr ? t.err : t.v) + '，期望 ' + t.expect); }
     });

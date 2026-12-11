@@ -4,6 +4,7 @@
 > 另一份副本 `~/Downloads/ReScrub-light-bd-202612112150` 的领先资产已全部合并进来（见「合并记录」），它不再作为开发线。
 >
 > 配套文档：`docs/project.md`（项目主文档）、`docs/optimization-plan.md`（30 万行规模优化）、`docs/naming-convention.md`（命名规范）。
+> 详细实施：`docs/formula-fix-plan.md`（P1-2 公式收尾，6 步）、`docs/scale-s1-plan.md`（P3-S1 止血，3 天）。
 > 配套测试：`test/`（`bash test/ci.sh` 一键门禁）。
 
 ## 优先级定义

@@ -9,7 +9,9 @@
  *   · 除零 #DIV/0!、越界引用 #REF!、负数开方 #NUM! 错误码
  *   · IFERROR 延迟求值与异常后的参数边界、ROW/COLUMN 当前位置
  *   · IS* 区分公式字面量、直接录入数字、文本与空白单元格
- *   · SUM/ROUND/文本函数、IF 分支完整性与公式语法检查（共 87 条）
+ *   · SUM/ROUND/文本函数、IF 分支完整性与公式语法检查（共 100 条）
+ *   · F2.1：跨格错误传播、IFERROR 捕获、VLOOKUP #N/A 与错误旧值清理
+ *   · 单用例可用 setup 先写入上游单元格；所有错误用例同时要求值为空
  * 运行：node test/formula.assert.js
  * =========================================================================== */
 'use strict';
@@ -139,6 +141,21 @@ const CASES = [
   { n: 'IF 缺少真分支报错', r: 84, c: 1, input: '=IF(1)', expect: '#ERROR!' },
   { n: 'IF 未使用空参数也报错', r: 85, c: 1, input: '=IF(1,2,)', expect: '#ERROR!' },
   { n: 'IFERROR 未使用空备用参数也报错', r: 86, c: 1, input: '=IFERROR(1,)', expect: '#ERROR!' },
+
+  /* F2.1：错误沿单元格引用传播；IF/IFERROR 只处理实际执行的分支。 */
+  { n: '跨格引用传播除零错误', r: 87, c: 1, input: '=A10', setup: [{ r: 9, c: 0, v: '=1/0' }], expect: '#DIV/0!' },
+  { n: '跨格错误参与算术仍传播', r: 88, c: 1, input: '=A10+1', setup: [{ r: 9, c: 0, v: '=1/0' }], expect: '#DIV/0!' },
+  { n: 'IFERROR 捕获跨格除零错误', r: 89, c: 1, input: '=IFERROR(A10,99)', setup: [{ r: 9, c: 0, v: '=1/0' }], expect: 99 },
+  { n: 'IFERROR 备用分支错误继续传播', r: 90, c: 1, input: '=IFERROR(A10,A11)', setup: [{ r: 9, c: 0, v: '=1/0' }, { r: 10, c: 0, v: '=SQRT(-4)' }], expect: '#NUM!' },
+  { n: 'IF 真分支不读取错误备用格', r: 91, c: 1, input: '=IF(1,2,A10)', setup: [{ r: 9, c: 0, v: '=1/0' }], expect: 2 },
+  { n: 'IF 假分支不读取错误备用格', r: 92, c: 1, input: '=IF(0,A10,2)', setup: [{ r: 9, c: 0, v: '=1/0' }], expect: 2 },
+  { n: '区域引用传播单元格错误', r: 93, c: 1, input: '=SUM(A10:A10)', setup: [{ r: 9, c: 0, v: '=1/0' }], expect: '#DIV/0!' },
+  { n: 'VLOOKUP 未命中返回 #N/A', r: 94, c: 1, input: '=VLOOKUP("x",A2:A3,1)', expect: '#N/A' },
+  { n: 'IFERROR 捕获 VLOOKUP #N/A', r: 95, c: 1, input: '=IFERROR(VLOOKUP("x",A2:A3,1),99)', expect: 99 },
+  { n: 'IFERROR 捕获上游 #NAME?', r: 96, c: 1, input: '=IFERROR(A10,99)', setup: [{ r: 9, c: 0, v: '=NO_SUCH_FN()' }], expect: 99 },
+  { n: '跨格语法错误不被 IFERROR 吞掉', r: 97, c: 1, input: '=IFERROR(A10,99)', setup: [{ r: 9, c: 0, v: '=1 2' }], expect: '#ERROR!' },
+  { n: '跨格引用传播 #N/A', r: 98, c: 1, input: '=A10', setup: [{ r: 9, c: 0, v: '=VLOOKUP("x",A2:A3,1)' }], expect: '#N/A' },
+  { n: '公式出错时清理旧值', r: 99, c: 1, input: '=1/0', setup: [{ r: 99, c: 1, v: '=1' }], expect: '#DIV/0!' },
 ];
 
 let pass = 0, fail = 0;
@@ -156,6 +173,7 @@ JSDOM.fromFile(path.join(ROOT, 'index.html'), {
       var cases = ${JSON.stringify(CASES)};
       var out = [];
       cases.forEach(function (c) {
+        if (c.setup) c.setup.forEach(function (s) { setCellInput(s.r, s.c, s.v); });
         try { setCellInput(c.r, c.c, c.input); } catch (e) {}
         var ct = getCell(c.r, c.c);
         out.push({ n: c.n, expect: c.expect, v: ct ? ct.v : undefined, err: ct ? ct.err : undefined });
@@ -167,7 +185,7 @@ JSDOM.fromFile(path.join(ROOT, 'index.html'), {
       let got = t.v, isErr = (typeof t.expect === 'string' && t.expect.charAt(0) === '#');
       if (isErr) got = t.err;
       let good;
-      if (isErr) good = String(got) === String(t.expect);
+      if (isErr) good = String(got) === String(t.expect) && t.v === '';
       else if (typeof t.expect === 'number') good = typeof got === 'number' && Math.abs(got - t.expect) < 1e-9 && !t.err;
       else good = String(got) === String(t.expect) && !t.err;
       if (good) { pass++; console.log('  \u2713 ' + t.n); }

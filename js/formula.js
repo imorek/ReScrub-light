@@ -205,7 +205,7 @@ const FN = {
     const cols = a[1] && a[1].cols ? a[1].cols : 1;
     const idx = numOf(a[2]) - 1;
     for (let i = 0; i + idx < tbl.length; i += cols) { if (String(strOf(tbl[i])) === String(strOf(a[0]))) return tbl[i + idx]; }
-    return '#N/A';
+    throwErr('#N/A');
   },
   ISBLANK: a => { const v = unwrap(a[0]); return (v === '' || v == null) ? 1 : 0; },
   ISNUMBER: a => (isNumericValue(a[0]) ? 1 : 0),
@@ -265,11 +265,12 @@ function cellValue(r, c, stack) {
   if (r < 0 || c < 0 || r >= MAXR || c >= MAXC) return 0;
   const ct = getCell(r, c);
   if (!ct) return '';
-  if (ct.err) return 0;
+  /* 公式错误通过重新求值沿原异常通道传播，不在正常引用热路径上增加
+     ct.err 分支或 throw 调用；ct.v 只是显示缓存，不能作为引用求值依据。 */
   if (ct.f) {
     const key = r + ',' + c;
     if ((stack || []).indexOf(key) >= 0) return 0;
-    try { return evalFormula(ct.f, (stack || []).concat(key), { r: r, c: c }); } catch (e) { return 0; }
+    return evalFormula(ct.f, (stack || []).concat(key), { r: r, c: c });
   }
   return ct.v;
 }
@@ -402,9 +403,8 @@ function computeCell(r, c) {
   if (bad) { ct.err = bad; ct.v = ''; return; }
   try {
     const v = evalFormula(ct.f, [r + ',' + c], { r: r, c: c });
-    if (typeof v === 'string' && v.charAt(0) === '#') { ct.err = v; }
-    else { ct.v = v; ct.err = null; }
-  } catch (e) { ct.err = e.fnErr || '#ERROR!'; }
+    ct.v = v; ct.err = null;
+  } catch (e) { ct.v = ''; ct.err = e.fnErr || '#ERROR!'; }
 }
 function recalcAll() {
   const s = CS();

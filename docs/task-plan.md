@@ -57,7 +57,7 @@
 
 `test/ci.sh` 一键 8 步：`node --check` → `smoke.js` → `formula.assert.js` → `security.assert.js` → `guard.assert.js` → `py_compile` → `server.assert.py` → 30 万行基准。任一环节失败整体退出 1；`--quick` 跳过基准。
 
-### P1-2 公式引擎修正 ✅ 已完成
+### P1-2 公式引擎修正 🟡 原清单完成，交叉复核发现后续缺口
 
 随合并引入 6 项：`%` 后缀运算符、`YEAR/MONTH/DAY` 取入参、`TEXTJOIN` 分隔符与 `ignore_empty` 语义、`MOD` 除零抛 `#DIV/0!`、坏引用抛 `#REF!`、错误码沿调用链传播。
 
@@ -68,7 +68,9 @@
 - `ROW()` / `COLUMN()` 通过 `evalFormula(..., at)` 获得当前位置；显式引用只解析地址、不读取值。
 - 新增 `unwrap()`，`ISTEXT` / `ISBLANK` / `ISNUMBER` 不再把 `{str}` 包装对象当标量。
 
-**验收**：`node test/formula.assert.js` 60/60；非错误用例同时要求 `ct.err` 为空。`bash test/ci.sh` 全绿。30 万行同环境对照：修改前 3.535 s/轮、修改后 3.491 s/轮，无重算性能回归。
+**原清单验收**：`node test/formula.assert.js` 60/60；非错误用例同时要求 `ct.err` 为空。`bash test/ci.sh` 全绿。30 万行同环境对照：修改前 3.535 s/轮、修改后 3.491 s/轮，无重算性能回归。
+
+**2026-12-12 双树交叉复核**：确认当前 IFERROR 的 token 区间实现优于对照树（对照有 6 条静默错值），但发现当前直接录入数字的 `ISNUMBER` 回归，以及双方共同的 `#REF!` 预校验、跨格错误吞成 0、IF 急切求值、残缺公式被接受等缺口。原 60 条断言通过不再视为完整公式语义验收；详见 `docs/cross-review-p1-2.md`。
 
 ### P1-3 凭据泄漏封堵 ✅ 已完成（随合并引入）
 
@@ -145,4 +147,4 @@
 
 ## 下一步建议
 
-按性价比排序：**P3-S1 止血**（差分撤销 + 视口二分，三天内让 30 万行从「不能用」变「敢用」，详见 `docs/scale-s1-plan.md`）→ 其余。P1-2 公式缺陷已全部关闭。
+按性价比排序：**P1-2b/c 公式语义补漏**（数值类型、IF 分支、解析完整性、跨格错误与按需 `#REF!` 校验，见 `docs/cross-review-p1-2.md`）→ **P3-S1 止血**（差分撤销 + 视口二分，详见 `docs/scale-s1-plan.md`）→ 其余。

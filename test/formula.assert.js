@@ -9,7 +9,7 @@
  *   · 除零 #DIV/0!、越界引用 #REF!、负数开方 #NUM! 错误码
  *   · IFERROR 延迟求值与异常后的参数边界、ROW/COLUMN 当前位置
  *   · IS* 区分公式字面量、直接录入数字、文本与空白单元格
- *   · SUM/ROUND/文本函数、IF 分支完整性与公式语法检查（共 154 条）
+ *   · SUM/ROUND/文本函数、IF 分支完整性与公式语法检查（共 178 条）
  *   · F1.3：所有延迟分支均做 dry-run 语法验证，但不触发其中的求值错误
  *   · F2.2：按实际执行分支校验 #REF!，覆盖上游引用与正反向区域
  *   · F2.1：跨格错误传播、IFERROR 捕获、VLOOKUP #N/A 与错误旧值清理
@@ -223,6 +223,32 @@ const CASES = [
   { n: 'dry-run 支持括号与算术优先级', r: 151, c: 1, input: '=IF(1,2,(1+2)*3)', expect: 2 },
   { n: 'dry-run 允许无参数普通函数', r: 152, c: 1, input: '=IF(1,2,SUM())', expect: 2 },
   { n: 'dry-run 允许无参数 ROW', r: 153, c: 1, input: '=IF(1,2,ROW())', expect: 2 },
+
+  /* F1.3 双树复核：吸收对照组更细的语法与求值隔离场景。 */
+  { n: '未使用真分支另一形态残余报错', r: 154, c: 1, input: '=IF(0,3 4,2)', expect: '#ERROR!' },
+  { n: '未使用分支内函数参数残余报错', r: 155, c: 1, input: '=IF(1,2,SUM(3 4))', expect: '#ERROR!' },
+  { n: '未使用分支内未知字符报错', r: 156, c: 1, input: '=IFERROR(1,2@)', expect: '#ERROR!' },
+  { n: '未使用分支内坏 token 报错', r: 157, c: 1, input: '=IF(1,2,1@2)', expect: '#ERROR!' },
+  { n: '未使用分支引用后残余报错', r: 158, c: 1, input: '=IF(1,2,A600 2)', expect: '#ERROR!' },
+  { n: '未使用分支括号内残余报错', r: 159, c: 1, input: '=IF(1,2,(3 4))', expect: '#ERROR!' },
+  { n: '未使用分支嵌套 IF 残余报错', r: 160, c: 1, input: '=IF(0,IF(1,2 3,4),5)', expect: '#ERROR!' },
+  { n: '未使用分支嵌套 IFERROR 残余报错', r: 161, c: 1, input: '=IF(1,2,IFERROR(1 2,99))', expect: '#ERROR!' },
+  { n: '备用分支嵌套 IF 残余报错', r: 162, c: 1, input: '=IFERROR(1,IF(0,2 3,4))', expect: '#ERROR!' },
+  { n: '未使用分支合法函数后残余报错', r: 163, c: 1, input: '=IF(1,2,SUM(A1:A2) 5)', expect: '#ERROR!' },
+  { n: '未使用分支除零不报求值错误', r: 164, c: 1, input: '=IF(1,2,IF(0,1/0,4))', expect: 2 },
+  { n: '未使用分支越界区域不报', r: 165, c: 1, input: '=IF(1,2,SUM(A600:A601))', expect: 2 },
+  { n: '未使用分支未知名称不报', r: 166, c: 1, input: '=IF(1,2,IF(0,UNKNOWN,3))', expect: 2 },
+  { n: '未使用分支 ROW 越界不报', r: 167, c: 1, input: '=IFERROR(1,ROW(A600))', expect: 1 },
+  { n: '未使用分支合法区域函数放行', r: 168, c: 1, input: '=IF(1,2,SUM(A5:A6))', expect: 2 },
+  { n: '未使用备用分支合法区域放行', r: 169, c: 1, input: '=IFERROR(1,SUM(A5:A6))', expect: 1 },
+  { n: '条件真时真分支正常取值', r: 170, c: 1, input: '=IF(1,SUM(A5:A6),1/0)', expect: 30 },
+  { n: '未使用分支合法引用运算放行', r: 171, c: 1, input: '=IF(1,2,A5+A6)', expect: 2 },
+  { n: '未使用分支百分号放行', r: 172, c: 1, input: '=IF(1,2,50%)', expect: 2 },
+  { n: '未使用分支一元负号放行', r: 173, c: 1, input: '=IF(1,2,-A5)', expect: 2 },
+  { n: '未使用分支字符串放行', r: 174, c: 1, input: '=IF(1,2,"文本")', expect: 2 },
+  { n: '未使用分支区域引用放行', r: 175, c: 1, input: '=IF(1,2,A1:A2)', expect: 2 },
+  { n: '未使用分支比较运算放行', r: 176, c: 1, input: '=IF(1,2,1<2)', expect: 2 },
+  { n: '未使用分支幂与百分号组合放行', r: 177, c: 1, input: '=IF(1,2,2^3+50%)', expect: 2 },
 ];
 
 let pass = 0, fail = 0;

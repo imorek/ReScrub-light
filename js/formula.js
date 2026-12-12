@@ -52,52 +52,6 @@ function checkDeferredArity(name, count) {
   if (name === 'IFERROR' && count !== 2) syntaxError('IFERROR 需要两个参数');
   if ((name === 'ROW' || name === 'COLUMN') && count > 1) syntaxError(name + ' 最多接受一个参数');
 }
-/* 只验证 token 区间的语法，不读取单元格、不执行函数、不触发求值错误。
-   用于延迟参数：未使用分支也必须语法正确，但其中的 #REF!/#DIV/0!/#NAME?
-   仍只能在该分支实际执行时产生。普通公式不调用本验证器，不增加第二次扫描。 */
-function validateFormulaTokens(toks, from, to) {
-  let p = from;
-  function peek() { return toks[p]; }
-  function eat(v) { const tk = toks[p]; if (tk && tk.t === 'op' && tk.v === v) { p++; return true; } return false; }
-  function expect(v) { if (!eat(v)) syntaxError('缺少 ' + v); }
-  function primary() {
-    const tk = toks[p];
-    if (!tk) syntaxError('表达式不完整');
-    if (tk.t === 'num' || tk.t === 'str' || tk.t === 'ref' || tk.t === 'range') { p++; return; }
-    if (tk.t === 'name') {
-      p++;
-      if (eat('(')) {
-        let count = 0;
-        if (!eat(')')) {
-          count++;
-          expr();
-          while (eat(',')) { count++; expr(); }
-          expect(')');
-        }
-        checkDeferredArity(tk.v, count);
-        return;
-      }
-      /* 未知名称 / 未知函数是运行期 #NAME?，不是语法错误；dry-run 必须放行。 */
-      return;
-    }
-    if (tk.t === 'op' && tk.v === '(') { p++; expr(); expect(')'); return; }
-    if (tk.t === 'op' && (tk.v === '-' || tk.v === '+')) { p++; primary(); return; }
-    syntaxError('语法错误');
-  }
-  function power() { primary(); while (peek() && peek().t === 'op' && peek().v === '^') { p++; primary(); } }
-  function postfix() { power(); while (peek() && peek().t === 'op' && peek().v === '%') p++; }
-  function mul() { postfix(); while (peek() && peek().t === 'op' && (peek().v === '*' || peek().v === '/')) { p++; postfix(); } }
-  function add() { mul(); while (peek() && peek().t === 'op' && (peek().v === '+' || peek().v === '-')) { p++; mul(); } }
-  function cat() { add(); while (peek() && peek().t === 'op' && peek().v === '&') { p++; add(); } }
-  function expr() {
-    cat();
-    const tk = peek();
-    if (tk && tk.t === 'op' && ['<', '>', '<=', '>=', '<>', '='].indexOf(tk.v) >= 0) { p++; cat(); }
-  }
-  if (from === to) syntaxError('函数参数不能为空');
-  expr();
-  if (p !== to) syntaxError('函数参数存在多余内容');
-}
 /* Excel 日期序列号 / 日期字符串 → JS Date（1900 日期系统：25569 = 1970-01-01）*/
 function toDate(v) {
   if (v && v.range) v = v.values[0];
@@ -349,6 +303,8 @@ function evalFormula(text, stack, at) {
   if (src === '') return '';
   const toks = tokenize(src);
   let p = 0;
+  /* 仅 checkArgSyntax 内局部启用 dry 模式，复用同一套语法规则；正常求值恒为 false。 */
+  let dry = false;
   function peek() { return toks[p]; }
   function eat(v) { const tk = toks[p]; if (tk && tk.t === 'op' && tk.v === v) { p++; return true; } return false; }
   function primary() {
@@ -362,6 +318,7 @@ function evalFormula(text, stack, at) {
          随后被 IFERROR 当成普通求值错误吞掉。运算符、逗号和右括号是合法后继。 */
       const next = toks[p];
       if (next && (next.t !== 'op' || next.v === '(')) syntaxError('引用后存在多余内容');
+      if (dry) return 0;
       return tk.t === 'ref' ? refValue(tk.v, { stack: stack }) : rangeValues(tk.v, { stack: stack });
     }
     if (tk.t === 'name') {
@@ -383,8 +340,6 @@ function evalFormula(text, stack, at) {
                 p++;
               }
               const to = p;
-              /* 只解析、不求值地验证每个延迟分支；嵌套延迟函数由验证器递归覆盖。 */
-              validateFormulaTokens(toks, from, to);
               const ref = to === from + 1 && (toks[from].t === 'ref' || toks[from].t === 'range') ? toks[from].v : null;
               args.push({
                 ref: ref,
@@ -399,20 +354,38 @@ function evalFormula(text, stack, at) {
                   } finally { p = saved; }
                 }
               });
+              checkArgSyntax(from, to);
               if (!eat(',')) break;
             } while (p < toks.length);
           } else { args.push(expr()); while (eat(',')) args.push(expr()); }
         }
         if (!eat(')')) syntaxError('函数缺少右括号');
+        if (dry) {
+          checkDeferredArity(tk.v, args.length);
+          for (let i = 0; i < args.length; i++) if (args[i] && args[i].empty) syntaxError('函数参数不能为空');
+          return 0;
+        }
         return callFn(tk.v, args, { stack: stack, at: at });
       }
       if (tk.v === 'TRUE') return 1;
       if (tk.v === 'FALSE') return 0;
+      if (dry) return 0;
       const e = new Error('未定义名称'); e.fnErr = '#NAME?'; throw e;
     }
     if (tk.t === 'op' && tk.v === '(') { p++; const v = expr(); if (!eat(')')) syntaxError('括号不成对'); return v; }
     if (tk.t === 'op' && (tk.v === '-' || tk.v === '+')) { p++; const v = primary(); return tk.v === '-' ? -numOf(v) : numOf(v); }
     syntaxError('语法错误');
+  }
+  /* 复用当前解析器做局部 dry-run：不取值、不调用函数、不抛求值错误，
+     只要求参数语法能够恰好消费到 to。游标和 dry 均在 finally 恢复。 */
+  function checkArgSyntax(from, to) {
+    if (to <= from) return;
+    const savedP = p, savedDry = dry;
+    p = from; dry = true;
+    try {
+      expr();
+      if (p !== to) syntaxError('函数参数存在多余内容');
+    } finally { p = savedP; dry = savedDry; }
   }
   function power() { let a = primary(); while (peek() && peek().t === 'op' && peek().v === '^') { p++; a = Math.pow(numOf(a), numOf(primary())); } return a; }
   /* 后缀百分号：50% → 0.5（Excel 语义） */
@@ -422,7 +395,7 @@ function evalFormula(text, stack, at) {
     while (peek() && peek().t === 'op' && (peek().v === '*' || peek().v === '/')) {
       const o = peek().v; p++;
       const b = numOf(postfix());
-      if (o === '/') { if (b === 0) throwErr('#DIV/0!'); a = numOf(a) / b; }
+      if (o === '/') { if (b === 0 && !dry) throwErr('#DIV/0!'); a = numOf(a) / b; }
       else a = numOf(a) * b;
     }
     return a;

@@ -9,9 +9,10 @@
  *   · 除零 #DIV/0!、越界引用 #REF!、负数开方 #NUM! 错误码
  *   · IFERROR 延迟求值与异常后的参数边界、ROW/COLUMN 当前位置
  *   · IS* 区分公式字面量、直接录入数字、文本与空白单元格
- *   · SUM/ROUND/文本函数、IF 分支完整性与公式语法检查（共 100 条）
+ *   · SUM/ROUND/文本函数、IF 分支完整性与公式语法检查（共 107 条）
  *   · F2.1：跨格错误传播、IFERROR 捕获、VLOOKUP #N/A 与错误旧值清理
  *   · 单用例可用 setup 先写入上游单元格；所有错误用例同时要求值为空
+ *   · text:true 表示以 # 开头的正常文本，而非错误码
  * 运行：node test/formula.assert.js
  * =========================================================================== */
 'use strict';
@@ -156,6 +157,15 @@ const CASES = [
   { n: '跨格语法错误不被 IFERROR 吞掉', r: 97, c: 1, input: '=IFERROR(A10,99)', setup: [{ r: 9, c: 0, v: '=1 2' }], expect: '#ERROR!' },
   { n: '跨格引用传播 #N/A', r: 98, c: 1, input: '=A10', setup: [{ r: 9, c: 0, v: '=VLOOKUP("x",A2:A3,1)' }], expect: '#N/A' },
   { n: '公式出错时清理旧值', r: 99, c: 1, input: '=1/0', setup: [{ r: 99, c: 1, v: '=1' }], expect: '#DIV/0!' },
+
+  /* F2.1 双树复核：吸收对照组补充场景，并固定 # 文本的非错误语义。 */
+  { n: 'IFERROR 备用参为同一错误格', r: 100, c: 1, input: '=IFERROR(A10,A10)', setup: [{ r: 9, c: 0, v: '=1/0' }], expect: '#DIV/0!' },
+  { n: '错误格参与文本拼接仍传播', r: 101, c: 1, input: '=A10&"x"', setup: [{ r: 9, c: 0, v: '=1/0' }], expect: '#DIV/0!' },
+  { n: '正常数字格引用保持求值', r: 102, c: 1, input: '=A5*2', expect: 20 },
+  { n: '正常文本格引用保持原文', r: 103, c: 1, input: '=A2&"!"', expect: '甲!' },
+  { n: 'IFERROR 正常分支不读备用错误格', r: 104, c: 1, input: '=IFERROR(A5,A10)', setup: [{ r: 9, c: 0, v: '=1/0' }], expect: '10' },
+  { n: '公式中的 # 开头文本不是错误', r: 105, c: 1, input: '="#hello"', expect: '#hello', text: true },
+  { n: '引用原始 # 开头文本不是错误', r: 106, c: 1, input: '=A10', setup: [{ r: 9, c: 0, v: '#hello' }], expect: '#hello', text: true },
 ];
 
 let pass = 0, fail = 0;
@@ -176,20 +186,23 @@ JSDOM.fromFile(path.join(ROOT, 'index.html'), {
         if (c.setup) c.setup.forEach(function (s) { setCellInput(s.r, s.c, s.v); });
         try { setCellInput(c.r, c.c, c.input); } catch (e) {}
         var ct = getCell(c.r, c.c);
-        out.push({ n: c.n, expect: c.expect, v: ct ? ct.v : undefined, err: ct ? ct.err : undefined });
+        out.push({ n: c.n, expect: c.expect, text: !!c.text, v: ct ? ct.v : undefined, err: ct ? ct.err : undefined });
       });
       return out;
     })()`);
 
     res.forEach(t => {
-      let got = t.v, isErr = (typeof t.expect === 'string' && t.expect.charAt(0) === '#');
+      let got = t.v, isErr = !t.text && (typeof t.expect === 'string' && t.expect.charAt(0) === '#');
       if (isErr) got = t.err;
       let good;
       if (isErr) good = String(got) === String(t.expect) && t.v === '';
       else if (typeof t.expect === 'number') good = typeof got === 'number' && Math.abs(got - t.expect) < 1e-9 && !t.err;
       else good = String(got) === String(t.expect) && !t.err;
+      const actual = isErr
+        ? (t.err ? String(t.err) : '(无错误码)') + (t.v === '' ? '' : '，v=' + JSON.stringify(t.v))
+        : String(t.v) + (t.err ? '（错误码=' + t.err + '）' : '');
       if (good) { pass++; console.log('  \u2713 ' + t.n); }
-      else { fail++; bad.push(t.n + ' → 实际 ' + (isErr ? t.err : t.v) + '，期望 ' + t.expect); console.log('  \u2717 ' + t.n + ' → 实际 ' + (isErr ? t.err : t.v) + '，期望 ' + t.expect); }
+      else { fail++; bad.push(t.n + ' → 实际 ' + actual + '，期望 ' + t.expect); console.log('  \u2717 ' + t.n + ' → 实际 ' + actual + '，期望 ' + t.expect); }
     });
     console.log('\n=== 公式断言汇总 ===');
     console.log('PASS ' + pass + ' / FAIL ' + fail + '（共 ' + CASES.length + ' 条）');

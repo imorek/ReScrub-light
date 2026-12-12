@@ -58,7 +58,11 @@ const ctx = vm.createContext({
 });
 const ROOT = path.resolve(__dirname, '..');
 for (const f of ['model.js', 'formula.js']) {
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), ctx, { filename: f });
+  let source = fs.readFileSync(path.join(ROOT, 'js', f), 'utf8');
+  /* 模型默认 MAXR=500，而基准要模拟 ROWS 行。若不改这里，=A501… 全是 #REF!，
+     测到的只是预检拒绝速度而非正常公式吞吐；F2.2 的按需引用校验会因此被误判。 */
+  if (f === 'model.js') source = source.replace('const MAXR = 500,', 'const MAXR = ' + Math.max(500, ROWS + 1) + ',');
+  vm.runInContext(source, ctx, { filename: f });
 }
 const inVm = src => vm.runInContext(src, ctx, { filename: 'bench.js(vm)' });
 

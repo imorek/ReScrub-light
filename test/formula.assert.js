@@ -9,7 +9,8 @@
  *   · 除零 #DIV/0!、越界引用 #REF!、负数开方 #NUM! 错误码
  *   · IFERROR 延迟求值与异常后的参数边界、ROW/COLUMN 当前位置
  *   · IS* 区分公式字面量、直接录入数字、文本与空白单元格
- *   · SUM/ROUND/文本函数、IF 分支完整性与公式语法检查（共 107 条）
+ *   · SUM/ROUND/文本函数、IF 分支完整性与公式语法检查（共 125 条）
+ *   · F2.2：按实际执行分支校验 #REF!，覆盖上游引用与正反向区域
  *   · F2.1：跨格错误传播、IFERROR 捕获、VLOOKUP #N/A 与错误旧值清理
  *   · 单用例可用 setup 先写入上游单元格；所有错误用例同时要求值为空
  *   · text:true 表示以 # 开头的正常文本，而非错误码
@@ -166,6 +167,26 @@ const CASES = [
   { n: 'IFERROR 正常分支不读备用错误格', r: 104, c: 1, input: '=IFERROR(A5,A10)', setup: [{ r: 9, c: 0, v: '=1/0' }], expect: '10' },
   { n: '公式中的 # 开头文本不是错误', r: 105, c: 1, input: '="#hello"', expect: '#hello', text: true },
   { n: '引用原始 # 开头文本不是错误', r: 106, c: 1, input: '=A10', setup: [{ r: 9, c: 0, v: '#hello' }], expect: '#hello', text: true },
+
+  /* F2.2：引用只有实际执行时才校验；区域两端均检查，合法反向区域仍可求值。 */
+  { n: 'IFERROR 捕获直接越界引用', r: 107, c: 1, input: '=IFERROR(A600,99)', expect: 99 },
+  { n: 'IFERROR 未使用越界备用分支不失败', r: 108, c: 1, input: '=IFERROR(1,A600)', expect: 1 },
+  { n: 'IF 真分支跳过越界备用引用', r: 109, c: 1, input: '=IF(1,2,A600)', expect: 2 },
+  { n: 'IF 假分支跳过越界备用引用', r: 110, c: 1, input: '=IF(0,A600,2)', expect: 2 },
+  { n: '正向越界区域报错', r: 111, c: 1, input: '=SUM(A1:A600)', expect: '#REF!' },
+  { n: '反向越界行区域报错', r: 112, c: 1, input: '=SUM(A600:A1)', expect: '#REF!' },
+  { n: '反向越界列区域报错', r: 113, c: 1, input: '=SUM(ZZ1:A1)', expect: '#REF!' },
+  { n: 'IFERROR 捕获反向越界区域', r: 114, c: 1, input: '=IFERROR(SUM(A600:A1),99)', expect: 99 },
+  { n: '上游越界引用传播 #REF!', r: 115, c: 1, input: '=A10', setup: [{ r: 9, c: 0, v: '=A600' }], expect: '#REF!' },
+  { n: 'IFERROR 捕获上游 #REF!', r: 116, c: 1, input: '=IFERROR(A10,99)', setup: [{ r: 9, c: 0, v: '=A600' }], expect: 99 },
+  { n: '区域引用传播上游 #REF!', r: 117, c: 1, input: '=SUM(A10:A10)', setup: [{ r: 9, c: 0, v: '=A600' }], expect: '#REF!' },
+  { n: '第零行引用报错', r: 118, c: 1, input: '=A0', expect: '#REF!' },
+  { n: '反向区域第零行端点报错', r: 119, c: 1, input: '=SUM(A1:A0)', expect: '#REF!' },
+  { n: '合法反向数值区域正常求和', r: 120, c: 1, input: '=SUM(A6:A5)', expect: 30 },
+  { n: '最大合法行不越界', r: 121, c: 1, input: '=A500', expect: '' },
+  { n: 'ROW 显式越界引用报错', r: 122, c: 1, input: '=ROW(A600)', expect: '#REF!' },
+  { n: 'IFERROR 捕获 ROW 越界引用', r: 123, c: 1, input: '=IFERROR(ROW(A600),99)', expect: 99 },
+  { n: 'IF 未使用 ROW 越界分支不失败', r: 124, c: 1, input: '=IF(1,2,ROW(A600))', expect: 2 },
 ];
 
 let pass = 0, fail = 0;

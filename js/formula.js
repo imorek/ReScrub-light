@@ -13,6 +13,8 @@
  * 新增函数：在 FN 中加入 { 函数名: function(args, ctx){...} } 即可。
  * 依赖：model.js
  * =========================================================================== */
+/* 词法器直接复用列 / 行捕获区分合法与非法引用。合法 token 不增加字段，
+   非法 token 使用独立类型，避免正常求值路径上的逐引用属性检查。 */
 function tokenize(src) {
   const t = []; let i = 0; const s = src;
   while (i < s.length) {
@@ -23,12 +25,19 @@ function tokenize(src) {
       let j = i, v = ''; while (j < s.length && ((s[j] >= '0' && s[j] <= '9') || s[j] === '.')) { v += s[j]; j++; }
       t.push({ t: 'num', v: parseFloat(v) }); i = j; continue;
     }
-    const refM = /^\$?[A-Za-z]{1,3}\$?[0-9]+/.exec(s.slice(i));
+    const refM = /^\$?([A-Za-z]{1,3})\$?([0-9]+)/.exec(s.slice(i));
     if (refM) {
       const len = refM[0].length;
-      const rngM = /^:\$?[A-Za-z]{1,3}\$?[0-9]+/.exec(s.slice(i + len));
-      if (rngM) { t.push({ t: 'range', v: refM[0] + rngM[0] }); i += len + rngM[0].length; continue; }
-      t.push({ t: 'ref', v: refM[0] }); i += len; continue;
+      const r1 = parseInt(refM[2], 10) - 1, c1 = colIndex(refM[1]);
+      const bad1 = r1 < 0 || c1 < 0 || r1 >= MAXR || c1 >= MAXC;
+      const rngM = /^:\$?([A-Za-z]{1,3})\$?([0-9]+)/.exec(s.slice(i + len));
+      if (rngM) {
+        const r2 = parseInt(rngM[2], 10) - 1, c2 = colIndex(rngM[1]);
+        const bad = bad1 || r2 < 0 || c2 < 0 || r2 >= MAXR || c2 >= MAXC;
+        t.push({ t: bad ? 'rangeBad' : 'range', v: refM[0] + rngM[0] });
+        i += len + rngM[0].length; continue;
+      }
+      t.push({ t: bad1 ? 'refBad' : 'ref', v: refM[0] }); i += len; continue;
     }
     if (/[A-Za-z_]/.test(ch)) {
       let j = i, v = ''; while (j < s.length && /[A-Za-z0-9_.]/.test(s[j])) { v += s[j]; j++; }
@@ -38,7 +47,7 @@ function tokenize(src) {
     if (two === '<=' || two === '>=' || two === '<>') { t.push({ t: 'op', v: two }); i += 2; continue; }
     if ('+-*/^&%(),<>='.indexOf(ch) >= 0) { t.push({ t: 'op', v: ch }); i++; continue; }
     /* 不静默丢弃未知字符：交给解析器报语法错误，避免 =@1 / =1@ 被当成 1。
-       这里只保留 bad token，不直接抛出，以免 fnCheck 的预扫描绕过 computeCell 的错误处理。 */
+       词法阶段只保留 bad token，不在预扫描中直接抛出。 */
     t.push({ t: 'bad', v: ch }); i++;
   }
   return t;
@@ -161,10 +170,17 @@ const FN = {
   OR: a => toNums(a).some(x => x) ? 1 : 0,
   NOT: a => (numOf(a[0]) ? 0 : 1),
   /* 延迟实参：第一参求值失败时才求第二参，避免 1/0 在进入函数前已抛出。 */
-  IFERROR: a => {
+  IFERROR: (a, ctx) => {
     if (a.length !== 2 || a[0].empty || a[1].empty) syntaxError('IFERROR 需要两个非空参数');
-    try { return a[0].value(); }
-    catch (e) { if (e && e.syntaxErr) throw e; return a.length > 1 ? a[1].value() : 0; }
+    try {
+      const v = a[0].value();
+      if (ctx.stack.refErr) { ctx.stack.refErr = null; return a[1].value(); }
+      return v;
+    } catch (e) {
+      if (e && e.syntaxErr) throw e;
+      ctx.stack.refErr = null;
+      return a[1].value();
+    }
   },
   ABS: a => Math.abs(numOf(a[0])),
   INT: a => Math.floor(numOf(a[0])),
@@ -220,11 +236,13 @@ const FN = {
   STDEV: a => { const n = toNums(a); if (n.length < 2) return 0; const m = n.reduce((x, y) => x + y, 0) / n.length; return Math.sqrt(n.reduce((x, y) => x + Math.pow(y - m, 2), 0) / (n.length - 1)); },
   ROW: (a, ctx) => {
     if (!a.length) return ctx && ctx.at ? ctx.at.r + 1 : 0;
+    if (a[0].badRef) throwErr('#REF!');
     const pos = a[0].ref ? refPosition(a[0].ref) : null;
     return pos ? pos.r + 1 : 0;
   },
   COLUMN: (a, ctx) => {
     if (!a.length) return ctx && ctx.at ? ctx.at.c + 1 : 0;
+    if (a[0].badRef) throwErr('#REF!');
     const pos = a[0].ref ? refPosition(a[0].ref) : null;
     return pos ? pos.c + 1 : 0;
   },
@@ -275,6 +293,7 @@ function cellValue(r, c, stack) {
   return ct.v;
 }
 function evalFormula(text, stack, at) {
+  stack = stack || [];
   let src = String(text).trim();
   if (src.charAt(0) === '=') src = src.slice(1);
   if (src === '') return '';
@@ -289,6 +308,7 @@ function evalFormula(text, stack, at) {
     if (tk.t === 'str') { p++; return { str: tk.v }; }
     if (tk.t === 'ref') { p++; return refValue(tk.v, { stack: stack }); }
     if (tk.t === 'range') { p++; return rangeValues(tk.v, { stack: stack }); }
+    if (tk.t === 'refBad' || tk.t === 'rangeBad') { p++; stack.refErr = '#REF!'; return 0; }
     if (tk.t === 'name') {
       p++;
       if (peek() && peek().t === 'op' && peek().v === '(') {
@@ -308,9 +328,11 @@ function evalFormula(text, stack, at) {
                 p++;
               }
               const to = p;
-              const ref = to === from + 1 && (toks[from].t === 'ref' || toks[from].t === 'range') ? toks[from].v : null;
+              const one = to === from + 1 ? toks[from] : null;
+              const ref = one && (one.t === 'ref' || one.t === 'range' || one.t === 'refBad' || one.t === 'rangeBad') ? one.v : null;
               args.push({
                 ref: ref,
+                badRef: !!(one && (one.t === 'refBad' || one.t === 'rangeBad')),
                 empty: to === from,
                 value: function () {
                   const saved = p;
@@ -373,34 +395,17 @@ function evalFormula(text, stack, at) {
   }
   const v = expr();
   if (p !== toks.length) syntaxError('公式末尾存在多余内容');
+  /* 引用错误在热路径只记录标记，到求值边界才抛出，避免 primary/refValue 去内联。 */
+  if (stack.refErr) throwErr(stack.refErr);
   if (v && v.range) return numOf(v.values[0]);
   if (v && v.str !== undefined) return v.str;
   return v;
 }
-/* 单元格公式计算与全表重算 */
-/* 一次性校验公式里的引用：越界 / 格式错误返回错误码，否则返回 null。
-   为什么不在 refValue/rangeValues 里抛异常：实测在求值热路径上每增加一个 throw
-   站点，30 万公式格的全表重算会从 ~4.6s 涨到 ~16s（V8 不再内联该函数）。
-   改在这里做一次性 token 扫描，重算反而比原来更快，语义不变。 */
-function fnCheck(src) {
-  const t = String(src).charCodeAt(0) === 61 ? String(src).slice(1) : String(src);
-  const toks = tokenize(t);
-  for (let i = 0; i < toks.length; i++) {
-    const tk = toks[i];
-    if (tk.t !== 'ref' && tk.t !== 'range') continue;
-    const m = /^\$?([A-Za-z]{1,3})\$?([0-9]+)(?::\$?([A-Za-z]{1,3})\$?([0-9]+))?$/.exec(tk.v);
-    if (!m) return '#REF!';
-    const r1 = parseInt(m[2], 10) - 1, c1 = colIndex(m[1]);
-    const r2 = m[4] ? parseInt(m[4], 10) - 1 : r1, c2 = m[3] ? colIndex(m[3]) : c1;
-    if (r1 < 0 || c1 < 0 || r2 >= MAXR || c2 >= MAXC) return '#REF!';
-  }
-  return null;
-}
+/* 单元格公式计算与全表重算。引用合法性已随 token 记录，只有实际执行到
+   对应 primary 才抛出，因此 IF/IFERROR 的未使用分支不会被全局预检误伤。 */
 function computeCell(r, c) {
   const ct = getCell(r, c);
   if (!ct || !ct.f) return;
-  const bad = fnCheck(ct.f);
-  if (bad) { ct.err = bad; ct.v = ''; return; }
   try {
     const v = evalFormula(ct.f, [r + ',' + c], { r: r, c: c });
     ct.v = v; ct.err = null;

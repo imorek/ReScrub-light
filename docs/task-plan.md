@@ -70,7 +70,7 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 
 **原清单验收**：`node test/formula.assert.js` 60/60；非错误用例同时要求 `ct.err` 为空。`bash test/ci.sh` 全绿。30 万行同环境对照：修改前 3.535 s/轮、修改后 3.491 s/轮，无重算性能回归。
 
-**2026-12-12 双树交叉复核与选择性合并**：确认当前 IFERROR 的 token 区间实现优于对照树（对照有 6 条静默错值），未合并其 `argThunk()`。已吸收对照组关于直接录入数字的判断证据，同步修复 `ISNUMBER/ISTEXT`，并将门禁扩至 68 条；当前 68/68，同一测试在对照代码上 63/68。随后 F1 已完成 IF 分支惰性化与解析完整性，门禁扩至 78 条；剩余共同缺口为 `#REF!` 预校验和跨格错误吞成 0，详见 `docs/cross-review-p1-2.md` 与 `docs/followup-plan.md`。
+**2026-12-12 双树交叉复核与选择性合并**：确认当前 IFERROR 的 token 区间实现优于对照树（对照有 6 条静默错值），未合并其 `argThunk()`。已吸收对照组关于直接录入数字的判断证据，同步修复 `ISNUMBER/ISTEXT`，并将门禁扩至 68 条；当前 68/68，同一测试在对照代码上 63/68。随后 F1 已完成 IF 分支惰性化与解析完整性，并经双树复核补强至 87 条；剩余共同缺口为 `#REF!` 预校验和跨格错误吞成 0，详见 `docs/cross-review-p1-2.md` 与 `docs/followup-plan.md`。
 
 ### P1-3 凭据泄漏封堵 ✅ 已完成（随合并引入）
 
@@ -147,4 +147,4 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 
 ## 下一步建议
 
-按 `docs/followup-plan.md` 的六天排期执行：**P1-2b 已完成**（IF 分支与解析完整性，78/78）→ **P1-2c**（跨格错误与按需 `#REF!` 校验）→ **P3-S1 止血**（差分撤销 + 视口二分）→ 其余。
+按 `docs/followup-plan.md` 的六天排期执行：**P1-2b 已完成**（IF 分支与解析完整性，87/87；交叉复核见 `docs/cross-review-f1.md`）→ **P1-2c**（跨格错误与按需 `#REF!` 校验）→ **P3-S1 止血**（差分撤销 + 视口二分）→ 其余。

@@ -37,7 +37,9 @@ function tokenize(src) {
     const two = s.slice(i, i + 2);
     if (two === '<=' || two === '>=' || two === '<>') { t.push({ t: 'op', v: two }); i += 2; continue; }
     if ('+-*/^&%(),<>='.indexOf(ch) >= 0) { t.push({ t: 'op', v: ch }); i++; continue; }
-    i++;
+    /* 不静默丢弃未知字符：交给解析器报语法错误，避免 =@1 / =1@ 被当成 1。
+       这里只保留 bad token，不直接抛出，以免 fnCheck 的预扫描绕过 computeCell 的错误处理。 */
+    t.push({ t: 'bad', v: ch }); i++;
   }
   return t;
 }
@@ -149,8 +151,10 @@ const FN = {
   COUNTIF: a => { const rng = a[0] && a[0].range ? a[0].values : [a[0]]; let n = 0; rng.forEach(v => { if (matchCriteria(v, a[1])) n++; }); return n; },
   AVERAGEIF: a => { const rng = a[0] && a[0].range ? a[0].values : [a[0]]; const av = a[2] && a[2].range ? a[2].values : rng; let s = 0, n = 0; for (let i = 0; i < rng.length; i++) if (matchCriteria(rng[i], a[1])) { s += (asNum(av[i]) || 0); n++; } return n ? s / n : 0; },
   IF: a => {
-    const cond = a.length ? numOf(a[0].value()) : 0;
-    if (cond) return a.length > 1 ? a[1].value() : 0;
+    if (a.length < 2 || a.length > 3) syntaxError('IF 需要 2 或 3 个参数');
+    for (let i = 0; i < a.length; i++) if (a[i].empty) syntaxError('IF 参数不能为空');
+    const cond = numOf(a[0].value());
+    if (cond) return a[1].value();
     return a.length > 2 ? a[2].value() : 0;
   },
   AND: a => toNums(a).every(x => x) ? 1 : 0,
@@ -158,6 +162,7 @@ const FN = {
   NOT: a => (numOf(a[0]) ? 0 : 1),
   /* 延迟实参：第一参求值失败时才求第二参，避免 1/0 在进入函数前已抛出。 */
   IFERROR: a => {
+    if (a.length !== 2 || a[0].empty || a[1].empty) syntaxError('IFERROR 需要两个非空参数');
     try { return a[0].value(); }
     catch (e) { if (e && e.syntaxErr) throw e; return a.length > 1 ? a[1].value() : 0; }
   },
@@ -305,6 +310,7 @@ function evalFormula(text, stack, at) {
               const ref = to === from + 1 && (toks[from].t === 'ref' || toks[from].t === 'range') ? toks[from].v : null;
               args.push({
                 ref: ref,
+                empty: to === from,
                 value: function () {
                   const saved = p;
                   p = from;

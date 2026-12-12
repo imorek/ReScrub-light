@@ -9,7 +9,7 @@
  *   · 除零 #DIV/0!、越界引用 #REF!、负数开方 #NUM! 错误码
  *   · IFERROR 延迟求值与异常后的参数边界、ROW/COLUMN 当前位置
  *   · IS* 区分公式字面量、直接录入数字、文本与空白单元格
- *   · SUM/ROUND/文本函数、IF 分支完整性与公式语法检查（共 78 条）
+ *   · SUM/ROUND/文本函数、IF 分支完整性与公式语法检查（共 87 条）
  * 运行：node test/formula.assert.js
  * =========================================================================== */
 'use strict';
@@ -128,6 +128,17 @@ const CASES = [
   { n: 'IFERROR 不捕获参数语法错误', r: 75, c: 1, input: '=IFERROR(1 2,99)', expect: '#ERROR!' },
   { n: 'IF 选中参数残余 token 报错', r: 76, c: 1, input: '=IF(1,2 3,4)', expect: '#ERROR!' },
   { n: '公式多余右括号报错', r: 77, c: 1, input: '=1)', expect: '#ERROR!' },
+
+  /* F1 双树复核：吸收对照组前两条测试，并补足双方共同盲区。 */
+  { n: '未知字符不能形成残余表达式', r: 78, c: 1, input: '=1@2', expect: '#ERROR!' },
+  { n: '语法错误穿透嵌套 IFERROR', r: 79, c: 1, input: '=IF(1,IFERROR(1 2,99),0)', expect: '#ERROR!' },
+  { n: '未知字符在公式开头报错', r: 80, c: 1, input: '=@1', expect: '#ERROR!' },
+  { n: '未知字符在公式末尾报错', r: 81, c: 1, input: '=1@', expect: '#ERROR!' },
+  { n: '延迟参数中的未知字符报错', r: 82, c: 1, input: '=IFERROR(1@,99)', expect: '#ERROR!' },
+  { n: 'IF 缺少全部参数报错', r: 83, c: 1, input: '=IF()', expect: '#ERROR!' },
+  { n: 'IF 缺少真分支报错', r: 84, c: 1, input: '=IF(1)', expect: '#ERROR!' },
+  { n: 'IF 未使用空参数也报错', r: 85, c: 1, input: '=IF(1,2,)', expect: '#ERROR!' },
+  { n: 'IFERROR 未使用空备用参数也报错', r: 86, c: 1, input: '=IFERROR(1,)', expect: '#ERROR!' },
 ];
 
 let pass = 0, fail = 0;

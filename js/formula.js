@@ -42,6 +42,8 @@ function tokenize(src) {
   return t;
 }
 function throwErr(code) { const e = new Error(code); e.fnErr = code; throw e; }
+/* 语法错误不是单元格求值错误，IFERROR 不应把残缺公式捕获成正常值。 */
+function syntaxError(message) { const e = new Error(message || '公式语法错误'); e.syntaxErr = true; throw e; }
 /* Excel 日期序列号 / 日期字符串 → JS Date（1900 日期系统：25569 = 1970-01-01）*/
 function toDate(v) {
   if (v && v.range) v = v.values[0];
@@ -131,7 +133,7 @@ function matchCriteria(v, crit) {
   return String(strOf(v)).toLowerCase() === c.toLowerCase();
 }
 /* 只有这些函数接收 {value, ref} 延迟实参；其余函数仍收急切求值后的值。 */
-const DEFERRED_FN = { IFERROR: 1, ROW: 1, COLUMN: 1 };
+const DEFERRED_FN = { IF: 1, IFERROR: 1, ROW: 1, COLUMN: 1 };
 const FN = {
   SUM: a => toNums(a).reduce((x, y) => x + y, 0),
   AVERAGE: a => { const n = toNums(a); return n.length ? n.reduce((x, y) => x + y, 0) / n.length : 0; },
@@ -146,14 +148,18 @@ const FN = {
   SUMIF: a => { const rng = a[0] && a[0].range ? a[0].values : [a[0]]; const sumRng = a[2] && a[2].range ? a[2].values : (a[2] !== undefined ? [a[2]] : rng); let s = 0; for (let i = 0; i < rng.length; i++) if (matchCriteria(rng[i], a[1])) s += (asNum(sumRng[i]) || 0); return s; },
   COUNTIF: a => { const rng = a[0] && a[0].range ? a[0].values : [a[0]]; let n = 0; rng.forEach(v => { if (matchCriteria(v, a[1])) n++; }); return n; },
   AVERAGEIF: a => { const rng = a[0] && a[0].range ? a[0].values : [a[0]]; const av = a[2] && a[2].range ? a[2].values : rng; let s = 0, n = 0; for (let i = 0; i < rng.length; i++) if (matchCriteria(rng[i], a[1])) { s += (asNum(av[i]) || 0); n++; } return n ? s / n : 0; },
-  IF: a => (numOf(a[0]) ? a[1] : (a.length > 2 ? a[2] : 0)),
+  IF: a => {
+    const cond = a.length ? numOf(a[0].value()) : 0;
+    if (cond) return a.length > 1 ? a[1].value() : 0;
+    return a.length > 2 ? a[2].value() : 0;
+  },
   AND: a => toNums(a).every(x => x) ? 1 : 0,
   OR: a => toNums(a).some(x => x) ? 1 : 0,
   NOT: a => (numOf(a[0]) ? 0 : 1),
   /* 延迟实参：第一参求值失败时才求第二参，避免 1/0 在进入函数前已抛出。 */
   IFERROR: a => {
     try { return a[0].value(); }
-    catch (e) { return a.length > 1 ? a[1].value() : 0; }
+    catch (e) { if (e && e.syntaxErr) throw e; return a.length > 1 ? a[1].value() : 0; }
   },
   ABS: a => Math.abs(numOf(a[0])),
   INT: a => Math.floor(numOf(a[0])),
@@ -223,7 +229,7 @@ function callFn(name, args, ctx) {
   const f = FN[name];
   if (!f) { const e = new Error('未知函数'); e.fnErr = '#NAME?'; throw e; }
   try { const r = f(args, ctx); return r === undefined ? 0 : r; }
-  catch (err) { if (err && err.fnErr) throw err; const e = new Error('函数错误'); e.fnErr = '#VALUE!'; throw e; }
+  catch (err) { if (err && (err.fnErr || err.syntaxErr)) throw err; const e = new Error('函数错误'); e.fnErr = '#VALUE!'; throw e; }
 }
 /* 只解析地址，不读取单元格值；供 ROW/COLUMN 的延迟引用参数使用。 */
 function refPosition(ref) {
@@ -272,7 +278,7 @@ function evalFormula(text, stack, at) {
   function eat(v) { const tk = toks[p]; if (tk && tk.t === 'op' && tk.v === v) { p++; return true; } return false; }
   function primary() {
     const tk = toks[p];
-    if (!tk) throw new Error('表达式不完整');
+    if (!tk) syntaxError('表达式不完整');
     if (tk.t === 'num') { p++; return tk.v; }
     if (tk.t === 'str') { p++; return { str: tk.v }; }
     if (tk.t === 'ref') { p++; return refValue(tk.v, { stack: stack }); }
@@ -295,29 +301,34 @@ function evalFormula(text, stack, at) {
                 else if (argTk.t === 'op' && argTk.v === ',' && depth === 0) break;
                 p++;
               }
-              const ref = p === from + 1 && (toks[from].t === 'ref' || toks[from].t === 'range') ? toks[from].v : null;
+              const to = p;
+              const ref = to === from + 1 && (toks[from].t === 'ref' || toks[from].t === 'range') ? toks[from].v : null;
               args.push({
                 ref: ref,
                 value: function () {
                   const saved = p;
                   p = from;
-                  try { return expr(); } finally { p = saved; }
+                  try {
+                    const value = expr();
+                    if (p !== to) syntaxError('函数参数存在多余内容');
+                    return value;
+                  } finally { p = saved; }
                 }
               });
               if (!eat(',')) break;
             } while (p < toks.length);
           } else { args.push(expr()); while (eat(',')) args.push(expr()); }
         }
-        eat(')');
+        if (!eat(')')) syntaxError('函数缺少右括号');
         return callFn(tk.v, args, { stack: stack, at: at });
       }
       if (tk.v === 'TRUE') return 1;
       if (tk.v === 'FALSE') return 0;
       const e = new Error('未定义名称'); e.fnErr = '#NAME?'; throw e;
     }
-    if (tk.t === 'op' && tk.v === '(') { p++; const v = expr(); eat(')'); return v; }
+    if (tk.t === 'op' && tk.v === '(') { p++; const v = expr(); if (!eat(')')) syntaxError('括号不成对'); return v; }
     if (tk.t === 'op' && (tk.v === '-' || tk.v === '+')) { p++; const v = primary(); return tk.v === '-' ? -numOf(v) : numOf(v); }
-    throw new Error('语法错误');
+    syntaxError('语法错误');
   }
   function power() { let a = primary(); while (peek() && peek().t === 'op' && peek().v === '^') { p++; a = Math.pow(numOf(a), numOf(primary())); } return a; }
   /* 后缀百分号：50% → 0.5（Excel 语义） */
@@ -354,6 +365,7 @@ function evalFormula(text, stack, at) {
     return a;
   }
   const v = expr();
+  if (p !== toks.length) syntaxError('公式末尾存在多余内容');
   if (v && v.range) return numOf(v.values[0]);
   if (v && v.str !== undefined) return v.str;
   return v;

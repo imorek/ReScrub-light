@@ -9,7 +9,7 @@
  *   · 除零 #DIV/0!、越界引用 #REF!、负数开方 #NUM! 错误码
  *   · IFERROR 延迟求值与异常后的参数边界、ROW/COLUMN 当前位置
  *   · IS* 区分公式字面量、直接录入数字、文本与空白单元格
- *   · SUM/IF/ROUND/文本函数等常规功能回归（共 68 条）
+ *   · SUM/ROUND/文本函数、IF 分支完整性与公式语法检查（共 78 条）
  * 运行：node test/formula.assert.js
  * =========================================================================== */
 'use strict';
@@ -114,6 +114,20 @@ const CASES = [
   { n: 'IFERROR 异常后跳过当前参数余下表达式', r: 65, c: 1, input: '=IFERROR(1/0+2,99)', expect: 99 },
   { n: 'IFERROR 捕获括号内异常', r: 66, c: 1, input: '=IFERROR((1/0),99)', expect: 99 },
   { n: 'IFERROR 不求值未使用分支', r: 67, c: 1, input: '=IFERROR(1,UNKNOWN+2)', expect: 1 },
+
+  /* F1.1：IF 只求值条件与实际选中的分支。 */
+  { n: 'IF 真分支不执行备用分支', r: 68, c: 1, input: '=IF(1,2,1/0)', expect: 2 },
+  { n: 'IF 假分支不执行备用分支', r: 69, c: 1, input: '=IF(0,1/0,2)', expect: 2 },
+  { n: 'IF 嵌套分支保持惰性', r: 70, c: 1, input: '=IF(1,IF(0,1/0,3),1/0)', expect: 3 },
+  { n: 'IF 未使用分支不解析未知名称', r: 71, c: 1, input: '=IF(1,2,UNKNOWN+2)', expect: 2 },
+
+  /* F1.2：语法错误不能被当作 0、残余前缀或 IFERROR 的正常回退。 */
+  { n: '公式末尾残余 token 报错', r: 72, c: 1, input: '=1 2', expect: '#ERROR!' },
+  { n: '函数缺少右括号报错', r: 73, c: 1, input: '=SUM(1,2', expect: '#ERROR!' },
+  { n: '成组括号缺少右括号报错', r: 74, c: 1, input: '=(1+2', expect: '#ERROR!' },
+  { n: 'IFERROR 不捕获参数语法错误', r: 75, c: 1, input: '=IFERROR(1 2,99)', expect: '#ERROR!' },
+  { n: 'IF 选中参数残余 token 报错', r: 76, c: 1, input: '=IF(1,2 3,4)', expect: '#ERROR!' },
+  { n: '公式多余右括号报错', r: 77, c: 1, input: '=1)', expect: '#ERROR!' },
 ];
 
 let pass = 0, fail = 0;

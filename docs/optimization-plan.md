@@ -150,4 +150,4 @@
 | Worker 传 Buffer 副本开销大 | 优先 `SharedArrayBuffer`（需相应 HTTP 头）；否则只传脏 Block 的**差分** |
 | 4 轮迭代去掉后某些隐式依赖不收敛 | 拓扑序天然保证一遍收敛；仅「用户定义的循环」需显式检测并报错 |
 | 30 万行下前端仍是内存瓶颈 | 后端下沉 + IndexedDB 溢出，二者都在本方案内 |
-| 修复性能时不小心改坏错误语义 | 用 `test/formula.assert.js`（68 条）当回归网；涉及求值热路径的改动必须跑 `node test/bench.js` 看秒数 |
+| 修复性能时不小心改坏错误语义 | 用 `test/formula.assert.js`（78 条）当回归网；涉及求值热路径的改动必须跑 `node test/bench.js` 看秒数 |

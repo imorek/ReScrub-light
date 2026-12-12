@@ -46,8 +46,8 @@ BENCH_ROWS=100000 BENCH_COLS=8 node test/bench.js
 
 ## 三条使用约定
 
-1. **改 `js/` 后必须跑 `bash test/ci.sh`**。其中 `smoke.js` 是 P0 探测器：本项目曾因 `js/11-dialogs.js` 缺失，
-   导致 3 个文件顶层 `Object.assign(DIALOGS, …)` 抛错、`21-bootstrap.js` 在 125 行后被截断、`boot()` 永不执行——
+1. **改 `js/` 后必须跑 `bash test/ci.sh`**。其中 `smoke.js` 是 P0 探测器：本项目曾因 `js/dialogs.js` 缺失，
+   导致 3 个文件顶层 `Object.assign(DIALOGS, …)` 抛错、`bootstrap.js` 在 125 行后被截断、`boot()` 永不执行——
    表现为**整个界面不初始化**而不是「少一个功能」。这类问题只有加载冒烟能稳定抓住。
 2. **动到公式求值热路径时，必须跑 `node test/bench.js` 看秒数。** 曾有一次「给 `refValue` 加越界检查」的改动，
    让 30 万公式格的全表重算从 4.6 s 涨到 16 s——原因是热路径上新增 `throw` 站点导致 V8 不再内联。

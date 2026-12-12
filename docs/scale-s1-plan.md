@@ -17,7 +17,7 @@
 
 ## 2. 改动一：视口二分（预计 1 小时，零风险，先做）
 
-**文件**：`js/04-render.js`，函数 `visCols()` / `visRows()`（第 27–44 行附近）。
+**文件**：`js/render.js`，函数 `visCols()` / `visRows()`（第 27–44 行附近）。
 
 **现状**（`visRows` 为例）：从 0 开始线性扫到命中，再从命中点扫到视口底部，两次 O(总行数)。
 
@@ -50,16 +50,16 @@ function visRows() {
 
 **验收**：`node test/bench.js` 中 `visRows() 线性扫描全表 57 ms → 二分查找 ~0.3 ms`（脚本两行都会打印，人工比对）；`node test/smoke.js` 不回归。
 
-**顺带**：`06-interaction.js` 的 `idxAt()`（命中测试）若也是线性扫，同样改二分——**先看再改**。
+**顺带**：`interaction.js` 的 `idxAt()`（命中测试）若也是线性扫，同样改二分——**先看再改**。
 
 ## 3. 改动二：差分撤销（主体工作，2 天）
 
 ### 3.1 现状与约束
 
 - `snapshot()` = `JSON.stringify` 整簿，实测 **1021 ms / 60.4 MB**；`restore()` = `JSON.parse`，实测 **1342 ms**。
-- `pushUndo()` 是**唯一收口点**（`07-history.js`），但 `snapshot()` 另有 **4 处外部调用**：
-  `14-sidepanel.js`（4 次，操作记录器 `Recorder` 的 `pre`）、`17-fill.js`（2 次，填充前状态）、
-  `19-flows.js`（1 次，流程复现起点）。这些**必须继续可用**。
+- `pushUndo()` 是**唯一收口点**（`history.js`），但 `snapshot()` 另有 **4 处外部调用**：
+  `sidepanel.js`（4 次，操作记录器 `Recorder` 的 `pre`）、`fill.js`（2 次，填充前状态）、
+  `flows.js`（1 次，流程复现起点）。这些**必须继续可用**。
 - 变更代码遍布约 100 处**原地写字段**（`ensureCell(r,c).v = …`），没有写漏斗，
   因此「事前记录 before」要么遍历全表（贵），要么加漏斗（面大）。
 
@@ -82,7 +82,7 @@ function visRows() {
 
 ```js
 const UNDO_LIMIT = 60;          // 现有层数
-const SNAP_MAX_BYTES = 4e6;     // 单层快照体积上限，超限降级（对齐 14-sidepanel 的 REC_PRE_MAX 思路）
+const SNAP_MAX_BYTES = 4e6;     // 单层快照体积上限，超限降级（对齐 sidepanel 的 REC_PRE_MAX 思路）
 let lastSnapBytes = 0;
 function pushUndo() {
   const snap = snapshot();
@@ -129,7 +129,7 @@ function snapshot() {
 
 **第 3 段（半天）：把 4 处外部 `snapshot()` 调用点接到新结构**
 
-`14-sidepanel.js` 的 `Recorder` 需要「该步之前的整簿状态」用于回退，`17-fill.js` / `19-flows.js` 同理。
+`sidepanel.js` 的 `Recorder` 需要「该步之前的整簿状态」用于回退，`fill.js` / `flows.js` 同理。
 做法：给 `snapshot()` 保留一个 `full()` 变体给这些**本来就低频**的场景用（录制造流程、粘贴前），
 高频的 `pushUndo()` 走差分。**接口不变，只是内部分流。**
 
@@ -146,13 +146,13 @@ function snapshot() {
 ## 4. 改动三：撤销栈容量闸门（2 小时）
 
 单层快照超过 `SNAP_MAX_BYTES` 时，该层只记日志、不具备回退能力，并在界面上给出提示
-（复用 `14-sidepanel.js` 已有的 `REC_PRE_MAX` 提示模式）。避免「一次粘贴 30 万行把栈撑爆」。
+（复用 `sidepanel.js` 已有的 `REC_PRE_MAX` 提示模式）。避免「一次粘贴 30 万行把栈撑爆」。
 
 ## 5. 实施顺序与门禁
 
 | 天 | 内容 | 验证命令 |
 |---|---|---|
-| D1 上午 | 改动一（视口二分）+ `06-interaction.js` 命中测试核查 | `node test/bench.js`、`node test/smoke.js` |
+| D1 上午 | 改动一（视口二分）+ `interaction.js` 命中测试核查 | `node test/bench.js`、`node test/smoke.js` |
 | D1 下午 | 改动三（容量闸门）+ `pushUndo` 去重 | 同上 + 手工撤销 |
 | D2 | 改动二第 1、2 段（结构化快照 + 差分 + 基础链） | `node test/bench.js`、`node test/smoke.js`、手工撤销 30 步 |
 | D3 | 改动二第 3 段（4 处外部调用分流）+ 回归 + 提交 | `bash test/ci.sh` |
@@ -165,7 +165,7 @@ function snapshot() {
 2. `bash test/ci.sh --quick` 全绿；
 3. `test/bench.js --save baseline-s1.json` 建立新基线，`--baseline` 对比无劣化；
 4. `docs/task-plan.md` 的 P3 表格中 S1 行标注为已完成并填入实测数字；
-5. 改动仅限 `js/04-render.js`、`js/07-history.js`、`js/14-sidepanel.js`、`js/17-fill.js`、`js/19-flows.js`（第 3 段才动后三个）。
+5. 改动仅限 `js/render.js`、`js/history.js`、`js/sidepanel.js`、`js/fill.js`、`js/flows.js`（第 3 段才动后三个）。
 
 ## 7. 风险与回滚
 

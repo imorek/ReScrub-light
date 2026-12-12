@@ -16,9 +16,9 @@
  *
  * 关于「重算」为什么必须用真实引擎
  *   早期版本把重算写成了内联的 value*2 循环，测出来 358ms/轮；而真实调用
- *   js/05-formula.js 的 recalcAll()（tokenize + 递归下降求值）实测 4552ms/轮，
+ *   js/formula.js 的 recalcAll()（tokenize + 递归下降求值）实测 4552ms/轮，
  *   相差一个数量级。用假循环会让 P3 的优先级判断整体失真，因此这里通过 vm
- *   加载真实的 03-model.js + 05-formula.js，测量的就是产品实际跑的代码路径。
+ *   加载真实的 model.js + formula.js，测量的就是产品实际跑的代码路径。
  * =========================================================================== */
 'use strict';
 const fs = require('fs');
@@ -51,13 +51,13 @@ function now() { return Number(process.hrtime.bigint()) / 1e6; }
 const out = [];
 const row = (label, value) => out.push([label, value]);
 
-/* ---- 真实公式引擎：把 03-model + 05-formula 装进同一个 vm ---- */
+/* ---- 真实公式引擎：把 model + formula 装进同一个 vm ---- */
 const ctx = vm.createContext({
   console, Math, Number, String, Boolean, Date, JSON, Object, Array, RegExp, Error,
   TypeError, isNaN, parseInt, parseFloat
 });
 const ROOT = path.resolve(__dirname, '..');
-for (const f of ['03-model.js', '05-formula.js']) {
+for (const f of ['model.js', 'formula.js']) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), ctx, { filename: f });
 }
 const inVm = src => vm.runInContext(src, ctx, { filename: 'bench.js(vm)' });

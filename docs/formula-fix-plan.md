@@ -2,7 +2,7 @@
 
 > 目标：修掉 `test/formula.assert.js` 之外仍未解决的 7 项缺陷，并让**求值热路径不出现性能回归**。
 > 前置阅读：`docs/optimization-plan.md` 第 1.1 节（热路径 `throw` 站点会让全表重算慢数倍，本次每步都要用 `node test/bench.js` 验证秒数）。
-> 影响文件：业务代码与测试**只改 `js/05-formula.js` 与 `test/formula.assert.js` 两个文件**，不触碰其它模块。
+> 影响文件：业务代码与测试**只改 `js/formula.js` 与 `test/formula.assert.js` 两个文件**，不触碰其它模块。
 >
 > **✅ 原清单执行结果（2026-12-12）**：原 7 条用例完成，公式断言 60/60，全量 CI 通过。
 > 后续双树交叉复核发现原清单之外的语义缺口及直接录入数字的 ISNUMBER 回归，见 `docs/cross-review-p1-2.md`；60/60 不代表完整 Excel 语义。
@@ -11,7 +11,7 @@
 > 扫描逻辑内联在冷分支中，避免每个普通公式额外创建闭包。30 万行同环境对照为
 > 修改前 3.535 s/轮、修改后 3.491 s/轮，未出现性能回归。
 
-## 1. 待修缺陷清单（现状行号，`js/05-formula.js`）
+## 1. 待修缺陷清单（现状行号，`js/formula.js`）
 
 | # | 公式 | 现状 | 应为 | 行号 | 根因 |
 |---|---|---|---|---|---|
@@ -148,7 +148,7 @@ COLUMN: (a, ctx) => a.length ? refColOf(a[0]) : (ctx && ctx.at ? ctx.at.c + 1 : 
 无 `ref` 时退回 `at`。这样不新增全局状态。
 
 **兼容性**：`evalFormula(text, stack)` 的两参调用点全部保持可用（`at` 可选）。
-现存调用点：`cellValue`、`computeCell`、`test/formula.assert.js`、`05-formula.js` 自身。
+现存调用点：`cellValue`、`computeCell`、`test/formula.assert.js`、`formula.js` 自身。
 
 ## 4. `SQRT` 与 `DAYS`
 
@@ -179,7 +179,7 @@ DAYS: a => Math.round(numOf(a[0]) - numOf(a[1])),
 1. `node test/formula.assert.js` → 60/60 通过（53 现有 + 7 新增）；
 2. `node test/bench.js` 的 `recalcAll() 一轮` **不慢于 3.4 s**（当前基线），慢了即回滚当步；
 3. `bash test/ci.sh --quick` 前 7 步全绿；
-4. 改动文件仅 `js/05-formula.js`、`test/formula.assert.js`；
+4. 改动文件仅 `js/formula.js`、`test/formula.assert.js`；
 5. `docs/task-plan.md` 的 P1-2 状态改为「已完成」并把「仍未修」表清空。
 
 ## 7. 明确不做

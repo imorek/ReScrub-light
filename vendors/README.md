@@ -11,7 +11,7 @@
 | 版本 | 5.6.0（压缩版） |
 | 许可证 | Apache License 2.0 |
 | 版权 | Copyright 2017-2024 The Apache Software Foundation（ECharts 由百度捐献给 Apache 基金会） |
-| 用途 | `js/12-charts.js` 的图表浮层渲染；单文件版 `ReScrub-light.html` 已把该文件内容内联进 HTML |
+| 用途 | `js/charts.js` 的图表浮层渲染；单文件版 `ReScrub-light.html` 已把该文件内容内联进 HTML |
 | 文件大小 | 约 1.0 MB |
 
 **为什么不用 CDN**：本项目定位是「拷到任意电脑双击即用」。CDN 依赖网络，离线或纯内网

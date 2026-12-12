@@ -1,0 +1,410 @@
+/* ===========================================================================
+ * charts.js —— 辅助实现、图表浮层与动作表（第一批）
+ * ---------------------------------------------------------------------------
+ * 一、对话框辅助逻辑：
+ *   - doFind / doReplace 查找与替换的执行逻辑
+ *   - doSort / cellSortKey 排序实现（多关键字、升降序）
+ *   - fnDescOf / pickFunctionCategory 函数说明与「插入函数」分类选择
+ *   - applyTableStyle / applyCellStyle 套用表格样式与单元格样式
+ *   - printPreview / doPrint 打印预览与打印
+ * 二、图表与浮动对象：
+ *   - addChartWindow(type, showTitle) 按当前选区数据插入
+ *     柱形 / 折线 / 饼图 / 条形 / 散点 / 雷达图，返回可拖动、可缩放的浮动窗
+ *   - addFloatBox(kind, content) 插入文本框 / 形状 / 图片等浮动对象
+ * 三、const ACTIONS = {...} 动作表第一批定义（文件菜单、查找、排序、打印等），
+ *     其余动作由 js/commands.js 用 Object.assign(ACTIONS, {...}) 追加。
+ * 依赖：core.js、第三方 vendors/echarts-5.6.0.min.js
+ * =========================================================================== */
+/* =======================================================================
+   辅助实现
+   ======================================================================= */
+let painterStyle = null;
+function doFind(dlg, all) {
+  const q = dlg.querySelector('#findQ').value;
+  if (!q) { toast('请输入查找内容'); return; }
+  const s = CS(), box = dlg.querySelector('#findResult');
+  const hits = [];
+  Object.keys(s.cells).forEach(function (k) {
+    const p = k.split('_'), ct = s.cells[k];
+    const txt = ct.f || (ct.v === undefined ? '' : String(ct.v));
+    if (txt.toLowerCase().indexOf(q.toLowerCase()) >= 0) hits.push({ r: +p[0], c: +p[1], txt: txt });
+  });
+  if (!hits.length) { box.innerHTML = '未找到匹配项'; return; }
+  if (all) {
+    box.innerHTML = '共找到 ' + hits.length + ' 个匹配项：<br>' + hits.slice(0, 30).map(h => refOf(h.r, h.c) + ' — ' + esc(h.txt)).join('<br>');
+  } else {
+    const cur = s.active;
+    let best = null;
+    for (let i = 0; i < hits.length; i++) { if (hits[i].r > cur.r || (hits[i].r === cur.r && hits[i].c > cur.c)) { best = hits[i]; break; } }
+    if (!best) best = hits[0];
+    activateCell(best.r, best.c, false);
+    box.innerHTML = '已定位到 ' + refOf(best.r, best.c) + ' — ' + esc(best.txt);
+  }
+}
+function doReplace(dlg, all) {
+  const q = dlg.querySelector('#findQ').value, rep = dlg.querySelector('#repQ').value;
+  if (!q) { toast('请输入查找内容'); return; }
+  const s = CS(), box = dlg.querySelector('#findResult');
+  let n = 0;
+  pushUndo();
+  Object.keys(s.cells).forEach(function (k) {
+    const ct = s.cells[k];
+    if (ct.f) return;
+    const txt = ct.v === undefined ? '' : String(ct.v);
+    if (!txt) return;
+    if (txt.toLowerCase().indexOf(q.toLowerCase()) >= 0) {
+      const nv = txt.split(q).join(rep);
+      if (nv !== txt) { ct.v = nv; n++; if (!all && n >= 1) return; }
+    }
+  });
+  if (!n) undoStack.pop();
+  recalcAll(); renderGrid();
+  box.innerHTML = n ? '已完成 ' + (all ? '全部' : '首个') + '替换，共 ' + n + ' 处' : '未找到匹配项';
+}
+function doSort(colIdx, desc, hasHeader, ns) {
+  const s = CS();
+  const start = hasHeader ? ns.r1 + 1 : ns.r1;
+  const rows = [];
+  for (let r = start; r <= ns.r2; r++) {
+    const row = [];
+    for (let c = ns.c1; c <= ns.c2; c++) row.push(getCell(r, c) ? Object.assign({}, getCell(r, c)) : null);
+    rows.push({ key: cellSortKey(colIdx, r), row: row });
+  }
+  rows.sort(function (a, b) {
+    const x = a.key, y = b.key;
+    if (x == null && y == null) return 0;
+    if (x == null) return 1;
+    if (y == null) return -1;
+    if (typeof x === 'number' && typeof y === 'number') return desc ? y - x : x - y;
+    return desc ? String(y).localeCompare(String(x)) : String(x).localeCompare(String(y));
+  });
+  pushUndo();
+  for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) delete s.cells[r + '_' + c];
+  rows.forEach(function (item, i) {
+    const r = start + i;
+    item.row.forEach(function (src, j) {
+      if (!src) return;
+      const t = ensureCell(r, ns.c1 + j);
+      t.v = src.v; t.f = src.f; t.s = src.s; t.cmt = src.cmt;
+      if (t.f) computeCell(r, ns.c1 + j);
+    });
+  });
+  recalcAll(); renderGrid();
+}
+function cellSortKey(c, r) {
+  const ct = getCell(r, c);
+  if (!ct || ct.v === '' || ct.v === undefined) return null;
+  const n = asNum(ct.v);
+  return n != null ? n : String(ct.v);
+}
+function fnDescOf(n) {
+  const map = {
+    SUM: '求和函数：计算所选区域中所有数值的总和。语法 SUM(数值1, 数值2, …)，例如 =SUM(A1:A10)。',
+    AVERAGE: '算术平均值：返回所选数值的平均数。语法 AVERAGE(数值1, …)，例如 =AVERAGE(B2:B20)。',
+    MAX: '最大值函数：返回一组数值中的最大值。语法 MAX(数值1, …)。',
+    MIN: '最小值函数：返回一组数值中的最小值。语法 MIN(数值1, …)。',
+    COUNT: '计数函数：统计区域中包含数字的单元格个数。语法 COUNT(值1, …)。',
+    COUNTA: '非空计数：统计区域中非空单元格个数，文本也计入。',
+    IF: '逻辑判断：条件成立返回一个值，不成立返回另一个值。语法 IF(条件, 成立值, 不成立值)。',
+    AND: '逻辑与：所有参数都为真时返回 TRUE。',
+    OR: '逻辑或：任一参数为真即返回 TRUE。',
+    NOT: '逻辑非：对参数的逻辑值取反。',
+    ABS: '绝对值：返回数值的绝对值。',
+    INT: '取整：将数值向下舍入为最接近的整数。',
+    ROUND: '四舍五入：按指定小数位数对数值四舍五入。语法 ROUND(数值, 位数)。',
+    ROUNDUP: '向上舍入：远离零方向按指定位数舍入。',
+    ROUNDDOWN: '向下舍入：向零方向按指定位数舍入。',
+    MOD: '取余：返回两数相除的余数。语法 MOD(被除数, 除数)。',
+    POWER: '乘幂：返回数字的乘幂结果。',
+    SQRT: '平方根：返回数值的正平方根。',
+    SIGN: '符号函数：返回数字的符号（1、0 或 -1）。',
+    LEN: '文本长度：返回文本字符串的字符个数。',
+    LEFT: '左截取：从文本左侧开始返回指定个数的字符。',
+    RIGHT: '右截取：从文本右侧开始返回指定个数的字符。',
+    MID: '中间截取：从文本指定位置开始返回指定长度的字符。',
+    UPPER: '将文本转换为大写字母。',
+    LOWER: '将文本转换为小写字母。',
+    PROPER: '将文本中每个单词的首字母转换为大写。',
+    TRIM: '清除文本首尾空格，并压缩中间多余空格。',
+    CONCATENATE: '文本合并：将多个文本项合并为一个文本字符串。',
+    TEXTJOIN: '使用分隔符号连接区域中的文本。',
+    SUBSTITUTE: '在文本中替换指定的字符。',
+    REPT: '按给定次数重复文本。',
+    FIND: '在文本中查找另一段文本的起始位置。',
+    VALUE: '将文本形式的数字转换为数值。',
+    TEXT: '将数值转换为指定格式的文本。',
+    TODAY: '返回当前日期。',
+    NOW: '返回当前日期和时间。',
+    YEAR: '返回日期对应的年份。',
+    MONTH: '返回日期对应的月份。',
+    DAY: '返回日期对应的日。',
+    DAYS: '返回两个日期之间的天数。',
+    VLOOKUP: '纵向查找：在区域首列查找指定值并返回同行中指定列的值。语法 VLOOKUP(查找值, 区域, 列序号, 匹配方式)。',
+    SUMIF: '条件求和：对满足条件的单元格求和。语法 SUMIF(条件区域, 条件, 求和区域)。',
+    COUNTIF: '条件计数：统计满足条件的单元格个数。',
+    AVERAGEIF: '条件平均值：对满足条件的单元格求平均。',
+    MEDIAN: '中位数：返回一组数值的中位数。',
+    LARGE: '返回数据集中第 k 个最大值。',
+    SMALL: '返回数据集中第 k 个最小值。',
+    STDEV: '估算样本的标准偏差。',
+    RANK: '返回某数值在数据集中的排位。',
+    ISBLANK: '判断单元格是否为空。',
+    ISNUMBER: '判断值是否为数字。',
+    ISTEXT: '判断值是否为文本。',
+    COUNTBLANK: '统计区域中空白单元格的个数。',
+    IFERROR: '当公式出错时返回指定值，否则返回公式结果。',
+    ROW: '返回引用的行号。', COLUMN: '返回引用的列号。',
+    ROWS: '返回引用区域中的行数。', COLUMNS: '返回引用区域中的列数。',
+    PV: '返回投资的现值。', FV: '返回投资的未来值。', NPV: '返回投资的净现值。',
+    IRR: '返回内部收益率。', PMT: '返回贷款的等额还款额。', RATE: '返回年金的各期利率。',
+    DEC2BIN: '将十进制数转换为二进制数。', BIN2DEC: '将二进制数转换为十进制数。',
+    HEX2DEC: '将十六进制数转换为十进制数。', DEC2HEX: '将十进制数转换为十六进制数。',
+    WEBSERVICE: '从网络服务返回数据。', ENCODEURL: '返回 URL 编码后的字符串。',
+    FILTERXML: '通过指定的 XPath 从 XML 数据中返回特定数据。',
+    TRUE: '返回逻辑值 TRUE。', FALSE: '返回逻辑值 FALSE。'
+  };
+  return map[n] || '该函数属于所在类别，可在「插入函数」对话框中查看参数说明与示例。';
+}
+function pickFunctionCategory(cat) {
+  toast('函数类别：' + cat);
+  openDialog('insertFnDlg');
+}
+function applyTableStyle(code) {
+  const ns = normSel();
+  const themes = {
+    'L0': ['#e6f6ef', '#c9ebdc', '#0ca76d'], 'L1': ['#f2f4f7', '#dfe4ea', '#5b6470'], 'L2': ['#fdf3e7', '#f7e0c2', '#b8842a'],
+    'M0': ['#0ca76d', '#2f9c78', '#ffffff'], 'M1': ['#5b6470', '#76818f', '#ffffff'], 'M2': ['#e08c33', '#c9772a', '#ffffff'],
+    'D0': ['#0a5c3e', '#09885a', '#ffffff'], 'D1': ['#2c3440', '#3b4552', '#ffffff'], 'D2': ['#5a3a1c', '#754c26', '#ffffff']
+  };
+  const t = themes[code] || themes['L0'];
+  pushUndo();
+  for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) {
+    const ct = ensureCell(r, c);
+    const st = Object.assign({}, ct.s || {});
+    if (r === ns.r1) { st.bg = t[0]; st.col = t[2]; st.b = 1; }
+    else st.bg = (r % 2 === 0) ? t[1] : '';
+    ct.s = st;
+  }
+  renderGrid(); toast('已套用表格样式');
+}
+function applyCellStyle(id) {
+  const styles = {
+    csNormal: {}, csGood: { bg: '#c6efce', col: '#006100' }, csBad: { bg: '#ffc7ce', col: '#9c0006' },
+    csNeutral: { bg: '#ffeb9c', col: '#9c6500' }, csAccent: { b: 1, col: '#0ca76d' },
+    csHeading: { b: 1, sz: '14', col: '#09885a' }, csCheck: { bg: '#fdeceb', col: '#d63a2f' },
+    csExplain: { i: 1, col: '#5b6470' }, csTotal: { b: 1, bg: '#f2f4f7' },
+    csLink: { col: '#0563c1', u: 1 }, csNote: { bg: '#fff7e6', col: '#8a6a20' }
+  };
+  const st = styles[id] || {};
+  pushUndo();
+  applyFormat(st);
+  toast('已应用单元格样式');
+}
+function printPreview() {
+  const mask = el('div', 'mask'), dlg = el('div', 'dlg');
+  dlg.style.width = '720px';
+  const s = CS();
+  let rowsHtml = '';
+  const r1 = 0, r2 = Math.min(24, MAXR - 1), c1 = 0, c2 = Math.min(9, MAXC - 1);
+  for (let r = r1; r <= r2; r++) {
+    let line = '';
+    for (let c = c1; c <= c2; c++) {
+      const ct = getCell(r, c);
+      line += '<div style="width:74px;border-right:1px solid #d5dae1;padding:4px 6px;overflow:hidden;white-space:nowrap;font-size:11px">' +
+        esc(ct ? (ct.err || fmtValue(ct.v, ct.s)) : '') + '</div>';
+    }
+    rowsHtml += '<div style="display:flex;border-bottom:1px solid #e6eaef">' + line + '</div>';
+  }
+  dlg.innerHTML = '<div class="dlg-h">打印预览<button class="x">' + ico('close', 14) + '</button></div>' +
+    '<div class="dlg-b" style="background:#eef1f5">' +
+    '<div style="background:#fff;border:1px solid #d5dae1;box-shadow:0 8px 24px rgba(20,35,60,.14);padding:26px 24px">' +
+    '<div style="font-size:13px;font-weight:700;margin-bottom:10px">' + esc(s.name) + '</div>' +
+    '<div style="border-left:1px solid #d5dae1;border-top:1px solid #d5dae1;overflow:hidden">' + rowsHtml + '</div>' +
+    '<div class="hint" style="margin-top:12px">第 1 页 · 纸张 A4 · 纵向 · 缩放 100%</div>' +
+    '</div></div>' +
+    '<div class="dlg-f"><button class="btn">页面设置</button><button class="btn pri">打印</button></div>';
+  mask.appendChild(dlg); document.body.appendChild(mask);
+  dlg.querySelector('.dlg-h .x').onclick = () => closeDialog(mask);
+  dlg.querySelector('.dlg-f').children[0].onclick = () => { closeDialog(mask); openDialog('pageSetupDlg'); };
+  dlg.querySelector('.dlg-f').children[1].onclick = () => { closeDialog(mask); doPrint(); };
+}
+function doPrint() { toast('已发送到默认打印机（演示环境不产生实际打印）'); }
+function addChartWindow(type, showTitle) {
+  const ns = normSel();
+  const cats = [], series = [];
+  const c0 = ns.c1, r0 = ns.r1;
+  let rStart = ns.r1;
+  const headCell = getCell(ns.r1, ns.c1);
+  const hasHead = false;
+  for (let r = ns.r1; r <= ns.r2; r++) {
+    const a = getCell(r, c0);
+    cats.push(a && a.v !== '' ? String(a.v) : refOf(r, c0));
+  }
+  const colCount = Math.min(3, ns.c2 - ns.c1);
+  for (let j = 1; j <= colCount; j++) {
+    const data = [];
+    for (let r = ns.r1; r <= ns.r2; r++) {
+      const ct = getCell(r, c0 + j);
+      data.push(ct ? (asNum(ct.v) || 0) : 0);
+    }
+    series.push({ name: colName(c0 + j) + ' 列', type: type === 'pie' ? 'pie' : (type === 'line' ? 'line' : (type === 'area' ? 'line' : 'bar')), data: data, smooth: true, areaStyle: type === 'area' ? {} : undefined });
+  }
+  const win = el('div', 'float-win');
+  win.style.cssText = 'left:' + (140 + Math.random() * 60) + 'px;top:' + (110 + Math.random() * 50) + 'px;width:520px;height:340px;';
+  const s = CS();
+  win.innerHTML = '<div class="fw-h">' + ico('chart', 15) + '<span>图表 ' + refOf(ns.r1, ns.c1) + ':' + refOf(ns.r2, ns.c2) + '</span>' +
+    '<button class="x">' + ico('close', 13) + '</button></div>' +
+    '<div class="fw-b"><div class="chart-host" style="width:100%;height:100%"></div></div>' +
+    '<svg class="fw-resize" viewBox="0 0 12 12" fill="none" stroke="#8b95a1" stroke-width="1.4"><path d="M11 5L5 11M11 9l-2 2"/></svg>';
+  win.style.position = 'absolute';
+  document.querySelector('.sheet-area').appendChild(win);
+  win.querySelector('.x').onclick = () => win.remove();
+  const host = win.querySelector('.chart-host');
+  const opt = {
+    color: ['#0ca76d', '#e08c33', '#00b050', '#7030a0'],
+    tooltip: { trigger: 'axis' },
+    legend: { top: 4, textStyle: { fontSize: 11 } },
+    grid: { left: 46, right: 18, top: showTitle ? 46 : 28, bottom: 28 },
+    title: showTitle ? { text: s.name + ' 数据图表', left: 'center', top: 6, textStyle: { fontSize: 13, color: '#252b34' } } : undefined,
+    xAxis: type === 'pie' ? undefined : { type: 'category', data: cats, axisLabel: { fontSize: 10, color: '#5b6470' } },
+    yAxis: type === 'pie' ? undefined : { type: 'value', axisLabel: { fontSize: 10, color: '#5b6470' }, splitLine: { lineStyle: { color: '#eef1f5' } } },
+    series: type === 'pie'
+      ? [{ type: 'pie', radius: ['38%', '66%'], center: ['50%', '54%'], data: cats.map((n, i) => ({ name: n, value: series[0].data[i] })), label: { fontSize: 10 } }]
+      : (type === 'bar' ? series.map(x => ({ name: x.name, type: 'bar', data: x.data, barMaxWidth: 22 })) : series)
+  };
+  if (type === 'hbar' && type !== 'pie') { opt.yAxis = { type: 'category', data: cats, axisLabel: { fontSize: 10 } }; opt.xAxis = { type: 'value', axisLabel: { fontSize: 10 } }; }
+  if (type === 'scatter') { opt.series = series.map(x => ({ name: x.name, type: 'scatter', data: x.data.map((v, i) => [i, v]), symbolSize: 8 })); }
+  if (type === 'radar') {
+    opt.radar = { indicator: cats.slice(0, 8).map(n => ({ name: n, max: Math.max.apply(null, series[0].data.concat([1])) })), radius: '60%', center: ['50%', '56%'] };
+    opt.series = series.map(x => ({ name: x.name, type: 'radar', data: [{ value: x.data.slice(0, 8) }] }));
+  }
+  try {
+    const chart = echarts.init(host);
+    chart.setOption(opt);
+    setTimeout(() => chart.resize(), 60);
+    window.addEventListener('resize', () => chart.resize());
+  } catch (e) {
+    if (window.RSLog) { window.RSLog.warn('图表', '图表渲染失败：' + (e && e.message ? e.message : e), e && e.stack ? e.stack : ''); }
+    host.innerHTML = '<div class="hint" style="padding:20px">图表渲染环境未就绪</div>';
+  }
+  /* 拖动与缩放 */
+  const head = win.querySelector('.fw-h');
+  head.addEventListener('mousedown', function (e) {
+    if (e.target.closest('.x')) return;
+    const sx = e.clientX, sy = e.clientY, ox = win.offsetLeft, oy = win.offsetTop;
+    function mv(ev) { win.style.left = (ox + (ev.clientX - sx) / uiScale) + 'px'; win.style.top = (oy + (ev.clientY - sy) / uiScale) + 'px'; }
+    function up() { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); if (host._echart) host._echart.resize(); }
+    document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up);
+    e.preventDefault();
+  });
+  const rs = win.querySelector('.fw-resize');
+  rs.addEventListener('mousedown', function (e) {
+    const sx = e.clientX, sy = e.clientY, ow = win.offsetWidth, oh = win.offsetHeight;
+    function mv(ev) { win.style.width = Math.max(280, ow + (ev.clientX - sx) / uiScale) + 'px'; win.style.height = Math.max(200, oh + (ev.clientY - sy) / uiScale) + 'px'; try { echarts.getInstanceByDom(host).resize(); } catch (x) { } }
+    function up() { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); }
+    document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up);
+    e.preventDefault(); e.stopPropagation();
+  });
+  toast('已插入图表，可拖动标题栏移动、拖拽右下角缩放');
+}
+/* 浮层小工具：文本框 / 形状 / 图片 */
+function addFloatBox(kind, content) {
+  const win = el('div', 'float-win');
+  win.style.cssText = 'left:' + (180 + Math.random() * 80) + 'px;top:' + (120 + Math.random() * 60) + 'px;width:300px;height:150px;';
+  const bars = kind === 'image' ? '' : '<div style="flex:0 0 30px;display:flex;align-items:center;gap:14px;padding:0 12px;border-bottom:1px solid var(--line-2);background:#fbfcff;font-size:12px;color:#5b6470">' +
+    '<span><b>B</b></span><span><i>I</i></span><span><u>U</u></span><span style="color:#d63a2f">A</span><span style="background:#ffd54f;padding:0 6px;border-radius:3px">高亮</span></div>';
+  win.innerHTML = '<div class="fw-h">' + ico(kind === 'image' ? 'image' : (kind === 'shape' ? 'shapes' : 'tbox'), 15) + '<span>' + ({ image: '图片', shape: '形状', text: '文本框' })[kind] + '</span><button class="x">' + ico('close', 13) + '</button></div>' +
+    (kind === 'image' ? '<div class="fw-b"><img src="' + content + '" style="max-width:100%;max-height:100%" alt="插入的图片"></div>' :
+      kind === 'shape' ? '<div class="fw-b" style="display:flex;align-items:center;justify-content:center"><div style="width:70%;height:68%;border:2px solid #0ca76d;border-radius:8px;background:rgba(12,167,109,.10)"></div></div>'
+        : bars + '<div class="fw-b" style="padding:12px;font-size:13px;line-height:1.7" contenteditable="true">在此输入文本内容…</div>') +
+    '<svg class="fw-resize" viewBox="0 0 12 12" fill="none" stroke="#8b95a1" stroke-width="1.4"><path d="M11 5L5 11M11 9l-2 2"/></svg>';
+  document.querySelector('.sheet-area').appendChild(win);
+  win.querySelector('.x').onclick = () => win.remove();
+  const head = win.querySelector('.fw-h');
+  head.addEventListener('mousedown', function (e) {
+    if (e.target.closest('.x')) return;
+    const sx = e.clientX, sy = e.clientY, ox = win.offsetLeft, oy = win.offsetTop;
+    function mv(ev) { win.style.left = (ox + (ev.clientX - sx) / uiScale) + 'px'; win.style.top = (oy + (ev.clientY - sy) / uiScale) + 'px'; }
+    function up() { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); }
+    document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up);
+    e.preventDefault();
+  });
+  toast('已插入' + ({ image: '图片', shape: '形状', text: '文本框' })[kind] + '，可拖动与缩放');
+}
+/* =======================================================================
+   全部功能动作
+   ======================================================================= */
+const ACTIONS = {
+  /* 剪贴板 */
+  paste: () => pasteClip(),
+  pasteValues: function () {
+    if (!clipData) { toast('剪贴板为空'); return; }
+    pushUndo(); const s = CS(), base = s.active;
+    clipData.rows.forEach(function (row, i) {
+      row.forEach(function (src, j) {
+        if (!src) return;
+        const r = base.r + i, c = base.c + j;
+        if (r >= MAXR || c >= MAXC) return;
+        const t = ensureCell(r, c); t.f = ''; t.s = null; t.v = src.v; t.err = null;
+      });
+    });
+    recalcAll(); renderGrid(); toast('已粘贴为数值');
+  },
+  pastePic: () => toast('已粘贴为图片（演示环境以缩略图占位）'),
+  pasteLink: () => toast('已粘贴链接'),
+  pasteKeep: () => toast('粘贴选项：保持源格式'),
+  pasteMatch: () => toast('粘贴选项：匹配目标格式'),
+  pasteBorder: () => toast('粘贴选项：仅粘贴边框'),
+  pasteNoBorder: () => toast('粘贴选项：无边框'),
+  pasteSpecial: () => openDialog('pasteSpecialDlg'),
+  pasteTranspose: function () {
+    if (!clipData) { toast('剪贴板为空'); return; }
+    pushUndo(); const s = CS(), base = s.active;
+    clipData.rows.forEach(function (row, i) { row.forEach(function (src, j) {
+      if (!src) return;
+      const r = base.r + j, c = base.c + i;
+      if (r >= MAXR || c >= MAXC) return;
+      const t = ensureCell(r, c); t.v = src.v; t.f = src.f; t.s = src.s; if (t.f) computeCell(r, c);
+    }); });
+    recalcAll(); renderGrid(); toast('已转置粘贴');
+  },
+  cut: () => copySel(true),
+  copy: () => copySel(false),
+  brush: function () {
+    const ns = normSel(), ct = getCell(ns.r1, ns.c1);
+    painterStyle = ct && ct.s ? Object.assign({}, ct.s) : {};
+    toast('格式已复制，请选择目标区域');
+  },
+  /* 字体 */
+  bold: () => applyFormatToggle('b'),
+  italic: () => applyFormatToggle('i'),
+  underline: () => applyFormatToggle('u'),
+  strike: () => applyFormatToggle('st'),
+  fontColor: () => pickColorDialog('col'),
+  fillColor: () => pickColorDialog('bg'),
+  pinyin: () => infoDlg('拼音指南', '<div class="hint" style="line-height:1.9">拼音指南可将选定单元格中的中文汉字标注拼音，便于低龄读者阅读。</div><div class="frow" style="margin-top:10px"><label>对齐方式</label><select class="sel"><option>居中</option><option>左对齐</option><option>右对齐</option></select></div><div class="frow"><label>字号</label><select class="sel"><option>与正文一致</option><option>正文的 80%</option><option>正文的 60%</option></select></div><div class="fout hint">示例：中国 → zhōng guó</div>'),
+  fontUp: () => applyFontSize(2),
+  fontDown: () => applyFontSize(-2),
+  clearFmt: () => clearSel('format'),
+  /* 对齐 */
+  alignL: () => applyFormat({ al: 'left' }),
+  alignC: () => applyFormat({ al: 'center' }),
+  alignR: () => applyFormat({ al: 'right' }),
+  alignT: () => applyFormat({ va: 'top' }),
+  alignM: () => applyFormat({ va: 'middle' }),
+  alignB: () => applyFormat({ va: 'bottom' }),
+  wrapText: () => applyFormatToggle('wrap'),
+  incIndent: () => toast('已增加缩进'),
+  decIndent: () => toast('已减少缩进'),
+  textDir: () => toast('文字方向：水平/垂直排列'),
+  rotateText: () => toast('已旋转文字 90°'),
+  shrinkFit: () => applyFormat({ sz: '10' }),
+  /* 数字格式 */
+  fmtCurrency: () => numFmtApply('货币'),
+  fmtPercent: () => numFmtApply('百分比'),
+  fmtComma: () => numFmtApply('数值'),
+  fmtDate: () => numFmtApply('短日期'),
+  fmtTime: () => numFmtApply('时间'),
+  incDecimal: () => decimalApply(1),
+  decDecimal: () => decimalApply(-1)
+};

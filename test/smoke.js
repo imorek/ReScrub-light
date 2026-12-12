@@ -37,18 +37,18 @@ const SINGLE = path.join(WORKSPACE, 'ReScrub-light.html');
 
 /* 必须存在的顶层符号：漏掉任一，说明对应模块缺失或加载顺序被打乱 */
 const REQUIRED = [
-  'toast', 'ico', 'el',                                        // 01-core
-  'CS', 'getCell', 'ensureCell', 'layout', 'colName', 'refOf', 'normSel', // 03-model
-  'esc', 'renderGrid',                                         // 04-render
-  'tokenize', 'evalFormula', 'recalcAll', 'setCellInput',      // 05-formula
-  'pushUndo',                                                  // 07-history
-  'DIALOGS', 'openDialog', 'infoDlg', 'closeDialog',           // 11-dialogs
+  'toast', 'ico', 'el',                                        // core
+  'CS', 'getCell', 'ensureCell', 'layout', 'colName', 'refOf', 'normSel', // model
+  'esc', 'renderGrid',                                         // render
+  'tokenize', 'evalFormula', 'recalcAll', 'setCellInput',      // formula
+  'pushUndo',                                                  // history
+  'DIALOGS', 'openDialog', 'infoDlg', 'closeDialog',           // dialogs
   'sysCfgBody', 'collectSysCfg', 'resetSysCfg',
-  'ACTIONS',                                                   // 12-charts
-  'flowUpsert',                                                // 19-flows
-  'ncToFlow', 'ncSaveToLibrary',                               // 20-nodecanvas
-  'boot',                                                      // 21-bootstrap
-  'RSLog', 'initErrorLog',                                     // 22-errorlog
+  'ACTIONS',                                                   // charts
+  'flowUpsert',                                                // flows
+  'ncToFlow', 'ncSaveToLibrary',                               // nodecanvas
+  'boot',                                                      // bootstrap
+  'RSLog', 'initErrorLog',                                     // errorlog
   '__rsReady',                                                 // 启动自检标记（加载期防护）
 ];
 const MIN_ACTIONS = 351;   // 动作表条目下限（与 ACTIONS 实际规模对齐）

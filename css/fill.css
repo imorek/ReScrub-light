@@ -1,0 +1,25 @@
+/* ===========================================================================
+ * fill.css —— 单元格数据填充（填充选项浮动按钮）
+ * ---------------------------------------------------------------------------
+ * 拖拽填充结束后出现在填充区域右下角的「自动填充选项」小圆钮，
+ * 点击弹出模式菜单（复制单元格 / 填充序列 / 仅填充格式 / 不带格式填充 / 序列…）。
+ * 依赖：tokens-base.css（颜色变量）
+ * =========================================================================== */
+.fillopts {
+  position: fixed;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  border: 1px solid var(--green);
+  color: var(--green);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--shadow-2);
+  z-index: 70;
+  cursor: pointer;
+  user-select: none;
+}
+.fillopts:hover { background: var(--green); color: #fff; }
+.fillopts .ic { width: 12px; height: 12px; }

@@ -4,7 +4,7 @@
    ② 故障注入：在**临时副本**里删掉一个 js 文件，页面应出现 .rs-loaderr 可见提示、__rsReady=false；
    ③ 恢复后重新加载，应回到正常状态。
 
-   早先版本直接重命名工作树里的 js/11-dialogs.js：进程一旦被中断（Ctrl+C / 崩溃），
+   早先版本直接重命名工作树里的 js/dialogs.js：进程一旦被中断（Ctrl+C / 崩溃），
    仓库就会留在「文件缺失」的坏状态——正是本测试要防的那种 P0。现改为整树复制到
    临时目录后再注入，工作树自始至终不被改动。 */
 'use strict';
@@ -28,7 +28,7 @@ const PROJ = path.resolve(__dirname, '..');
 const SINGLE = path.resolve(PROJ, '..', 'ReScrub-light.html');
 /* 故障注入在临时副本上进行：不动工作树，任何中断都不会把仓库留在坏状态 */
 const TMP = fs.mkdtempSync(path.join(require('os').tmpdir(), 'rs-guard-'));
-const VICTIM = path.join(TMP, 'js', '11-dialogs.js');
+const VICTIM = path.join(TMP, 'js', 'dialogs.js');
 const BAK = VICTIM + '.pause-for-guard-test';
 
 let pass = 0, fail = 0;
@@ -97,7 +97,7 @@ function load(file) {
     const card = r.w.document.querySelector('.rs-loaderr');
     if (card) ok('缺文件时 出现可见错误卡片');
     else no('缺文件时 出现可见错误卡片', '未找到 .rs-loaderr 元素');
-    if (card && /11-dialogs\.js/.test(card.textContent)) ok('错误卡片 指明缺失文件 11-dialogs.js');
+    if (card && /dialogs\.js/.test(card.textContent)) ok('错误卡片 指明缺失文件 dialogs.js');
     else no('错误卡片 指明缺失文件', card ? card.textContent.slice(0, 120) : '(无卡片)');
     if (r.w.__rsReady === false) ok('缺文件时 __rsReady = false');
     else no('缺文件时 __rsReady', String(r.w.__rsReady));

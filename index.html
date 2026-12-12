@@ -16,42 +16,42 @@ window.addEventListener('error', function (e) {
      入口文件：只负责挂载样式与脚本，界面结构在下方 body 中。
      样式顺序：设计令牌/基础 → 骨架布局 → 浮层 → 功能区补充
      脚本顺序（严格不可调换）：
-       01-core        基础工具 + 图标库      （无依赖）
-       02-ribbon      功能区数据与渲染      → 依赖 01
-       03-model       表格数据模型          （纯数据）
-       04-render      网格渲染与视图同步    → 03
-       05-formula     公式引擎             → 03
-       06-interaction 选区/填充/单元格编辑  → 04、05
-       07-history     撤销重做 + 剪贴板      → 06
-       08-structure   行列结构/格式/工作表   → 07
-       09-menu        弹出菜单系统          → 02
-       10-actions     动作分发 + 缩放自适应  → 09
-       11-dialogs     对话框与系统设置       → 10
-       12-charts      图表与浮动窗          → 外部 echarts
-       13-commands    各选项卡命令实现      → 11、12
-       14-sidepanel   右侧任务窗格 + 操作记录器 → 10、12
-       15-formulahelp 函数补全/参数提示/鼠标拾取 → 06
-       16-backend     本地 Python 数据增强客户端 → 11
-       17-fill        单元格数据填充（填充柄/序列/智能填充）→ 06、09、11
-       18-conditional 条件格式（突出显示/数据条/色阶/图标集）→ 04、09、11
-       19-flows       流程库与流程管理（录制步骤导入导出/分享复现）→ 14
-       20-nodecanvas  节点工作区（无限画布/预览窗口/节点编辑画布）→ 19
-       21-bootstrap   初始化与全局事件       → 全部
-       22-errorlog    全局错误捕获与运行日志中心 → 01、10（最后加载）
+       core        基础工具 + 图标库      （无依赖）
+       ribbon      功能区数据与渲染      → 依赖 01
+       model       表格数据模型          （纯数据）
+       render      网格渲染与视图同步    → 03
+       formula     公式引擎             → 03
+       interaction 选区/填充/单元格编辑  → 04、05
+       history     撤销重做 + 剪贴板      → 06
+       structure   行列结构/格式/工作表   → 07
+       menu        弹出菜单系统          → 02
+       actions     动作分发 + 缩放自适应  → 09
+       dialogs     对话框与系统设置       → 10
+       charts      图表与浮动窗          → 外部 echarts
+       commands    各选项卡命令实现      → 11、12
+       sidepanel   右侧任务窗格 + 操作记录器 → 10、12
+       formulahelp 函数补全/参数提示/鼠标拾取 → 06
+       backend     本地 Python 数据增强客户端 → 11
+       fill        单元格数据填充（填充柄/序列/智能填充）→ 06、09、11
+       conditional 条件格式（突出显示/数据条/色阶/图标集）→ 04、09、11
+       flows       流程库与流程管理（录制步骤导入导出/分享复现）→ 14
+       nodecanvas  节点工作区（无限画布/预览窗口/节点编辑画布）→ 19
+       bootstrap   初始化与全局事件       → 全部
+       errorlog    全局错误捕获与运行日志中心 → 01、10（最后加载）
      详见 README.md 的模块说明。
      ========================================================================== -->
 <script src="vendors/echarts-5.6.0.min.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
-<link rel="stylesheet" href="css/01-tokens-base.css">
-<link rel="stylesheet" href="css/02-layout.css">
-<link rel="stylesheet" href="css/03-overlays.css">
-<link rel="stylesheet" href="css/04-ribbon-extra.css">
-<link rel="stylesheet" href="css/05-sidepanel.css">
-<link rel="stylesheet" href="css/06-formulahelp.css">
-<link rel="stylesheet" href="css/07-fill.css">
-<link rel="stylesheet" href="css/08-conditional.css">
-<link rel="stylesheet" href="css/09-flows.css">
-<link rel="stylesheet" href="css/10-nodecanvas.css">
-<link rel="stylesheet" href="css/11-errorlog.css">
+<link rel="stylesheet" href="css/tokens-base.css">
+<link rel="stylesheet" href="css/layout.css">
+<link rel="stylesheet" href="css/overlays.css">
+<link rel="stylesheet" href="css/ribbon-extra.css">
+<link rel="stylesheet" href="css/sidepanel.css">
+<link rel="stylesheet" href="css/formulahelp.css">
+<link rel="stylesheet" href="css/fill.css">
+<link rel="stylesheet" href="css/conditional.css">
+<link rel="stylesheet" href="css/flows.css">
+<link rel="stylesheet" href="css/nodecanvas.css">
+<link rel="stylesheet" href="css/errorlog.css">
 </head>
 <body>
 <div class="wps">
@@ -259,28 +259,28 @@ window.addEventListener('error', function (e) {
   </footer>
 </div>
 <div id="menuLayer"></div>
-<script src="js/01-core.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
-<script src="js/02-ribbon.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
-<script src="js/03-model.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
-<script src="js/04-render.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
-<script src="js/05-formula.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
-<script src="js/06-interaction.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
-<script src="js/07-history.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
-<script src="js/08-structure.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
-<script src="js/09-menu.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
-<script src="js/10-actions.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
-<script src="js/11-dialogs.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
-<script src="js/12-charts.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
-<script src="js/13-commands.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
-<script src="js/14-sidepanel.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
-<script src="js/15-formulahelp.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
-<script src="js/16-backend.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
-<script src="js/17-fill.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
-<script src="js/18-conditional.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
-<script src="js/19-flows.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
-<script src="js/20-nodecanvas.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
-<script src="js/21-bootstrap.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
-<script src="js/22-errorlog.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/core.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/ribbon.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/model.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/render.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/formula.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/interaction.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/history.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/structure.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/menu.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/actions.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/dialogs.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/charts.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/commands.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/sidepanel.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/formulahelp.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/backend.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/fill.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/conditional.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/flows.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/nodecanvas.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/bootstrap.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/errorlog.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
 <script>
 /* 启动自检：核心模块是否到位、各初始化阶段是否成功；异常时给出可见提示，避免静默白屏 */
 (function () {

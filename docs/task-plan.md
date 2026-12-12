@@ -20,19 +20,19 @@
 
 ## P0 · 阻断级
 
-### P0-1 恢复 `js/11-dialogs.js` ✅ 已完成
+### P0-1 恢复 `js/dialogs.js` ✅ 已完成
 
-**现象**：`index.html:264` 引用了 `<script src="js/11-dialogs.js">`，但仓库中没有该文件。经典 `<script>` 顶层抛错只中止当前脚本，其后的顶层代码不执行：
+**现象**：`index.html:264` 引用了 `<script src="js/dialogs.js">`，但仓库中没有该文件。经典 `<script>` 顶层抛错只中止当前脚本，其后的顶层代码不执行：
 
 ```
-17-fill.js:399        Object.assign(DIALOGS, …) → ReferenceError
-18-conditional.js:555 Object.assign(DIALOGS, …) → ReferenceError
-21-bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
+fill.js:399        Object.assign(DIALOGS, …) → ReferenceError
+conditional.js:555 Object.assign(DIALOGS, …) → ReferenceError
+bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 ```
 
-`21-bootstrap.js` 在 125 行截断 → 文件末尾的 `boot()` 永不执行 → 8 个初始化阶段全部不启动；`ACTIONS` 从 351 条降至 313 条。
+`bootstrap.js` 在 125 行截断 → 文件末尾的 `boot()` 永不执行 → 8 个初始化阶段全部不启动；`ACTIONS` 从 351 条降至 313 条。
 
-**修复**：实现 `js/11-dialogs.js`（对话框引擎 + 20 支基础对话框 + 系统设置表单 + 符号表），含：
+**修复**：实现 `js/dialogs.js`（对话框引擎 + 20 支基础对话框 + 系统设置表单 + 符号表），含：
 
 - `DIALOGS` 注册表 / `openDialog(name, ctx)` / `infoDlg()` / `closeDialog()` / `closeAllDialogs()`
 - foot 按钮返回 `false` 表示不关闭；Esc 关闭；点遮罩关闭；首输入框自动聚焦；`body()`/`onOpen()` 各自 try/catch 兜底
@@ -74,7 +74,7 @@
 
 ### P1-3 凭据泄漏封堵 ✅ 已完成（随合并引入）
 
-- `20-nodecanvas.js` 数据库节点密码字段改为 `t:'password'` → 渲染为 `type="password"` 且 `autocomplete="new-password"`
+- `nodecanvas.js` 数据库节点密码字段改为 `t:'password'` → 渲染为 `type="password"` 且 `autocomplete="new-password"`
 - 新增 `ncStripSecrets(f)`：保存 / 导出 / 生成分享码时剔除所有匹配 `/pass|pwd|secret|token|credential/i` 的字段
 
 **验收**：`node test/security.assert.js` 第 3 项。
@@ -87,7 +87,7 @@
 
 ### P1-5 XSS 点清理 ✅ 已完成（随合并引入）
 
-`04-render.js` 与 `22-errorlog.js` 的 `esc()` 均已转义 `"` 与 `'`；`21-bootstrap.js` 的 `translateDlg` 改为 `esc(infoText())` 后才进 `value="…"` 属性。
+`render.js` 与 `errorlog.js` 的 `esc()` 均已转义 `"` 与 `'`；`bootstrap.js` 的 `translateDlg` 改为 `esc(infoText())` 后才进 `value="…"` 属性。
 
 **验收**：`node test/security.assert.js` 第 1、2 项。
 
@@ -128,7 +128,7 @@
 
 从 `~/Downloads/ReScrub-light-bd-202612112150` 合并进当前分支的领先资产：
 
-**代码改进**：`04-render.js` / `22-errorlog.js` 的 `esc()` 转义引号；`21-bootstrap.js` 的 `translateDlg` 转义单元格原文；`05-formula.js` 的 6 项公式修正；`20-nodecanvas.js` 的密码遮蔽与 `ncStripSecrets()`；`server/server.py` 的 Origin 白名单与 16 MB 上限；`index.html` 的加载期自检与可见错误卡片。
+**代码改进**：`render.js` / `errorlog.js` 的 `esc()` 转义引号；`bootstrap.js` 的 `translateDlg` 转义单元格原文；`formula.js` 的 6 项公式修正；`nodecanvas.js` 的密码遮蔽与 `ncStripSecrets()`；`server/server.py` 的 Origin 白名单与 16 MB 上限；`index.html` 的加载期自检与可见错误卡片。
 
 **资产**：`LICENSE`、`vendors/README.md`、`docs/project.md`（取代根目录中文名文档）。
 
@@ -136,10 +136,10 @@
 
 **合并时处理掉的备份自身缺陷**：
 
-1. `05-formula.js` 中 `throwErr`/`toDate`/`datePart` 整块粘贴了两遍（各声明两次）——已删除重复块；这类问题 `node --check` 查不出来，因为 `function` 声明在非严格模式下允许重复。
-2. 备份的 `pivotDlg` 被 `13-commands.js` 三处引用却未定义（点「数据透视表」只会提示「对话框不存在」）——当前分支的 `11-dialogs.js` 已实现该对话框，合并后断链消失。
-3. 备份的 `renameSheetDlg` / `zoomDlg` 是死代码（全树无 `openDialog` 调用，实际走 `13-commands.js` 的 `openRenameDialog()`）——**未引入**。
-4. 备份的 `condFmtDlg` 在 `11-dialogs.js` 与 `18-conditional.js` 重复注册——**未引入**（当前分支仅由 `18-conditional.js` 注册一次）。
+1. `formula.js` 中 `throwErr`/`toDate`/`datePart` 整块粘贴了两遍（各声明两次）——已删除重复块；这类问题 `node --check` 查不出来，因为 `function` 声明在非严格模式下允许重复。
+2. 备份的 `pivotDlg` 被 `commands.js` 三处引用却未定义（点「数据透视表」只会提示「对话框不存在」）——当前分支的 `dialogs.js` 已实现该对话框，合并后断链消失。
+3. 备份的 `renameSheetDlg` / `zoomDlg` 是死代码（全树无 `openDialog` 调用，实际走 `commands.js` 的 `openRenameDialog()`）——**未引入**。
+4. 备份的 `condFmtDlg` 在 `dialogs.js` 与 `conditional.js` 重复注册——**未引入**（当前分支仅由 `conditional.js` 注册一次）。
 
 **保留的当前分支独有能力**：`pivotDlg` 与 `dlgEscAttr()`；`test/bench.js` 的目标值与 `--baseline` 劣化检出；`test/dialog-probe.js` 对话框体检探针；`docs/task-plan.md` 与 `docs/naming-convention.md`。
 

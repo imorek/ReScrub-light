@@ -10,14 +10,14 @@
 | 分词 | 多单词用连字符 `-` | `bench.js`、`optimization-plan.md` | `optimizationPlan.md`、`optimization_plan.md` |
 | 空格 | 禁止 | `task-plan.md` | `task plan.md` |
 | 非 ASCII | 文件名不用中文 | `docs/project.md` | `项目文档.md` |
-| 序号前缀 | **不加**，除非顺序是语义的一部分 | `docs/task-plan.md` | `docs/01-task-plan.md` |
+| 序号前缀 | **一律不加**，包括 `js/` 与 `css/` | `js/formula.js`、`docs/task-plan.md` | `js/05-formula.js`、`docs/01-task-plan.md` |
 | 前导下划线 | 不用 | `dialog-probe.js` | `_dlg-probe.js` |
 
-## 2. 唯一的例外：`js/` 与 `css/` 保留序号
+## 2. 加载顺序由 `index.html` 显式维护
 
-`js/01-core.js` … `js/22-errorlog.js`、`css/01-tokens-base.css` … `css/11-errorlog.css` 的序号**必须保留**，因为这里的序号就是 `<script>` / `<link>` 的加载顺序，调换即功能失效。序号是**语义**，不是装饰。
+文件名不编码顺序。`<script>` 与 `<link>` 在 `index.html` 中的**排列先后**才是加载顺序：项目无构建步骤，浏览器按该顺序执行普通脚本和应用样式。新增、删除或调整资源时必须显式修改 `index.html`，不能依赖目录字典序或文件名序号。
 
-> 因此 `js/11-dialogs.js` 的空缺曾表现为「10 之后直接跳到 12」——那正是缺失的信号。修复方式是**把文件写回来**，而不是把 12~22 全部前移一位：后者会让 11 个受控文件集体改名、`git blame` 断裂，还会把「这里曾经缺过一个文件」这个事实从仓库里抹掉。
+加载正确性由 `test/smoke.js`（23 个脚本、boot 阶段、顶层符号）和 `test/guard.assert.js`（缺文件故障注入）验证，不再通过编号空缺推断文件缺失。
 
 ## 3. 生态既定名（不参与上述规则）
 
@@ -60,10 +60,11 @@
 ## 6. 新增文件的流程
 
 1. 选目录：`js/` · `css/` · `docs/` · `test/` · `server/` · `vendors/`
-2. `js/` / `css/` 取下一个未占用序号；其它目录直接用描述性名字
-3. 按第 1 节规则命名（小写 + 连字符）
+2. 所有目录都直接使用描述性名字，不取序号
+3. 按第 1 节规则命名（小写 + 连字符）；新增 `js/` / `css/` 资源时在 `index.html` 中显式选择加载位置
 4. 若放在 `test/`，在 `test/README.md` 登记一行说明
 
 ## 7. 变更记录
 
+- 2026-12-12：删除 `js/` 22 个文件与 `css/` 11 个文件的数字前缀，加载顺序继续由 `index.html` 显式维护。
 - 本规范取代了早期的「01/02/03 编号」方案。已按本规范重命名：`01-task-plan.md` → `task-plan.md`、`02-optimization-plan.md` → 并入 `optimization-plan.md`、`03-naming-convention.md` → `naming-convention.md`、`01-smoke-load.js` → `smoke.js`、`02-formula-spec.js` → `formula.assert.js`、`03-bench-300k.js` → `bench.js`、`run-all.sh` → `ci.sh`、`_dlg-probe.js` → `dialog-probe.js`；根目录 `项目文档.md` → `docs/project.md`。

@@ -56,25 +56,25 @@
 │  样式层  css/01 → 02 → 03 → 04 → 05                      │
 │          设计令牌 → 骨架布局 → 浮层 → 功能区加固 → 侧栏     │
 ├─────────────────────────────────────────────────────────┤
-│  基础层  js/01-core      工具函数 + SVG 图标库            │
-│  数据层  js/03-model     工作簿数据模型（纯数据，无 DOM）   │
-│  渲染层  js/04-render    网格渲染、选区、状态栏同步         │
-│  计算层  js/05-formula   公式词法/语法分析与求值           │
-│  交互层  js/06-interaction  选区、拖拽、单元格编辑          │
-│  历史层  js/07-history   快照撤销重做 + 剪贴板             │
-│  结构层  js/08-structure 行列增删、格式、工作表标签         │
-│  配置层  js/02-ribbon    功能区数据；js/09-menu 菜单数据    │
-│  分发层  js/10-actions   runAction 统一入口 + 缩放自适应    │
-│  应用层  js/11-dialogs 对话框；js/12-charts 图表与辅助      │
-│          js/13-commands 各选项卡命令实现                   │
-│  侧栏层  js/14-sidepanel 任务窗格 + 操作记录器              │
-│  公式层  js/15-formulahelp 补全 / 参数提示 / 鼠标拾取       │
-│  后端层  js/16-backend   可选本地数据增强服务客户端         │
-│  填充层  js/17-fill     单元格数据填充引擎                 │
-│  规则层  js/18-conditional 条件格式规则匹配与渲染           │
-│  流程层  js/19-flows    流程库与流程管理（导入导出/复现）   │
-│  节点层  js/20-nodecanvas 节点工作区（画布+预览+分隔条）    │
-│  启动层  js/21-bootstrap 初始化、全局事件、快捷键、boot()   │
+│  基础层  js/core      工具函数 + SVG 图标库            │
+│  数据层  js/model     工作簿数据模型（纯数据，无 DOM）   │
+│  渲染层  js/render    网格渲染、选区、状态栏同步         │
+│  计算层  js/formula   公式词法/语法分析与求值           │
+│  交互层  js/interaction  选区、拖拽、单元格编辑          │
+│  历史层  js/history   快照撤销重做 + 剪贴板             │
+│  结构层  js/structure 行列增删、格式、工作表标签         │
+│  配置层  js/ribbon    功能区数据；js/menu 菜单数据    │
+│  分发层  js/actions   runAction 统一入口 + 缩放自适应    │
+│  应用层  js/dialogs 对话框；js/charts 图表与辅助      │
+│          js/commands 各选项卡命令实现                   │
+│  侧栏层  js/sidepanel 任务窗格 + 操作记录器              │
+│  公式层  js/formulahelp 补全 / 参数提示 / 鼠标拾取       │
+│  后端层  js/backend   可选本地数据增强服务客户端         │
+│  填充层  js/fill     单元格数据填充引擎                 │
+│  规则层  js/conditional 条件格式规则匹配与渲染           │
+│  流程层  js/flows    流程库与流程管理（导入导出/复现）   │
+│  节点层  js/nodecanvas 节点工作区（画布+预览+分隔条）    │
+│  启动层  js/bootstrap 初始化、全局事件、快捷键、boot()   │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -97,57 +97,57 @@
 
 | 文件 | 行数 | 职责 |
 |---|---|---|
-| `01-tokens-base.css` | 38 | 设计令牌（`:root` 变量：`--brand` 主绿、`--line` 边框、`--ribbon-h` 功能区高度等）与基础重置 |
-| `02-layout.css` | 138 | 界面骨架六段布局、网格区、表头、状态栏 |
-| `03-overlays.css` | 74 | 菜单、对话框、右键菜单、气泡提示、浮动窗等浮层 |
-| `04-ribbon-extra.css` | 33 | 功能区补充控件样式 + **布局加固**（见 5.4） |
-| `05-sidepanel.css` | 79 | 右侧任务窗格（记录 / 格式 / 信息）样式 |
-| `06-formulahelp.css` | 49 | 公式助手候选下拉 / 参数提示浮层 / 数据增强面板样式 |
-| `07-fill.css` | 25 | 单元格数据填充：自动填充选项浮钮（`.fillopts`）样式 |
-| `08-conditional.css` | 27 | 条件格式：数据条 / 色阶 / 图标集 / 规则管理面板样式 |
-| `09-flows.css` | 65 | 流程管理：流程库面板 / 流程卡片 / 导入导出区样式 |
-| `10-nodecanvas.css` | 152 | 节点工作区：无限画布 / 节点卡片与连线端口 / 分组节点库（搜索框 / 分组标题）/ 预览窗口（列标行 / 行号 / 数值列 / 统计栏）/ 布局工具条（整理 / 网格 / 吸附 / 重置）/ 右键菜单 / 分隔条 / 文件来源样式 |
-| `11-errorlog.css` | 60 | 错误与运行日志：状态栏日志徽标（`.lg-badge` / `.has-err`）/ 日志中心面板（`.lg-win` 级别筛选 `.lg-lv`、搜索 `.lg-sp`、行 `.lg-row` 与 `.lg-det` 堆栈、后端视图 `.lg-back`）样式 |
+| `tokens-base.css` | 38 | 设计令牌（`:root` 变量：`--brand` 主绿、`--line` 边框、`--ribbon-h` 功能区高度等）与基础重置 |
+| `layout.css` | 138 | 界面骨架六段布局、网格区、表头、状态栏 |
+| `overlays.css` | 74 | 菜单、对话框、右键菜单、气泡提示、浮动窗等浮层 |
+| `ribbon-extra.css` | 33 | 功能区补充控件样式 + **布局加固**（见 5.4） |
+| `sidepanel.css` | 79 | 右侧任务窗格（记录 / 格式 / 信息）样式 |
+| `formulahelp.css` | 49 | 公式助手候选下拉 / 参数提示浮层 / 数据增强面板样式 |
+| `fill.css` | 25 | 单元格数据填充：自动填充选项浮钮（`.fillopts`）样式 |
+| `conditional.css` | 27 | 条件格式：数据条 / 色阶 / 图标集 / 规则管理面板样式 |
+| `flows.css` | 65 | 流程管理：流程库面板 / 流程卡片 / 导入导出区样式 |
+| `nodecanvas.css` | 152 | 节点工作区：无限画布 / 节点卡片与连线端口 / 分组节点库（搜索框 / 分组标题）/ 预览窗口（列标行 / 行号 / 数值列 / 统计栏）/ 布局工具条（整理 / 网格 / 吸附 / 重置）/ 右键菜单 / 分隔条 / 文件来源样式 |
+| `errorlog.css` | 60 | 错误与运行日志：状态栏日志徽标（`.lg-badge` / `.has-err`）/ 日志中心面板（`.lg-win` 级别筛选 `.lg-lv`、搜索 `.lg-sp`、行 `.lg-row` 与 `.lg-det` 堆栈、后端视图 `.lg-back`）样式 |
 
 ### 2.4 脚本模块（js/，按序加载）
 
 | 序号 | 文件 | 行数 | 职责 | 关键对外符号 | 依赖 |
 |---|---|---|---|---|---|
-| 01 | `01-core.js` | 197 | 基础工具与图标库 | `$` `$$` `el` `toast` `clamp` `I` `ico` | — |
-| 02 | `02-ribbon.js` | 272 | 功能区数据与渲染 | `RIBBON` `TAB_LIST` `B/S/T` `renderRibbon` | 01 |
-| 03 | `03-model.js` | 71 | 表格数据模型（纯数据） | `sheets` `curSheet` `CS` `getCell` `cw` `rh` `layout` `colName` `refOf` | — |
-| 04 | `04-render.js` | 247 | 网格渲染与视图同步 | `renderGrid` `fmtValue` `cellCSS` `updateStatusStat` `syncFxBar` | 01、03 |
-| 05 | `05-formula.js` | 334 | 公式引擎 | `tokenize` `evalFormula` `FN` `recalcAll` `setCellInput` | 03 |
-| 06 | `06-interaction.js` | 309 | 选区、填充手柄（含双击判定）、单元格编辑 | `hitFromEvent` `setSel` `startEdit` `commitEdit` `doFill` | 01、03、04、05 |
-| 07 | `07-history.js` | 202 | 撤销重做与剪贴板 | `snapshot` `restore` `pushUndo` `undo` `redo` `copySel` `pasteClip` | 03、04、06 |
-| 08 | `08-structure.js` | 133 | 行列结构、格式、工作表标签 | `insertRows` `deleteCols` `applyFormat` `renderSheetTabs` | 01、03、04、07 |
-| 09 | `09-menu.js` | 429 | 弹出菜单系统 | `showMenu` `showMenuFrom` `MENUS` | 01、02 |
-| 10 | `10-actions.js` | 178 | 动作分发、缩放与自适应 | `runAction` `zoomTo` `applyAdaptiveScale` `SYS_CFG` `applySysCfg` | 01、03、04、09 |
-| 11 | `11-dialogs.js` | 623 | 对话框系统与系统设置 | `openDialog` `infoDlg` `DIALOGS` `sysCfgBody` `collectSysCfg` | 01、02、03、10 |
-| 12 | `12-charts.js` | 410 | 查找/排序/打印辅助 + 图表浮层 + 动作表第一批 | `doFind` `doSort` `addChartWindow` `addFloatBox` `ACTIONS`（42 项） | 11 |
-| 13 | `13-commands.js` | 295 | 各选项卡命令实现（动作表续篇） | `ACTIONS`（`Object.assign` 追加约 190 项）、`addNewSheet` | 12 |
-| 14 | `14-sidepanel.js` | 473 | 任务窗格与操作记录器 | `setPaneVisible` `switchPane` `syncSidePane` `Recorder` | 10、12 |
-| 15 | `15-formulahelp.js` | 395 | 公式助手：函数说明、候选补全、参数提示、鼠标拾取 | `FX_FN` `FX_DEFAULT` `fxMatch` `fxWordAt` `fxFnCtx` `fxHelpKey` `fxHelpInput` `fxHelpHide` `fxPickDown` `fxPickUp` `fxEditingBar` | 05、06、07 |
-| 16 | `16-backend.js` | 434 | 可选本地数据增强服务客户端 | `BE` `beCall` `beParseCsv` `beCsv` `openDataBoostDlg` `initBackend` | 01、10 |
-| 17 | `17-fill.js` | 531 | 单元格数据填充引擎 | `fillGenSeries` `fillSeriesRun` `fillHandleStart` `fillHandleRelease` `fillAutoInfo` `fillCmd` `flashFillRun` `fillRerunMode` `showFillOptions` `hideFillOptions` `initFill` | 03、05、06 |
-| 18 | `18-conditional.js` | 665 | 条件格式（突出显示 / 数据条 / 色阶 / 图标集 / 规则管理） | `cfMatch` `condPaint` `openCondRulesDlg` `initConditional` | 03、04、07、09、11 |
-| 19 | `19-flows.js` | 522 | 流程库与流程管理（步骤导入导出 / 分享复现 / 流程包） | `flowsLoad` `flowsWrite` `flowPackFromRecorder` `flowParseText` `flowLoadToRecorder` `flowShareCode` `openFlowsMgr` `initFlows` | 03、05、07、09、11、14 |
-| 20 | `20-nodecanvas.js` | 2483 | 节点工作区（42 个 Excel 操作节点 / 分组节点库 + 拖拽连线 + 拓扑执行 + 数据源接文件 + 表头行数 + 节点自适应 + 布局便捷工具 + 上 60% 预览窗口 + 预览列标） | `NC` `NC_CATS` `NC_TYPES` `NC_MULTI` `ncRenderPalette` `ncPalGroups` `ncRenderPalGroups` `ncApplyNode` `ncApplyMulti` `openNodeWorkspace` `closeNodeWorkspace` `ncAddNode` `ncRun` `ncAddEdge` `ncDelEdge` `ncTopo` `ncPickFile` `ncUnzipXlsx` `ncHeadRows` `ncFieldShow` `ncRenderPreview` `ncZoomFit` `ncAutoLayout` `ncSnapAllToGrid` `ncResetView` `ncToggleSnap` `ncShowMenu` `initNodeCanvas` | 01、03、04、19 |
-| 21 | `21-bootstrap.js` | 499 | 初始化、全局事件与快捷键、启动入口（每个阶段独立兜底） | `initTabs` `initRibbon` `initSidePanel` `initFormulaHelp` `initFill` `initConditional` `initFlows` `initNodeCanvas` `initBackend` `boot` `S2T/T2S` | 其余全部 |
-| 22 | `22-errorlog.js` | 446 | 全局错误捕获、控制台镜像与运行日志中心（`RSLog` / 日志面板 / 后端日志视图） | `RSLog` `initErrorLog` `ACTIONS.runLog` `ACTIONS.clearLog` `ACTIONS.uploadLog` | 01、10 |
+| 01 | `core.js` | 197 | 基础工具与图标库 | `$` `$$` `el` `toast` `clamp` `I` `ico` | — |
+| 02 | `ribbon.js` | 272 | 功能区数据与渲染 | `RIBBON` `TAB_LIST` `B/S/T` `renderRibbon` | 01 |
+| 03 | `model.js` | 71 | 表格数据模型（纯数据） | `sheets` `curSheet` `CS` `getCell` `cw` `rh` `layout` `colName` `refOf` | — |
+| 04 | `render.js` | 247 | 网格渲染与视图同步 | `renderGrid` `fmtValue` `cellCSS` `updateStatusStat` `syncFxBar` | 01、03 |
+| 05 | `formula.js` | 334 | 公式引擎 | `tokenize` `evalFormula` `FN` `recalcAll` `setCellInput` | 03 |
+| 06 | `interaction.js` | 309 | 选区、填充手柄（含双击判定）、单元格编辑 | `hitFromEvent` `setSel` `startEdit` `commitEdit` `doFill` | 01、03、04、05 |
+| 07 | `history.js` | 202 | 撤销重做与剪贴板 | `snapshot` `restore` `pushUndo` `undo` `redo` `copySel` `pasteClip` | 03、04、06 |
+| 08 | `structure.js` | 133 | 行列结构、格式、工作表标签 | `insertRows` `deleteCols` `applyFormat` `renderSheetTabs` | 01、03、04、07 |
+| 09 | `menu.js` | 429 | 弹出菜单系统 | `showMenu` `showMenuFrom` `MENUS` | 01、02 |
+| 10 | `actions.js` | 178 | 动作分发、缩放与自适应 | `runAction` `zoomTo` `applyAdaptiveScale` `SYS_CFG` `applySysCfg` | 01、03、04、09 |
+| 11 | `dialogs.js` | 623 | 对话框系统与系统设置 | `openDialog` `infoDlg` `DIALOGS` `sysCfgBody` `collectSysCfg` | 01、02、03、10 |
+| 12 | `charts.js` | 410 | 查找/排序/打印辅助 + 图表浮层 + 动作表第一批 | `doFind` `doSort` `addChartWindow` `addFloatBox` `ACTIONS`（42 项） | 11 |
+| 13 | `commands.js` | 295 | 各选项卡命令实现（动作表续篇） | `ACTIONS`（`Object.assign` 追加约 190 项）、`addNewSheet` | 12 |
+| 14 | `sidepanel.js` | 473 | 任务窗格与操作记录器 | `setPaneVisible` `switchPane` `syncSidePane` `Recorder` | 10、12 |
+| 15 | `formulahelp.js` | 395 | 公式助手：函数说明、候选补全、参数提示、鼠标拾取 | `FX_FN` `FX_DEFAULT` `fxMatch` `fxWordAt` `fxFnCtx` `fxHelpKey` `fxHelpInput` `fxHelpHide` `fxPickDown` `fxPickUp` `fxEditingBar` | 05、06、07 |
+| 16 | `backend.js` | 434 | 可选本地数据增强服务客户端 | `BE` `beCall` `beParseCsv` `beCsv` `openDataBoostDlg` `initBackend` | 01、10 |
+| 17 | `fill.js` | 531 | 单元格数据填充引擎 | `fillGenSeries` `fillSeriesRun` `fillHandleStart` `fillHandleRelease` `fillAutoInfo` `fillCmd` `flashFillRun` `fillRerunMode` `showFillOptions` `hideFillOptions` `initFill` | 03、05、06 |
+| 18 | `conditional.js` | 665 | 条件格式（突出显示 / 数据条 / 色阶 / 图标集 / 规则管理） | `cfMatch` `condPaint` `openCondRulesDlg` `initConditional` | 03、04、07、09、11 |
+| 19 | `flows.js` | 522 | 流程库与流程管理（步骤导入导出 / 分享复现 / 流程包） | `flowsLoad` `flowsWrite` `flowPackFromRecorder` `flowParseText` `flowLoadToRecorder` `flowShareCode` `openFlowsMgr` `initFlows` | 03、05、07、09、11、14 |
+| 20 | `nodecanvas.js` | 2483 | 节点工作区（42 个 Excel 操作节点 / 分组节点库 + 拖拽连线 + 拓扑执行 + 数据源接文件 + 表头行数 + 节点自适应 + 布局便捷工具 + 上 60% 预览窗口 + 预览列标） | `NC` `NC_CATS` `NC_TYPES` `NC_MULTI` `ncRenderPalette` `ncPalGroups` `ncRenderPalGroups` `ncApplyNode` `ncApplyMulti` `openNodeWorkspace` `closeNodeWorkspace` `ncAddNode` `ncRun` `ncAddEdge` `ncDelEdge` `ncTopo` `ncPickFile` `ncUnzipXlsx` `ncHeadRows` `ncFieldShow` `ncRenderPreview` `ncZoomFit` `ncAutoLayout` `ncSnapAllToGrid` `ncResetView` `ncToggleSnap` `ncShowMenu` `initNodeCanvas` | 01、03、04、19 |
+| 21 | `bootstrap.js` | 499 | 初始化、全局事件与快捷键、启动入口（每个阶段独立兜底） | `initTabs` `initRibbon` `initSidePanel` `initFormulaHelp` `initFill` `initConditional` `initFlows` `initNodeCanvas` `initBackend` `boot` `S2T/T2S` | 其余全部 |
+| 22 | `errorlog.js` | 446 | 全局错误捕获、控制台镜像与运行日志中心（`RSLog` / 日志面板 / 后端日志视图） | `RSLog` `initErrorLog` `ACTIONS.runLog` `ACTIONS.clearLog` `ACTIONS.uploadLog` | 01、10 |
 
 ### 2.5 加载顺序与依赖约定（重要）
 
 1. **编号即加载顺序**，不可调换；依赖一律「向后依赖」，只引用编号更小的文件。
 2. 跨文件的顶层 `const / let` 共享同一个全局作用域，因此**函数之间可以互相调用**；但**顶层立即执行的语句只能引用编号更小的文件里的定义**，否则报 `undefined is not a function`。
-3. `14-sidepanel.js` 在加载时**包装**四个全局入口以捕获操作：`runAction` / `setCellInput` / `undo` / `redo`，并包装 `renderGrid` 以便重绘后同步侧栏。它们必须是**可写绑定**（现有写法都是全局 `function` 声明，满足条件）；若把其中任何一个改成 `const` 箭头函数，包装会失效。
-4. 新增文件取下一个未占用编号，当前最大为 `22-errorlog.js`。
+3. `sidepanel.js` 在加载时**包装**四个全局入口以捕获操作：`runAction` / `setCellInput` / `undo` / `redo`，并包装 `renderGrid` 以便重绘后同步侧栏。它们必须是**可写绑定**（现有写法都是全局 `function` 声明，满足条件）；若把其中任何一个改成 `const` 箭头函数，包装会失效。
+4. 新增文件取下一个未占用编号，当前最大为 `errorlog.js`。
 
 ### 2.6 核心数据结构
 
 工作簿 = `sheets` 数组 + `curSheet` 下标，取当前表用 `CS()`。
 
-**工作表对象**（`mkSheet`，见 `03-model.js`）：
+**工作表对象**（`mkSheet`，见 `model.js`）：
 
 ```js
 {
@@ -166,7 +166,7 @@
 
 **单元格对象**：`{ v: 显示值, f: 原始输入（公式原文）, s: 样式, cmt: 批注 }`
 
-**样式对象 `s` 字段**（见 `04-render.js` 的 `cellCSS`）：
+**样式对象 `s` 字段**（见 `render.js` 的 `cellCSS`）：
 
 | 字段 | 含义 | 字段 | 含义 |
 |---|---|---|---|
@@ -175,9 +175,9 @@
 | `b` `i` `u` `st` | 加粗 / 倾斜 / 下划线 / 删除线 | `wrap` | 自动换行 |
 | `col` `bg` | 字体色 / 填充色 | `fmt` `dp` | 数字格式名 / 小数位 |
 
-**关键常量**（`03-model.js`）：`MAXR = 500`、`MAXC = 100`、`ROW_H = 22`、`COL_W = 72`、`HEAD_W = 46`、`HEAD_H = 23`。行列尺寸统一走 `cw(c)` / `rh(r)`，会自动乘显示比例 `viewScale`。
+**关键常量**（`model.js`）：`MAXR = 500`、`MAXC = 100`、`ROW_H = 22`、`COL_W = 72`、`HEAD_W = 46`、`HEAD_H = 23`。行列尺寸统一走 `cw(c)` / `rh(r)`，会自动乘显示比例 `viewScale`。
 
-**系统配置 `SYS_CFG`**（`10-actions.js`）默认值：
+**系统配置 `SYS_CFG`**（`actions.js`）默认值：
 
 ```js
 {
@@ -194,15 +194,15 @@
 
 **渲染管线**：数据改动 → `scheduleRender()` 合并请求 → `renderGrid()` 重绘可视区（`visCols()` / `visRows()` 只画视口内的单元格）+ `syncHeads()` 同步表头 + `renderSelection()` 画选区与填充柄 + `updateStatusStat()` 更新状态栏统计 + `syncFxBar()` 同步编辑栏 → 侧栏 `syncSidePane()`。
 
-**公式引擎**（`05-formula.js`）：`tokenize()` 词法分析（数字、字符串、区域引用、运算符、函数名、括号）→ `evalFormula()` 递归下降求值，运算符优先级 `&` < 比较 < `+ -` < `* /` < `^`；取值经 `refValue` / `rangeValues` / `cellValue`，用 `stack` 做循环引用保护；`recalcAll()` 迭代 4 次处理依赖链。
+**公式引擎**（`formula.js`）：`tokenize()` 词法分析（数字、字符串、区域引用、运算符、函数名、括号）→ `evalFormula()` 递归下降求值，运算符优先级 `&` < 比较 < `+ -` < `* /` < `^`；取值经 `refValue` / `rangeValues` / `cellValue`，用 `stack` 做循环引用保护；`recalcAll()` 迭代 4 次处理依赖链。
 
-**历史快照**（`07-history.js`）：`snapshot()` 把整簿序列化为 JSON（下划线开头的临时字段不入快照），`pushUndo()` 压栈，`undo()` / `redo()` 通过 `restore()` 整体还原。撤销栈、重做栈为模块级数组。
+**历史快照**（`history.js`）：`snapshot()` 把整簿序列化为 JSON（下划线开头的临时字段不入快照），`pushUndo()` 压栈，`undo()` / `redo()` 通过 `restore()` 整体还原。撤销栈、重做栈为模块级数组。
 
-**动作分发**（`10-actions.js`）：所有功能区按钮与菜单项都带 `data-act`，点击后统一走 `runAction(id, ctx)`——先匹配 `zoom:` / `fnPick:` / `ts_` / `cs` 前缀，再查 `ACTIONS` 表；找不到则用 `labelOfAction(id)` 反查中文名给出「不可用」提示。
+**动作分发**（`actions.js`）：所有功能区按钮与菜单项都带 `data-act`，点击后统一走 `runAction(id, ctx)`——先匹配 `zoom:` / `fnPick:` / `ts_` / `cs` 前缀，再查 `ACTIONS` 表；找不到则用 `labelOfAction(id)` 反查中文名给出「不可用」提示。
 
-**自适应缩放**（`10-actions.js`）：基准设计尺寸 `ADAPT_BASE = { w: 1366, h: 768 }`，`applyAdaptiveScale()` 按窗口尺寸换算整体缩放 `uiScale`；`adaptMode` 三种策略——`shrink`（仅缩小，默认）、`full`（完全自适应，可放大）、`off`（关闭）。
+**自适应缩放**（`actions.js`）：基准设计尺寸 `ADAPT_BASE = { w: 1366, h: 768 }`，`applyAdaptiveScale()` 按窗口尺寸换算整体缩放 `uiScale`；`adaptMode` 三种策略——`shrink`（仅缩小，默认）、`full`（完全自适应，可放大）、`off`（关闭）。
 
-**操作记录器**（`14-sidepanel.js`）：包装四个入口捕获操作，详见第三章 3.8。
+**操作记录器**（`sidepanel.js`）：包装四个入口捕获操作，详见第三章 3.8。
 
 ---
 
@@ -261,11 +261,11 @@
 | 查找与引用 | `VLOOKUP` `ROW` |
 | 信息 | `ISBLANK` `ISNUMBER` `ISTEXT` |
 
-「插入函数」对话框另按财务、逻辑、文本、日期与时间、查找与引用、数学与三角函数、统计、工程、信息、兼容性、Web 等 12 个分类展示函数名与说明（说明表见 `12-charts.js` 的 `fnDescOf`）。编辑栏里的即时提示另有一份更全的帮助表 `FX_FN`（72 项，含参数个数与逐参说明），见 3.9。
+「插入函数」对话框另按财务、逻辑、文本、日期与时间、查找与引用、数学与三角函数、统计、工程、信息、兼容性、Web 等 12 个分类展示函数名与说明（说明表见 `charts.js` 的 `fnDescOf`）。编辑栏里的即时提示另有一份更全的帮助表 `FX_FN`（72 项，含参数个数与逐参说明），见 3.9。
 
 ### 3.3 对话框清单（`DIALOGS` 共 57 支）
 
-`11-dialogs.js` 的 `DIALOGS` 注册表当前共 **57 支**对话框，按用途分三组：
+`dialogs.js` 的 `DIALOGS` 注册表当前共 **57 支**对话框，按用途分三组：
 
 - **主入口 22 支**：关闭工作簿、设置单元格格式、查找、替换、自定义排序、自动筛选、数据验证、新建格式规则、插入函数、名称管理器、插入图表、页面设置、显示比例、重命名工作表、插入超链接、批注、定位、符号、分列向导、关于 WPS 表格、快捷键指南、保护工作表。
 - **条件格式分支 11 支**：大于、小于、介于、等于、文本包含、发生日期、重复值、10 个最大的项、10 个最小的项、图标集、管理规则。
@@ -275,7 +275,7 @@
 
 ### 3.4 下拉菜单清单
 
-`09-menu.js` 的 `MENUS` 覆盖：粘贴、合并、插入单元格、删除单元格、单元格格式、填充、清除、排序、查找、条件格式、表格样式、单元格样式、插入函数、其他函数、自动求和、计算选项、用于公式、粘贴名称、错误检查、模拟分析、数据透视表、组合、取消组合、翻译、简繁转换、保护工作簿、允许编辑、修订、显示比例、冻结窗格、全部重排、切换窗口、宏、PDF 工具、表格工具、加载项、页眉页脚、图片、形状、图表、文本框、艺术字、符号、公式、插入表格、图标库等。
+`menu.js` 的 `MENUS` 覆盖：粘贴、合并、插入单元格、删除单元格、单元格格式、填充、清除、排序、查找、条件格式、表格样式、单元格样式、插入函数、其他函数、自动求和、计算选项、用于公式、粘贴名称、错误检查、模拟分析、数据透视表、组合、取消组合、翻译、简繁转换、保护工作簿、允许编辑、修订、显示比例、冻结窗格、全部重排、切换窗口、宏、PDF 工具、表格工具、加载项、页眉页脚、图片、形状、图表、文本框、艺术字、符号、公式、插入表格、图标库等。
 
 菜单项支持字段：`label` 文本、`icon` 图标、`act` 动作 id、`key` 快捷键提示、`sep` 分隔线、`title` 分组标题、`menu` 子菜单、`disabled` 禁用。
 
@@ -330,7 +330,7 @@
 - 删除前的整簿状态会 `pushUndo()`，误删可按 **Ctrl+Z** 撤回（但记录列表里的条目不会恢复）。
 - 若该 `sys` 步骤之后没有带 `pre` 的步骤，删除时只移除记录文本、不改动表格。
 
-**上限与持久化**：列表最多保留 **300 条**；单条回退快照超过 **400000 字节**（`REC_PRE_MAX`）时该步只保留记录、不再具备回退能力；记录面板里的当前步骤保存在内存中，刷新即清空，需要留存请用「导出」；但已存进**流程库**的流程会持久保存在浏览器本地（`localStorage`，键名见 19-flows.js），刷新与重开都还在。
+**上限与持久化**：列表最多保留 **300 条**；单条回退快照超过 **400000 字节**（`REC_PRE_MAX`）时该步只保留记录、不再具备回退能力；记录面板里的当前步骤保存在内存中，刷新即清空，需要留存请用「导出」；但已存进**流程库**的流程会持久保存在浏览器本地（`localStorage`，键名见 flows.js），刷新与重开都还在。
 
 **新增一种记录类型**：在 `REC_TAG` 加键值，再在相应位置调用 `Recorder.note(kind, 描述, { pre })`。
 
@@ -338,7 +338,7 @@
 
 ### 3.9 公式助手（函数提示、自动补全与鼠标拾取）
 
-`15-formulahelp.js` 接管编辑栏（`#fxInput`）与单元格内编辑框的按键，只要内容以
+`formulahelp.js` 接管编辑栏（`#fxInput`）与单元格内编辑框的按键，只要内容以
 `=` 开头就生效：
 
 | 能力 | 触发 | 行为 |
@@ -381,15 +381,15 @@
 
 - 服务端（`server/server.py`）：新增 `GET /api/db/types` 与 `POST /api/db/test`、`/api/db/tables`、`/api/db/query`。
 - 支持的数据库：SQLite（标准库开箱可用）、DuckDB、MySQL / MariaDB、PostgreSQL、SQL Server、Oracle、ClickHouse、达梦、MongoDB；其余需本机 `pip install` 对应驱动。
-- 前端入口一：节点工作区的「数据库」节点（`20-nodecanvas.js`），连接参数 + 测试连接 / 数据表 / 载入数据，结果进流水线。
-- 前端入口二：数据选项卡 · 数据工具 →「数据库」对话框（`16-backend.js`），查询结果可写入当前工作表。
+- 前端入口一：节点工作区的「数据库」节点（`nodecanvas.js`），连接参数 + 测试连接 / 数据表 / 载入数据，结果进流水线。
+- 前端入口二：数据选项卡 · 数据工具 →「数据库」对话框（`backend.js`），查询结果可写入当前工作表。
 - 查询只返回列名与数据；SQL 只填一个表名时会自动补成 `SELECT * FROM 表名`。
 - 验收脚本：`_verify/dbnode.e2e.js`（节点）与 `_verify/dbdialog.e2e.js`（对话框），位于开发辅助目录、按需手动运行；日常回归门禁以 `test/ci.sh` 为准。
 
-### 3.11 单元格数据填充（17-fill.js）
+### 3.11 单元格数据填充（fill.js）
 
-复刻 WPS 填充手柄的完整能力，接线点：`06-interaction.js`（拖拽与双击）、
-`07-history.js`（快捷键）、`09-menu.js`（填充菜单）、`11-dialogs.js`（序列对话框）。
+复刻 WPS 填充手柄的完整能力，接线点：`interaction.js`（拖拽与双击）、
+`history.js`（快捷键）、`menu.js`（填充菜单）、`dialogs.js`（序列对话框）。
 
 | 能力 | 触发方式 | 行为 |
 |---|---|---|
@@ -405,10 +405,10 @@
 序列识别覆盖：数字等差、日期递推（含间隔天数）、星期 / 月份 / 季度循环、带前后缀编号
 （`第1项` → `第2项`）、前导零编号（`A001` → `A002`）、英文月份名；无法识别时按原样复制。
 
-### 3.12 条件格式（18-conditional.js）
+### 3.12 条件格式（conditional.js）
 
-渲染侧在 `04-render.js` 的 `renderGrid()` 末尾回调 `condPaint()` 逐格套用命中的规则样式；
-菜单项在 `09-menu.js` 的 `mCondFmt`（「开始 → 样式 → 条件格式」）。规则对象字段：
+渲染侧在 `render.js` 的 `renderGrid()` 末尾回调 `condPaint()` 逐格套用命中的规则样式；
+菜单项在 `menu.js` 的 `mCondFmt`（「开始 → 样式 → 条件格式」）。规则对象字段：
 `{ r1,c1,r2,c2, type, v1,v2, op, rank, percent, style, reverse, grad, fmt:{col,bg,bd}, priority }`，
 存放在工作表的 `conds` 数组，随撤销 / 重做与整簿快照一起保存。
 
@@ -424,7 +424,7 @@
 命中判断见 `cfMatch()`；「突出显示 / 项目选取」走单元格格式通道，数据条、色阶、
 图标集各自独立通道，可与格式规则叠加。
 
-### 3.13 流程管理与节点工作区（19-flows.js / 20-nodecanvas.js）
+### 3.13 流程管理与节点工作区（flows.js / nodecanvas.js）
 
 顶栏 R 图标右侧新增两个按钮：**流程管理**（`id="btnFlows"`）与**节点工作区**
 （`id="btnNode"`）。两者共用同一套「流程包」数据格式，因此自己录制的步骤、
@@ -499,7 +499,7 @@
 `ncAddEdge()` / `ncDelEdge()`、`ncPickFile()` / `ncOnFilePicked()`、`ncZoomFit()`、`initNodeCanvas()`；
 状态集中在全局对象 `NC`（`nodes / edges / linkDrag / split / viewMode / out / sel`）。
 
-### 3.14 错误处理与运行日志（22-errorlog.js）
+### 3.14 错误处理与运行日志（errorlog.js）
 
 这是最后加载的模块（编号最大），职责是「兜住错误」与「把发生的事记下来」，它不参与业务逻辑，
 只提供能力接口；即使它自己出问题，也不允许影响主界面。
@@ -540,7 +540,7 @@
 
 **五、启动阶段汇总**
 
-`21-bootstrap.js` 的 `boot()` 在脚本加载时就执行，那时本模块还没加载，`window.RSLog` 尚不存在。
+`bootstrap.js` 的 `boot()` 在脚本加载时就执行，那时本模块还没加载，`window.RSLog` 尚不存在。
 因此 `boot()` 只把结果暂存到 `window.__bootFail`（失败阶段的名称数组）与 `window.__bootTotal`（阶段总数），
 本模块 `setup()` 末尾再用 `setTimeout(…, 0)` 等同步代码跑完后补记一条汇总：
 全部成功记**信息**级「界面初始化完成，共 N 个阶段全部成功」，有失败则记**警告**级并列出失败阶段名。
@@ -582,7 +582,7 @@
 
 - 以 `=` 开头即视为公式；支持 `+ - * / ^ %`、比较运算、括号、`&` 文本连接。
 - 引用写法：相对 `A1`、绝对 `$A$1`、区域 `A1:C9`；**F4** 可切换引用方式（当前为提示）。
-- 63 个内置函数见 3.2；「公式 → 插入函数」按分类挑选，`12-charts.js` 内有函数说明。
+- 63 个内置函数见 3.2；「公式 → 插入函数」按分类挑选，`charts.js` 内有函数说明。
 - 「自动求和」对当前选区上/左侧数值快速求和；区域取值用 `rangeValues()`。
 - 循环引用会被 `stack` 拦截并提示。
 
@@ -703,19 +703,19 @@
 - 一个模块只做一类事；**文件头顶部必须写职责注释块**（现有 22 个 JS 文件都是这个格式），说明职责、对外符号与依赖。
 - 顶层立即执行语句只引用编号更小的模块（见 2.5）。
 - 全局符号命名沿用现有风格：数据用大写（`RIBBON` / `MENUS` / `DIALOGS` / `SYS_CFG` / `FN`），动作表用 `ACTIONS`，DOM id 用 camelCase（`#btnSave` `#fxInput`）。
-- 样式改动优先改 `01-tokens-base.css` 的 `:root` 变量，不要在业务 CSS 里硬编码颜色。
+- 样式改动优先改 `tokens-base.css` 的 `:root` 变量，不要在业务 CSS 里硬编码颜色。
 
 ### 5.2 常见维护任务
 
 **① 新增一个功能区按钮**
 
-1. 在 `js/02-ribbon.js` 的对应选项卡、对应分组里加一条：`B(id, icon, label, opt)` 大按钮 / `S(...)` 小按钮 / `T(...)` 纯图标；需要下拉三角加 `AR`，需要弹菜单加 `{ menu: 'menuName' }`。
-2. 在 `js/13-commands.js` 注册处理函数：`ACTIONS.myAct = function () { … }`（也可写在 `12-charts.js` 的 `ACTIONS` 字面量里）。
-3. 需要菜单项则到 `js/09-menu.js` 的 `MENUS` 里加。
+1. 在 `js/ribbon.js` 的对应选项卡、对应分组里加一条：`B(id, icon, label, opt)` 大按钮 / `S(...)` 小按钮 / `T(...)` 纯图标；需要下拉三角加 `AR`，需要弹菜单加 `{ menu: 'menuName' }`。
+2. 在 `js/commands.js` 注册处理函数：`ACTIONS.myAct = function () { … }`（也可写在 `charts.js` 的 `ACTIONS` 字面量里）。
+3. 需要菜单项则到 `js/menu.js` 的 `MENUS` 里加。
 
 **② 新增一个公式函数**
 
-在 `js/05-formula.js` 的函数表 `FN` 中加一项：
+在 `js/formula.js` 的函数表 `FN` 中加一项：
 
 ```js
 SQRT2: function (args) { return Math.sqrt(Number(args[0]) || 0); }
@@ -725,7 +725,7 @@ SQRT2: function (args) { return Math.sqrt(Number(args[0]) || 0); }
 
 **③ 新增一个对话框**
 
-在 `js/11-dialogs.js` 的 `DIALOGS` 里加一支：
+在 `js/dialogs.js` 的 `DIALOGS` 里加一支：
 
 ```js
 myDlg: {
@@ -739,25 +739,25 @@ myDlg: {
 
 **④ 新增一个图标**
 
-在 `js/01-core.js` 的 `I` 对象里加 `图标名: '<path .../>'`（只写 `<svg>` 内部内容，坐标基于 24×24 视窗），用 `ico('图标名', 15)` 引用。
+在 `js/core.js` 的 `I` 对象里加 `图标名: '<path .../>'`（只写 `<svg>` 内部内容，坐标基于 24×24 视窗），用 `ico('图标名', 15)` 引用。
 
 **⑤ 修改主题色 / 界面尺寸**
 
-只改 `css/01-tokens-base.css` 的 `:root` 变量：`--brand`（主绿色）、`--line`（边框）、`--ribbon-h`（功能区高度）等。
+只改 `css/tokens-base.css` 的 `:root` 变量：`--brand`（主绿色）、`--line`（边框）、`--ribbon-h`（功能区高度）等。
 
 **⑥ 新增图表类型**
 
-在 `js/12-charts.js` 的 `addChartWindow(type, showTitle)` 里给 `option` 增加分支；图表容器是浮动窗内的 `div`，已接入 ECharts 自适应。
+在 `js/charts.js` 的 `addChartWindow(type, showTitle)` 里给 `option` 增加分支；图表容器是浮动窗内的 `div`，已接入 ECharts 自适应。
 
 **⑦ 新增一个侧栏面板**
 
 1. `index.html` 的 `.sp-tabs` 加 `<button class="sp-tab" data-pane="xxx">面板名</button>`；
 2. `.sp-body` 加 `<section class="sp-pane" data-pane="xxx">…</section>`；
-3. `js/14-sidepanel.js` 的 `PANE_TITLE` 加标题，并在 `syncSidePane()` 中调用该面板的同步函数。
+3. `js/sidepanel.js` 的 `PANE_TITLE` 加标题，并在 `syncSidePane()` 中调用该面板的同步函数。
 
 ### 5.3 布局加固规则（窄窗口不挤压）
 
-功能区在窄窗口下容易按钮挤压、文字重叠，`css/04-ribbon-extra.css` 统一做了约束：
+功能区在窄窗口下容易按钮挤压、文字重叠，`css/ribbon-extra.css` 统一做了约束：
 
 - `.rb-group` / `.rb` / `.rb-col` 一律 `flex: 0 0 auto`，**禁止被压缩**；
 - 小按钮文字 `white-space: nowrap`，纯图标按钮按内容自适应宽度；
@@ -807,15 +807,15 @@ git commit -m "说明本次改了什么"
 - `.gitignore` 排除编辑器文件（`.idea/` `.vscode/` `*.swp`）、系统文件（`.DS_Store` `Thumbs.db`）、临时与打包产物（`*.log` `*.tmp` `*.bak` `*.zip`）。
 - `vendors/` 下的 ECharts 是离线运行必需依赖，**必须入库**，不要加进忽略规则。
 - `.gitattributes` 将所有文本按 `LF` 归一化，`vendors/*.min.js` 按二进制处理，避免跨平台出现「整个文件全行改动」的假 diff。
-- 提交信息建议写明模块与目的，例如 `feat(14-sidepanel): 删除记录步骤时连同其后步骤一起截断`。
+- 提交信息建议写明模块与目的，例如 `feat(sidepanel): 删除记录步骤时连同其后步骤一起截断`。
 - 若本机没有全局 Git 身份，可在仓库内单独设置：`git config user.name "你的名字"`、`git config user.email "you@example.com"`。
 
 **提交历史**：
 
 | 提交 | 说明 |
 |---|---|
-| `72f7b2d` | feat(22-errorlog): 新增全局错误捕获与运行日志中心——onerror/unhandledrejection/资源加…（当前 HEAD） |
-| `01b54ff` | feat(20-nodecanvas): 节点工作区新增布局便捷工具——一键整理布局（按连线拓扑分层自动排列）/ 对齐网格 / 网格… |
+| `72f7b2d` | feat(errorlog): 新增全局错误捕获与运行日志中心——onerror/unhandledrejection/资源加…（当前 HEAD） |
+| `01b54ff` | feat(nodecanvas): 节点工作区新增布局便捷工具——一键整理布局（按连线拓扑分层自动排列）/ 对齐网格 / 网格… |
 | `f7c0cd5` | feat(db): 新增「可连接常用数据库」能力——本机 Python 服务做数据库网关（/api/db/types|test|ta… |
 
 ### 5.6 交付与打包
@@ -850,22 +850,22 @@ git commit -m "说明本次改了什么"
 
 | 想改什么 | 去哪个文件 |
 |---|---|
-| 界面配色、尺寸变量 | `css/01-tokens-base.css` |
-| 功能区按钮与分组 | `js/02-ribbon.js` |
-| 按钮的点击行为 | `js/13-commands.js`（或 `12-charts.js` 的 `ACTIONS`） |
-| 下拉菜单内容 | `js/09-menu.js` |
-| 对话框内容 | `js/11-dialogs.js` |
-| 公式函数 | `js/05-formula.js` 的 `FN` |
-| 单元格样式渲染规则 | `js/04-render.js` 的 `cellCSS` |
-| 图标 | `js/01-core.js` 的 `I` |
-| 操作记录器行为 | `js/14-sidepanel.js` 的 `Recorder` |
-| 公式助手（补全 / 参数提示 / 拾取） | `js/15-formulahelp.js` |
-| 本地后端客户端 | `js/16-backend.js` |
+| 界面配色、尺寸变量 | `css/tokens-base.css` |
+| 功能区按钮与分组 | `js/ribbon.js` |
+| 按钮的点击行为 | `js/commands.js`（或 `charts.js` 的 `ACTIONS`） |
+| 下拉菜单内容 | `js/menu.js` |
+| 对话框内容 | `js/dialogs.js` |
+| 公式函数 | `js/formula.js` 的 `FN` |
+| 单元格样式渲染规则 | `js/render.js` 的 `cellCSS` |
+| 图标 | `js/core.js` 的 `I` |
+| 操作记录器行为 | `js/sidepanel.js` 的 `Recorder` |
+| 公式助手（补全 / 参数提示 / 拾取） | `js/formulahelp.js` |
+| 本地后端客户端 | `js/backend.js` |
 | 本地后端服务（可选） | `server/server.py` |
-| 条件格式规则 | `js/18-conditional.js` 的 `cfMatch` / `condPaint` |
-| 流程库与流程管理 | `js/19-flows.js` |
-| 节点工作区 | `js/20-nodecanvas.js` |
-| 启动流程与快捷键 | `js/21-bootstrap.js` |
-| 错误捕获与运行日志 | `js/22-errorlog.js` 的 `RSLog` |
-| 日志面板样式 | `css/11-errorlog.css` |
-| 窄窗口布局加固 | `css/04-ribbon-extra.css` |
+| 条件格式规则 | `js/conditional.js` 的 `cfMatch` / `condPaint` |
+| 流程库与流程管理 | `js/flows.js` |
+| 节点工作区 | `js/nodecanvas.js` |
+| 启动流程与快捷键 | `js/bootstrap.js` |
+| 错误捕获与运行日志 | `js/errorlog.js` 的 `RSLog` |
+| 日志面板样式 | `css/errorlog.css` |
+| 窄窗口布局加固 | `css/ribbon-extra.css` |

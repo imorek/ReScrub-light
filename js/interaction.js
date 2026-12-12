@@ -22,8 +22,12 @@ let lastDotClick = 0;   /* 填充柄双击判定：同一位置两次按下间�
    见下方 gcanvas 的 mousedown 处理。 */
 let lastGridClick = { t: 0, r: -1, c: -1 };
 function idxAt(arr, pos, sizeFn, n) {
-  for (let i = 0; i < n; i++) if (pos < arr[i] + sizeFn(i)) return i;
-  return n - 1;
+  let lo = 0, hi = n;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (pos < arr[mid] + sizeFn(mid)) hi = mid; else lo = mid + 1;
+  }
+  return Math.min(n - 1, lo);
 }
 function hitFromEvent(e) {
   const rect = gcanvas.getBoundingClientRect();

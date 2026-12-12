@@ -11,22 +11,138 @@
  * 依赖：model.js、render.js、interaction.js
  * =========================================================================== */
 const undoStack = [], redoStack = [];
+/* ---------------------------------------------------------------------------
+   S1 差分撤销
+   原实现每层撤销项 = 整簿 JSON（实测 60.4 MB / 层，60 层最坏 3.6 GB，撤销一次 1.3 s）。
+   现在每层只存两样东西：
+     · ops        本次操作真正碰过的格子（before/after 结构）——脏集由 getCell/ensureCell 登记；
+     · 元数据     工作表除 cells 外的字段（列宽/行高/合并/冻结/条件格式/名称/数据验证…），
+                  体积很小，直接 JSON；恢复时按工作表名复用现有 cells，未改动的格子自然保留。
+   结算时机：pushUndo() 在操作「之前」被调用，所以某次操作的差分要到「下一次事件」
+   （下一次 pushUndo / undo / redo）才结算——那一刻基线与当前状态的差正好就是该次操作。
+   语义与原整簿快照一致；增删工作表这类结构性变更由元数据恢复覆盖（cells 按工作表名对齐）。
+   --------------------------------------------------------------------------- */
+const UNDO_LIMIT = 60;              /* 撤销层数上限（与原实现一致） */
+const UNDO_OPS_MAX = 80000;         /* 单层改动格数上限，约合 4 MB（沿用 sidepanel 的 REC_PRE_MAX 思路） */
+const UNDO_META_MAX = 4000000;      /* 单层元数据字符串上限，防「name/dv 被灌成巨型对象」 */
+let baseStruct = null;              /* 增量基线：Map<工作表名\u0001单元格键, 结构>；null = 需重建 */
+let baseSheets = '';                /* 基线时的工作表名单，用于识别「增删 / 改名工作表」这类结构变更 */
+
+/* 整簿 JSON 快照：保留给低频、且需要「整簿字符串」的场景（填充回退、流程复现起点、记录器 pre）。 */
 function snapshot() {
   return JSON.stringify({ sheets: sheets, cur: curSheet }, function (k, v) { return (k && k.charAt(0) === '_') ? undefined : v; });
 }
+/* 整簿字符串恢复（外部低频调用）。注意：恢复后差分基线作废，下一次 pushUndo 会自动重建。 */
 function restore(str) {
   const o = JSON.parse(str);
   sheets = o.sheets; curSheet = o.cur;
+  baseStruct = null; baseSheets = ''; dirtyKeys = null;
   layout(); renderGrid(); renderSheetTabs(); updateUndoBtns();
 }
+/* 工作表元数据（不含 cells、不含下划线临时字段）序列化 */
+function metaStr() {
+  const arr = [];
+  for (let i = 0; i < sheets.length; i++) {
+    const s = sheets[i], o = {};
+    for (const k in s) if (k !== 'cells' && k.charAt(0) !== '_') o[k] = s[k];
+    arr.push(o);
+  }
+  return JSON.stringify({ cur: curSheet, sheets: arr });
+}
+/* 元数据恢复：沿用同名工作表已有的 cells 对象（未改动格子由此保留），结构按快照重建 */
+function restoreMeta(str) {
+  const o = JSON.parse(str);
+  const keep = {};
+  for (let i = 0; i < sheets.length; i++) { const nm = sheets[i].name; if (!(nm in keep)) keep[nm] = sheets[i].cells; }
+  const ns = [];
+  for (let i = 0; i < o.sheets.length; i++) {
+    const src = o.sheets[i], s = {};
+    for (const k in src) s[k] = src[k];
+    s.cells = keep[src.name] || {};
+    ns.push(s);
+  }
+  sheets = ns; curSheet = o.cur;
+}
+function refreshView() { layout(); renderGrid(); renderSheetTabs(); updateUndoBtns(); }
+/* 结算「栈顶未封层」：只结算本次操作真正碰过的格子（脏集），不再整表比对。
+   脏集由 getCell / ensureCell 在「pushUndo 到结算」这个窗口内登记，规模约等于本次操作
+   涉及的范围，与全表大小无关。 */
+function settleTop() {
+  const n = undoStack.length;
+  if (!n) return;
+  const L = undoStack[n - 1];
+  if (L.settled) return;
+  const curNames = sheets.map(s => s.name).join('\u0001');
+  const keys = dirtyKeys;
+  dirtyKeys = null;                                           /* 先关记录，结算过程中的读取不再入集 */
+  const byName = {};
+  for (let i = 0; i < sheets.length; i++) byName[sheets[i].name] = sheets[i].cells;
+  if (baseStruct === null || keys === null) {
+    /* 基线已丢（只会在外部 restore 之后出现）：无从得知「操作前」，该层降级为不可回退 */
+    L.ops = []; L.mode = 'diff'; L.degraded = true;
+    baseStruct = structOfSheets(); baseSheets = curNames;
+  } else {
+    if (curNames !== baseSheets) {
+      /* 结构变更（增删 / 改名工作表）：把「已消失工作表」的全部格子补进脏集。
+         它们的 after 为 null，撤销时会连同工作表一起写回。成本 O(全表)，但只在结构变更时发生。 */
+      baseStruct.forEach(function (v, k) { if (!(k.slice(0, k.indexOf('\u0001')) in byName)) keys.add(k); });
+    }
+    const ops = opsFromDirty(baseStruct, keys, byName);
+    if (ops.length > UNDO_OPS_MAX) { L.ops = []; L.degraded = true; }
+    else L.ops = ops;
+    L.mode = 'diff';
+    baseSheets = curNames;
+  }
+  L.afterMeta = metaStr();
+  L.settled = true;
+  if (L.degraded) toast('本次操作改动过大，已超出单步撤销上限，这一步将无法回退');
+}
 function pushUndo() {
-  undoStack.push(snapshot());
-  if (undoStack.length > 60) undoStack.shift();
+  settleTop();                                                  /* 先把上一次未结算的操作收尾 */
+  if (baseStruct === null) { baseStruct = structOfSheets(); baseSheets = sheets.map(s => s.name).join('\u0001'); }
+  dirtyKeys = new Set();                                        /* 开启本次操作的脏键记录 */
+  const beforeMeta = metaStr();
+  if (beforeMeta.length > UNDO_META_MAX) {                      /* 元数据异常巨大则不再留层（防内存失控） */
+    undoStack.push({ ops: [], beforeMeta: null, afterMeta: null, settled: true, degraded: true, mode: 'diff' });
+  } else {
+    undoStack.push({ ops: [], beforeMeta: beforeMeta, afterMeta: null, settled: false, degraded: false, mode: null });
+  }
+  if (undoStack.length > UNDO_LIMIT) undoStack.shift();
   redoStack.length = 0;
   updateUndoBtns(); autoSaveHint();
 }
-function undo() { if (!undoStack.length) { toast('没有可撤销的操作'); return; } redoStack.push(snapshot()); restore(undoStack.pop()); }
-function redo() { if (!redoStack.length) { toast('没有可恢复的操作'); return; } undoStack.push(snapshot()); restore(redoStack.pop()); }
+/* 撤销 / 重做时同步把增量基线滚到对应一侧，免得下次 pushUndo 又整表重建 */
+function rollBase(ops, dir) {
+  if (baseStruct === null) return;
+  for (let i = 0; i < ops.length; i++) {
+    const op = ops[i], t = dir === 1 ? op.after : op.before;
+    if (t) baseStruct.set(op.k, copyStruct(t)); else baseStruct.delete(op.k);
+  }
+}
+function undo() {
+  if (!undoStack.length) { toast('没有可撤销的操作'); return; }
+  settleTop();
+  const L = undoStack.pop();
+  if (L.degraded) { baseStruct = null; baseSheets = ''; dirtyKeys = null; updateUndoBtns(); toast('这一步改动过大，已无法回退'); return; }
+  restoreMeta(L.beforeMeta);
+  applyCellOps(L.ops, -1);
+  rollBase(L.ops, -1);
+  dirtyKeys = null;
+  redoStack.push(L);
+  refreshView();
+}
+function redo() {
+  if (!redoStack.length) { toast('没有可恢复的操作'); return; }
+  settleTop();
+  const L = redoStack.pop();
+  if (L.degraded) { baseStruct = null; baseSheets = ''; dirtyKeys = null; updateUndoBtns(); toast('这一步改动过大，已无法恢复'); return; }
+  restoreMeta(L.afterMeta);
+  applyCellOps(L.ops, 1);
+  rollBase(L.ops, 1);
+  dirtyKeys = null;
+  undoStack.push(L);
+  refreshView();
+}
 function updateUndoBtns() {
   const u = document.getElementById('btnUndoTop'), r = document.getElementById('btnRedoTop');
   u.classList.toggle('dis', !undoStack.length);

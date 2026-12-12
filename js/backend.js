@@ -74,10 +74,10 @@ function beNum(v) {
   return isNaN(n) ? null : n;
 }
 function beSelRows() {
-  const ns = normSel(), rows = [];
+  const ns = normSel(), rows = [], cs = CS().cells;
   for (let r = ns.r1; r <= ns.r2; r++) {
     const row = [];
-    for (let c = ns.c1; c <= ns.c2; c++) { const ct = getCell(r, c); row.push(ct ? (ct.v == null ? '' : ct.v) : ''); }
+    for (let c = ns.c1; c <= ns.c2; c++) { const ct = cs[r + '_' + c]; row.push(ct ? (ct.v == null ? '' : ct.v) : ''); }
     rows.push(row);
   }
   return rows;
@@ -95,10 +95,10 @@ function beUsedRows() {
     if (c > c2) c2 = c;
   });
   if (r2 < 0) return null;
-  const rows = [];
+  const rows = [], cs2 = s.cells;
   for (let r = r1; r <= r2; r++) {
     const row = [];
-    for (let c = c1; c <= c2; c++) { const ct = getCell(r, c); row.push(ct ? (ct.v == null ? '' : ct.v) : ''); }
+    for (let c = c1; c <= c2; c++) { const ct = cs2[r + '_' + c]; row.push(ct ? (ct.v == null ? '' : ct.v) : ''); }
     rows.push(row);
   }
   return { rows: rows, r1: r1, c1: c1 };

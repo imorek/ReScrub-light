@@ -54,7 +54,7 @@ function doReplace(dlg, all) {
     if (!txt) return;
     if (txt.toLowerCase().indexOf(q.toLowerCase()) >= 0) {
       const nv = txt.split(q).join(rep);
-      if (nv !== txt) { ct.v = nv; n++; if (!all && n >= 1) return; }
+      if (nv !== txt) { ct.v = nv; n++; markDirtyKey(s.name, k); if (!all && n >= 1) return; }
     }
   });
   if (!n) undoStack.pop();
@@ -79,7 +79,7 @@ function doSort(colIdx, desc, hasHeader, ns) {
     return desc ? String(y).localeCompare(String(x)) : String(x).localeCompare(String(y));
   });
   pushUndo();
-  for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) delete s.cells[r + '_' + c];
+  for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) { delete s.cells[r + '_' + c]; markDirtyKey(s.name, r + '_' + c); }
   rows.forEach(function (item, i) {
     const r = start + i;
     item.row.forEach(function (src, j) {

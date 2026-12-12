@@ -9,8 +9,10 @@
 | `security.assert.js` | 安全断言：转义、口令不落盘 / 不进分享码 | jsdom |
 | `guard.assert.js` | 加载期防护断言：故障注入后必须出现可见错误卡片 | jsdom |
 | `server.assert.py` | 可选后端接口断言：版本、Origin 拦截、413 上限 | python3 |
+| `history.assert.js` | 撤销/重做 21 条：差分与整簿恢复等价、结构变化、样式与容量 | jsdom |
+| `scale.assert.js` | 视口/layout/40 步整簿撤销链 13 条 | jsdom |
 | `bench.js` | 30 万行规模基准，支持 `--baseline` 劣化检出 | 无 |
-| `ci.sh` | 一键门禁（8 步） | node；python3 可选 |
+| `ci.sh` | 一键门禁（9 步） | node；python3 可选 |
 | `dialog-probe.js` | 被 `smoke.js` 复用的对话框体检探针 | 无 |
 | `README.md` | 本文件 | — |
 
@@ -30,6 +32,8 @@ cd test && npm install --no-save jsdom
 node test/smoke.js                        # 有 jsdom 走真机，没有自动退到 vm
 node test/formula.assert.js               # 178 条断言
 node test/security.assert.js
+node test/history.assert.js               # 21 条撤销/重做断言
+node test/scale.assert.js                 # 13 条视口/layout/40 步撤销链
 node test/guard.assert.js                 # 故障注入（在临时副本上进行，不动工作树）
 python3 test/server.assert.py             # 本机 PYTHONHOME 异常时：env -u PYTHONHOME -u PYTHONPATH python3 …
 node test/bench.js                        # 30 万行基准
@@ -40,7 +44,7 @@ BENCH_ROWS=100000 BENCH_COLS=8 node test/bench.js
 
 ## 当前状态
 
-全部 8 个门禁步骤通过：加载冒烟（真机 + vm 双路径）、公式断言 178/178、安全断言 5/5、加载期防护 8/8、后端接口 7/7、Python 编译通过、规模基准可采集。
+全部 9 个门禁步骤通过：加载冒烟（真机 + vm 双路径）、公式断言 178/178、安全断言 5/5、加载期防护 8/8、撤销断言 21/21、规模断言 13/13、后端接口 7/7、Python 编译通过、规模基准可采集。
 
 **规模基准里有 ⚠ 标记是预期的**——它标出的是「已超过 `docs/optimization-plan.md` 第 9 节目标值」的项，正是待优化项（编辑 1 格重算 ~5.5 s vs 目标 16 ms（有效 30 万行引用）、撤销 ~1.4 s vs 目标 50 ms）。用 `--baseline` 建立基线后，这些数字的任何劣化都会被拦住。
 

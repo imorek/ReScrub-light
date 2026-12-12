@@ -116,7 +116,7 @@ function mergeSelection(center) {
   CS().merges = CS().merges.filter(m => !(m.r1 <= ns.r2 && m.r2 >= ns.r1 && m.c1 <= ns.c2 && m.c2 >= ns.c1));
   CS().merges.push({ r1: ns.r1, c1: ns.c1, r2: ns.r2, c2: ns.c2 });
   if (center) for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) {
-    if (r !== ns.r1 || c !== ns.c1) delete CS().cells[r + '_' + c];
+    if (r !== ns.r1 || c !== ns.c1) { delete CS().cells[r + '_' + c]; markDirtyKey(CS().name, r + '_' + c); }
   }
   if (center) ensureCell(ns.r1, ns.c1).s = Object.assign({}, ensureCell(ns.r1, ns.c1).s || {}, { al: 'center', va: 'middle' });
   renderGrid(); toast('已合并单元格');

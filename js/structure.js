@@ -12,9 +12,10 @@
 function relayoutCells(fn) {
   const s = CS(), nc = {};
   Object.keys(s.cells).forEach(k => {
+    markDirtyKey(s.name, k);
     const p = k.split('_'), r = +p[0], c = +p[1];
     const np = fn(r, c);
-    if (np) nc[np[0] + '_' + np[1]] = s.cells[k];
+    if (np) { const nk = np[0] + '_' + np[1]; nc[nk] = s.cells[k]; markDirtyKey(s.name, nk); }
   });
   s.cells = nc;
 }
@@ -34,7 +35,7 @@ function insertCols(at, n) {
 }
 function deleteRows(at, n) {
   pushUndo(); const s = CS();
-  Object.keys(s.cells).forEach(k => { const p = k.split('_'), r = +p[0]; if (r >= at && r < at + n) delete s.cells[k]; });
+  Object.keys(s.cells).forEach(k => { const p = k.split('_'), r = +p[0]; if (r >= at && r < at + n) { delete s.cells[k]; markDirtyKey(s.name, k); } });
   relayoutCells((r, c) => r >= at + n ? [r - n, c] : (r >= at ? null : [r, c]));
   const nh = {}; Object.keys(s.rh).forEach(k => { const r = +k; if (r >= at && r < at + n) return; nh[r >= at + n ? r - n : r] = s.rh[k]; }); s.rh = nh;
   s.merges = s.merges.filter(m => !(m.r1 >= at && m.r2 < at + n));
@@ -43,7 +44,7 @@ function deleteRows(at, n) {
 }
 function deleteCols(at, n) {
   pushUndo(); const s = CS();
-  Object.keys(s.cells).forEach(k => { const p = k.split('_'), c = +p[1]; if (c >= at && c < at + n) delete s.cells[k]; });
+  Object.keys(s.cells).forEach(k => { const p = k.split('_'), c = +p[1]; if (c >= at && c < at + n) { delete s.cells[k]; markDirtyKey(s.name, k); } });
   relayoutCells((r, c) => c >= at + n ? [r, c - n] : (c >= at ? null : [r, c]));
   const nw = {}; Object.keys(s.cw).forEach(k => { const c = +k; if (c >= at && c < at + n) return; nw[c >= at + n ? c - n : c] = s.cw[k]; }); s.cw = nw;
   s.merges = s.merges.filter(m => !(m.c1 >= at && m.c2 < at + n));

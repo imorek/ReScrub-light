@@ -8,8 +8,9 @@
 #   3. test/formula.assert.js 公式引擎断言
 #   4. test/security.assert.js 安全断言（转义、口令不进快照/分享码）
 #   5. test/guard.assert.js   加载期防护断言（缺文件必须可见报错）
-#   6. py_compile             可选后端语法检查
-#   7. test/server.assert.py  可选后端接口断言（版本 / Origin 拦截 / 413 上限）
+#   6. history/scale.assert.js 撤销与视口规模断言
+#   7. py_compile             可选后端语法检查
+#   8. test/server.assert.py  可选后端接口断言（版本 / Origin 拦截 / 413 上限）
 #
 # 运行：bash test/ci.sh [--quick]
 #       --quick 跳过 30 万行规模基准（省一两分钟）
@@ -43,7 +44,7 @@ pick_python() {
 pick_python || true
 
 # ---- 1. 语法检查 ----------------------------------------------------------
-step "1/8 node --check 前端脚本"
+step "1/9 node --check 前端脚本"
 N=0
 for f in js/*.js test/*.js; do
   [ -f "$f" ] || continue
@@ -58,28 +59,30 @@ run_node() { # $1=标题 $2=脚本
   step "$1"
   if node "$2" 2>&1 | tail -25; then :; else mark_fail "$2"; fi
 }
-run_node "2/8 加载冒烟"        test/smoke.js
-run_node "3/8 公式引擎断言"     test/formula.assert.js
-run_node "4/8 安全断言"        test/security.assert.js
-run_node "5/8 加载期防护断言"   test/guard.assert.js
+run_node "2/9 加载冒烟"        test/smoke.js
+run_node "3/9 公式引擎断言"     test/formula.assert.js
+run_node "4/9 安全断言"        test/security.assert.js
+run_node "5/9 加载期防护断言"   test/guard.assert.js
+step "6/9 撤销与规模断言"
+if node test/history.assert.js 2>&1 | tail -8 && node test/scale.assert.js 2>&1 | tail -12; then :; else mark_fail "history-scale"; fi
 
-# ---- 6. 后端语法 ----------------------------------------------------------
-step "6/8 python -m py_compile server/server.py"
+# ---- 7. 后端语法 ----------------------------------------------------------
+step "7/9 python -m py_compile server/server.py"
 if [ -n "$PY" ]; then
   if $PY -m py_compile server/server.py; then echo "  server/server.py 编译通过"; else mark_fail "py_compile"; fi
 else echo "  - 未找到可用的 python3，跳过"; fi
 
 # ---- 7. 后端接口 ----------------------------------------------------------
-step "7/8 后端接口断言"
+step "8/9 后端接口断言"
 if [ -f test/server.assert.py ] && [ -n "$PY" ]; then
   if $PY test/server.assert.py 2>&1 | tail -18; then :; else mark_fail "server.assert"; fi
 else echo "  - 环境不足，跳过"; fi
 
 # ---- 8. 规模基准 ----------------------------------------------------------
 if [ "${1:-}" = "--quick" ]; then
-  step "8/8 规模基准（--quick，跳过）"
+  step "9/9 规模基准（--quick，跳过）"
 else
-  step "8/8 30 万行规模基准"
+  step "9/9 30 万行规模基准"
   if node test/bench.js >/tmp/rs-bench.log 2>&1; then
     echo "  基准已采集（超目标项用 ⚠ 标出，属预期的待优化项）"
     grep -E '⚠' /tmp/rs-bench.log | sed 's/^/    /' || true

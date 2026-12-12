@@ -20,26 +20,22 @@ function scheduleRender() {
   rafPending = true;
   requestAnimationFrame(() => { rafPending = false; renderGrid(); });
 }
-function firstIdx(arr, v, n) {
-  for (let i = 0; i < n; i++) if (arr[i] + (arr[i + 1] !== undefined ? arr[i + 1] - arr[i] : v) > v) return i;
-  return 0;
+/* 前缀和数组的上界查找：第一个 > v。 */
+function idxGT(arr, v, n) {
+  let lo = 0, hi = n;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid] <= v) lo = mid + 1; else hi = mid; }
+  return lo;
 }
 function visCols() {
   const s = CS(), g = gscroll, sl = g.scrollLeft, w = g.clientWidth;
-  const cx = s._cx;
-  let c0 = 0;
-  for (let c = 0; c < MAXC; c++) { if (cx[c] + cw(c) > sl) { c0 = c; break; } }
-  let c1 = MAXC - 1;
-  for (let c = c0; c < MAXC; c++) { if (cx[c] > sl + w) { c1 = c - 1; break; } }
+  if (sl >= s._tw) return [0, MAXC - 1];   /* 保留原实现的越界回退语义 */
+  const c0 = Math.max(0, idxGT(s._cx, sl, MAXC) - 1), c1 = idxGT(s._cx, sl + w, MAXC) - 1;
   return [Math.max(0, c0 - 1), Math.min(MAXC - 1, c1 + 1)];
 }
 function visRows() {
   const s = CS(), g = gscroll, st = g.scrollTop, h = g.clientHeight;
-  const ry = s._ry;
-  let r0 = 0;
-  for (let r = 0; r < MAXR; r++) { if (ry[r] + rh(r) > st) { r0 = r; break; } }
-  let r1 = MAXR - 1;
-  for (let r = r0; r < MAXR; r++) { if (ry[r] > st + h) { r1 = r - 1; break; } }
+  if (st >= s._th) return [0, MAXR - 1];   /* 保留原实现的越界回退语义 */
+  const r0 = Math.max(0, idxGT(s._ry, st, MAXR) - 1), r1 = idxGT(s._ry, st + h, MAXR) - 1;
   return [Math.max(0, r0 - 1), Math.min(MAXR - 1, r1 + 1)];
 }
 /* 数字格式化成显示文本 */
@@ -190,9 +186,9 @@ function renderSelection() {
 }
 /* 状态栏统计 */
 function colValues(ns) {
-  const out = [];
+  const out = [], cs = CS().cells;
   for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) {
-    const ct = getCell(r, c);
+    const ct = cs[r + '_' + c];
     if (!ct || ct.v === '') continue;
     const num = typeof ct.v === 'number' ? ct.v : (String(ct.v).trim() !== '' && !isNaN(Number(ct.v)) ? Number(ct.v) : null);
     if (num != null) out.push(num);
@@ -201,8 +197,9 @@ function colValues(ns) {
 }
 function colTexts(ns) {
   let n = 0;
+  const cs = CS().cells;
   for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) {
-    const ct = getCell(r, c);
+    const ct = cs[r + '_' + c];
     if (ct && ct.v !== '') n++;
   }
   return n;

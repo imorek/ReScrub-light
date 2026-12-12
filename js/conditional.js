@@ -92,10 +92,10 @@ function cfMatchDate(raw, mode) {
    三、区域统计与条件匹配
    ======================================================================= */
 function cfStats(rule) {
-  const nums = [], map = {};
+  const nums = [], map = {}, cs = CS().cells;
   let count = 0;
   for (let r = rule.r1; r <= rule.r2; r++) for (let c = rule.c1; c <= rule.c2; c++) {
-    const ct = getCell(r, c);
+    const ct = cs[r + '_' + c];
     if (!ct || ct.v === '' || ct.v === null || ct.v === undefined) continue;
     count++;
     const key = String(ct.v);
@@ -264,8 +264,9 @@ function condPaint(c0, c1, r0, r1) {
    六、规则的增删与清除
    ======================================================================= */
 function cfRangeHasNumber(ns) {
+  const cs = CS().cells;
   for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) {
-    const ct = getCell(r, c);
+    const ct = cs[r + '_' + c];
     if (ct && cfNumOf(ct.v) != null) return true;
   }
   return false;

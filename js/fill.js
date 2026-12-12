@@ -234,7 +234,7 @@ function fillExec(ns, dir, to, mode, force, opt) {
         t.f = ''; t.err = null;
         t.v = (v === undefined || v === null) ? '' : v;
       }
-      if (!t.f && t.v === '' && !t.s && !t.cmt) delete CS().cells[d.r + '_' + d.c];
+      if (!t.f && t.v === '' && !t.s && !t.cmt) { delete CS().cells[d.r + '_' + d.c]; markDirtyKey(CS().name, d.r + '_' + d.c); }
     });
   });
   recalcAll(); renderGrid();

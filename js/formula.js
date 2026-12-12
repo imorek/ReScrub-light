@@ -286,7 +286,8 @@ function rangeValues(ref, ctx) {
 }
 function cellValue(r, c, stack) {
   if (r < 0 || c < 0 || r >= MAXR || c >= MAXC) return 0;
-  const ct = getCell(r, c);
+  /* 直读 cells、不经 getCell：求值会扫过大量被引用格，若登记进脏集会让差分范围失控 */
+  const ct = CS().cells[r + '_' + c];
   if (!ct) return '';
   /* 公式错误通过重新求值沿原异常通道传播，不在正常引用热路径上增加
      ct.err 分支或 throw 调用；ct.v 只是显示缓存，不能作为引用求值依据。 */

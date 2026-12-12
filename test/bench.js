@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /* ===========================================================================
- * test/bench.js —— 大数据量基准（复刻现行数据模型）
+ * test/bench.js —— 大数据量基准（复刻现行数据模型，重算 / 视口 / 撤销走真实实现）
  * ---------------------------------------------------------------------------
  * 干什么
  *   量化「30 万行」量级下的存储、撤销、重算、视口、排序开销，作为
- *   docs/optimization-plan.md 第 1 节的数字来源，也是 S1~S5 各阶段的验收口径。
+ *   docs/optimization-plan.md 与 docs/scale-s1-plan.md 的数字来源，也是 S1~S5 各阶段的验收口径。
  *
  * 运行
  *   node test/bench.js                         默认 30 万行 × 4 列
@@ -14,11 +14,12 @@
  *   node test/bench.js --save baseline.json   保存基线
  *   node test/bench.js --baseline b.json      与基线对比，劣化超阈值即 FAIL（退出 1）
  *
- * 关于「重算」为什么必须用真实引擎
- *   早期版本把重算写成了内联的 value*2 循环，测出来 358ms/轮；而真实调用
- *   js/formula.js 的 recalcAll()（tokenize + 递归下降求值）实测 4552ms/轮，
- *   相差一个数量级。用假循环会让 P3 的优先级判断整体失真，因此这里通过 vm
- *   加载真实的 model.js + formula.js，测量的就是产品实际跑的代码路径。
+ * 关于「为什么必须走真实实现」
+ *   早期版本把重算写成了内联的 value*2 循环（测出 358ms/轮），而真实调用
+ *   js/formula.js 的 recalcAll()（tokenize + 递归下降求值）实测数千毫秒，相差一个数量级。
+ *   同理，S1 的视口二分与差分撤销如果在基准里另写一份复刻，就会与产品代码漂移。
+ *   因此这里通过 vm 加载真实的 model.js（含 idxAtOrAfter / structOfSheets / diffStruct /
+ *   applyCellOps）与 formula.js，测量的就是产品实际跑的代码路径。
  * =========================================================================== */
 'use strict';
 const fs = require('fs');
@@ -37,11 +38,13 @@ const BASE = arg('baseline', '');
 const TOLERANCE = parseFloat(arg('tolerance', '1.35'));   /* 允许 35% 波动 */
 const MIN_DELTA = 2;                                      /* 绝对增量门槛（ms），防亚毫秒误报 */
 
-/* 目标值：见 docs/optimization-plan.md 第 8 节 */
+/* 目标值：见 docs/optimization-plan.md 第 8 节与 docs/scale-s1-plan.md 第 3.4 / 6 节 */
 const BUDGET = {
-  'store.heapMB': 300, 'undo.snapshotMs': 200, 'undo.restoreMs': 50,
+  'store.heapMB': 300, 'undo.snapshotMs': 200,
+  'undo.diffRestoreMs': 150, 'undo.diffStack60MB': 120,
   'calc.recalc4Ms': 2000, 'calc.edit1Ms': 16,
-  'viewport.layoutMs': 10, 'sort.localeCompareMs': 100
+  'viewport.layoutMs': 10, 'viewport.visRowsBinaryMs': 1,
+  'sort.localeCompareMs': 100
 };
 
 const MB = n => (n / 1048576).toFixed(1);
@@ -51,9 +54,9 @@ function now() { return Number(process.hrtime.bigint()) / 1e6; }
 const out = [];
 const row = (label, value) => out.push([label, value]);
 
-/* ---- 真实公式引擎：把 model + formula 装进同一个 vm ---- */
+/* ---- 真实实现：把 model + formula 装进同一个 vm ---- */
 const ctx = vm.createContext({
-  console, Math, Number, String, Boolean, Date, JSON, Object, Array, RegExp, Error,
+  console, Math, Number, String, Boolean, Date, JSON, Object, Array, Map, RegExp, Error,
   TypeError, isNaN, parseInt, parseFloat
 });
 const ROOT = path.resolve(__dirname, '..');
@@ -66,7 +69,7 @@ for (const f of ['model.js', 'formula.js']) {
 }
 const inVm = src => vm.runInContext(src, ctx, { filename: 'bench.js(vm)' });
 
-console.log('=== ReScrub-light 大数据量基准（复刻现行数据模型，重算走真实引擎）===');
+console.log('=== ReScrub-light 大数据量基准（复刻现行数据模型，重算/视口/撤销走真实实现）===');
 console.log('规模：' + ROWS.toLocaleString() + ' 行 × ' + COLS + ' 列 = ' + (ROWS * COLS).toLocaleString() +
             ' 个单元格，其中 ' + FML.toLocaleString() + ' 个公式格');
 console.log('（如需精确堆占用，用 node --expose-gc test/bench.js 运行）\n');
@@ -82,7 +85,7 @@ for (let r = 0; r < ROWS; r++) {
 const tBuild = now() - t0; const h1 = heapMB();
 row('对象表堆占用', (h1 - h0).toFixed(1) + ' MB（构建用时 ' + tBuild.toFixed(0) + ' ms）');
 
-/* ---- 2. 整簿快照（撤销栈用）---- */
+/* ---- 2. 整簿快照（低频路径：填充回退 / 流程起点 / 记录器 pre）---- */
 const sheet = { name: 'Sheet1', cells: cells, cw: {}, rh: {}, merges: [] };
 const snapSheet = { name: 'Sheet1', cells: {}, cw: {}, rh: {}, merges: [] };
 gc(); const t1 = now();
@@ -90,15 +93,13 @@ const snap = JSON.stringify([snapSheet, sheet]);
 const tSnap = now() - t1;
 row('snapshot() 整簿序列化', tSnap.toFixed(0) + ' ms，JSON ' + MB(snap.length) + ' MB');
 
-/* ---- 3. 撤销还原 ---- */
+/* ---- 3. 整簿还原（低频路径）---- */
 const t2 = now(); const back = JSON.parse(snap); const tRestore = now() - t2;
-row('restore() 一次撤销', tRestore.toFixed(0) + ' ms');
+row('restore() 整簿还原（低频路径）', tRestore.toFixed(0) + ' ms');
 if (!back || !back[1]) throw new Error('还原失败');
 
 /* ---- 4. 全表重算（真实引擎，固定 4 轮）---- */
 inVm('sheets = [mkSheet("Sheet1")]; curSheet = 0;');
-for (let r = 0; r < FML; r++) cells[r + '_1'].f = '=A' + (r + 1) + '*2';
-inVm('CS().cells = ' + JSON.stringify({}) + ';');
 /* 只把公式格灌进引擎（灌 120 万个单元格太慢，而重算只碰公式格） */
 inVm('(function(){var c=CS().cells;for(var r=0;r<' + FML + ';r++){c[r+"_0"]={v:r,f:"",s:null,cmt:""};c[r+"_1"]={v:0,f:"=A"+(r+1)+"*2",s:null,cmt:""};}})()');
 const t3 = now();
@@ -112,27 +113,59 @@ inVm('setCellInput(' + Math.floor(FML / 2) + ', 0, ' + Math.floor(FML / 2) + ');
 const tEdit = now() - t4;
 row('编辑 1 格后 recalcAll()', tEdit.toFixed(0) + ' ms（每次录入都要等这么久）');
 
-/* ---- 6. 视口 ---- */
+/* ---- 6. 视口（与重算统一使用放宽后的真实模型）---- */
 const tLayout = now(); inVm('layout()'); const tLay = now() - tLayout;
 row('layout() 建前缀和', tLay.toFixed(1) + ' ms');
+/* 线性对照：复刻原实现「从 0 扫到命中」 */
 const tLinear = now();
 inVm('(function(){var s=CS(),ry=s._ry,st=3000000,h=700,r0=0;' +
      'for(var r=0;r<' + ROWS + ';r++){if(ry[r]+rh(r)>st){r0=r;break;}}' +
      'var r1=' + ROWS + '-1;for(var r=r0;r<' + ROWS + ';r++){if(ry[r]>st+h){r1=r-1;break;}}})()');
 const tLin = now() - tLinear;
-row('visRows() 线性扫描全表', tLin.toFixed(1) + ' ms（随 MAXR 线性增长）');
+row('visRows() 线性扫描全表', tLin.toFixed(1) + ' ms（原实现，随 MAXR 线性增长）');
+/* 二分：直接调用 model.js 的真实函数 idxAtOrAfter（与 render.js / interaction.js 同一实现） */
 const tBin = now();
-inVm('(function(){var s=CS(),ry=s._ry,st=3000000,h=700;' +
-     'function lo(v){var a=0,b=' + ROWS + '-1;while(a<b){var m=(a+b)>>1;if(ry[m]+rh(m)<v)a=m+1;else b=m;}return a;}' +
-     'lo(st);lo(st+h);})()');
+inVm('(function(){var s=CS(),ry=s._ry;idxAtOrAfter(ry,3000000,' + ROWS + ');idxAtOrAfter(ry,3000700,' + ROWS + ');})()');
 const tBinary = now() - tBin;
-row('visRows() 二分查找', tBinary.toFixed(1) + ' ms（目标实现）');
+row('visRows() 二分查找', tBinary.toFixed(2) + ' ms（S1 实现，O(log N)）');
 
-/* ---- 7. 排序 ---- */
+/* ---- 7. 差分撤销（S1 主体）----
+   真实调用 model.js 的 structOfSheets() / opsFromDirty() / applyCellOps()，
+   即 history.js 撤销栈实际使用的同一组函数。结算只遍历「脏集」（本次操作碰过的格子），
+   与全表大小无关；基线建成一次后按脏键增量维护，不再整表重建。 */
+inVm('sheets = [mkSheet("Sheet1")]; curSheet = 0;');
+inVm('(function(){var c=CS().cells;for(var r=0;r<' + ROWS + ';r++){for(var q=0;q<' + COLS + ';q++){c[r+"_"+q]={v:(q===0?r:("文本"+r+"_"+q)),f:"",s:null,cmt:""};}}})()');
+const tBase = now(); inVm('var _s1base = structOfSheets();'); const tBaseMs = now() - tBase;
+row('structOfSheets() 建基线（仅首次）', tBaseMs.toFixed(0) + ' ms（之后按脏键增量维护）');
+const tOp = now();
+inVm('dirtyKeys = new Set(); ensureCell(150000, 0).v = "改";');
+const tOpMs = now() - tOp;
+row('单格编辑（含记脏）', tOpMs.toFixed(3) + ' ms');
+const tSet = now();
+inVm('var _byName = {}; for (var _i = 0; _i < sheets.length; _i++) _byName[sheets[_i].name] = sheets[_i].cells;' +
+     'var _s1ops = opsFromDirty(_s1base, dirtyKeys, _byName); dirtyKeys = null;');
+const tSetMs = now() - tSet;
+row('结算（脏集 → 差分）', tSetMs.toFixed(3) + ' ms（对照：全表比对约 2600 ms）');
+const tApply = now(); inVm('applyCellOps(_s1ops, -1)'); const tApplyMs = now() - tApply;
+row('applyCellOps() 撤销一次', tApplyMs.toFixed(2) + ' ms（只改差分里的格子）');
+/* 每层栈字节：构造 n 格改动 → 结算 → 取 JSON 长度（基线增量复用，无需每次重建） */
+function layerBytesOf(n) {
+  inVm('dirtyKeys = new Set();');
+  inVm('(function(){for(var i=0;i<' + n + ';i++){ensureCell(i,1).v="x"+i;}})()');
+  return inVm('(function(){var m={};for(var j=0;j<sheets.length;j++)m[sheets[j].name]=sheets[j].cells;' +
+              'var o=opsFromDirty(_s1base,dirtyKeys,m);dirtyKeys=null;return JSON.stringify(o).length;})()');
+}
+const L1 = layerBytesOf(1), L100 = layerBytesOf(100), L1000 = layerBytesOf(1000);
+row('单层撤销内存（单格改动）', L1 + ' B/层（整簿快照为 ' + MB(snap.length) + ' MB/层）');
+row('60 层栈（每层千格改动）', MB(L1000 * 60) + ' MB（对照整簿 ' + MB(snap.length * 60) + ' MB）');
+
+/* ---- 8. 排序 ---- */
+/* 差分段刚灌过 120 万格，先回收一轮，避免 GC 压力污染排序测量 */
+gc();
 const mk = '(function(){var a=[];for(var r=0;r<' + ROWS + ';r++)a.push({k:"行"+r});return a;})()';
 const tS1 = now(); inVm(mk + '.sort(function(x,y){return x.k.localeCompare(y.k);})'); const tSortA = now() - tS1;
 row('doSort 全表 localeCompare', tSortA.toFixed(1) + ' ms');
-const tS2 = now(); inVm(mk + '.sort(function(x,y){return x.k<y.k?-1:x.k>y.k?1:0;})'); const tSortB = now() - tS2;
+const tS2 = now(); inVm(mk + '.sort(function(x,y){return x.k<y.k?-1:x.y>y.k?1:0;})'); const tSortB = now() - tS2;
 row('doSort 预编译键比较器', tSortB.toFixed(1) + ' ms');
 
 /* ---- 输出 ---- */
@@ -146,17 +179,23 @@ const flat = (label, value, key) => {
 };
 flat('对象表堆占用', out[0][1], 'store.heapMB');
 flat('snapshot() 整簿序列化', out[1][1], 'undo.snapshotMs');
-flat('restore() 一次撤销', out[2][1], 'undo.restoreMs');
+flat('restore() 整簿还原（低频路径）', out[2][1], null);
 flat('recalcAll() 一轮（真实引擎）', out[3][1], null);
 flat('4 轮全量重算', out[3][1].split('4 轮合计 ')[1] || out[3][1], 'calc.recalc4Ms');
 flat('编辑 1 格后 recalcAll()', out[4][1], 'calc.edit1Ms');
 flat('layout() 建前缀和', out[5][1], 'viewport.layoutMs');
 flat('visRows() 线性扫描全表', out[6][1], null);
-flat('visRows() 二分查找', out[7][1], null);
-flat('doSort 全表 localeCompare', out[8][1], 'sort.localeCompareMs');
-flat('doSort 预编译键比较器', out[9][1], null);
+flat('visRows() 二分查找', out[7][1], 'viewport.visRowsBinaryMs');
+flat('structOfSheets() 建基线（仅首次）', out[8][1], null);
+flat('单格编辑（含记脏）', out[9][1], null);
+flat('结算（脏集 → 差分）', out[10][1], null);
+flat('applyCellOps() 撤销一次', out[11][1], 'undo.diffRestoreMs');
+flat('单层撤销内存（单格改动）', out[12][1], null);
+flat('60 层栈（每层千格改动）', out[13][1], 'undo.diffStack60MB');
+flat('doSort 全表 localeCompare', out[14][1], 'sort.localeCompareMs');
+flat('doSort 预编译键比较器', out[15][1], null);
 console.log('-'.repeat(78));
-console.log('附：撤销栈若保留 60 层整簿快照，最坏约 ' + MB(snap.length * 60) + ' MB（这也是要先换成差分撤销的原因）');
+console.log('附：撤销栈若保留 60 层整簿快照，最坏约 ' + MB(snap.length * 60) + ' MB（S1 差分撤销已把它降到 ' + MB(L1000 * 60) + ' MB 量级）');
 console.log('（内存数字未用 --expose-gc 时为近似值，趋势与量级可靠）');
 console.log('（⚠ 标记表示已超 docs/optimization-plan.md 第 8 节的目标值，属预期——正是待优化项）');
 
@@ -164,6 +203,11 @@ const result = {
   meta: { rows: ROWS, cols: COLS, formulas: FML, node: process.version, at: new Date().toISOString() },
   store: { heapMB: parseFloat(out[0][1]) },
   undo: { snapshotMs: tSnap, snapshotMB: parseFloat(MB(snap.length)), restoreMs: tRestore, stack60MB: parseFloat(MB(snap.length * 60)) },
+  undoDiff: {
+    baseMs: tBaseMs, opMs: tOpMs, settleMs: tSetMs, applyMs: tApplyMs,
+    layerBytes1: L1, layerBytes100: L100, layerBytes1000: L1000,
+    stack60OneCellMB: parseFloat(MB(L1 * 60)), stack60KCellMB: parseFloat(MB(L1000 * 60)),
+  },
   calc: { recalc1Ms: tRecalc4 / 4, recalc4Ms: tRecalc4, edit1Ms: tEdit },
   viewport: { layoutMs: tLay, visRowsLinearMs: tLin, visRowsBinaryMs: tBinary },
   sort: { localeCompareMs: tSortA, plainKeyMs: tSortB }

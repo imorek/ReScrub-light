@@ -46,6 +46,58 @@ function tokenize(src) {
 function throwErr(code) { const e = new Error(code); e.fnErr = code; throw e; }
 /* 语法错误不是单元格求值错误，IFERROR 不应把残缺公式捕获成正常值。 */
 function syntaxError(message) { const e = new Error(message || '公式语法错误'); e.syntaxErr = true; throw e; }
+/* 延迟函数的参数数量约束由运行时与 dry-run 验证器共享，避免两套语义漂移。 */
+function checkDeferredArity(name, count) {
+  if (name === 'IF' && (count < 2 || count > 3)) syntaxError('IF 需要 2 或 3 个参数');
+  if (name === 'IFERROR' && count !== 2) syntaxError('IFERROR 需要两个参数');
+  if ((name === 'ROW' || name === 'COLUMN') && count > 1) syntaxError(name + ' 最多接受一个参数');
+}
+/* 只验证 token 区间的语法，不读取单元格、不执行函数、不触发求值错误。
+   用于延迟参数：未使用分支也必须语法正确，但其中的 #REF!/#DIV/0!/#NAME?
+   仍只能在该分支实际执行时产生。普通公式不调用本验证器，不增加第二次扫描。 */
+function validateFormulaTokens(toks, from, to) {
+  let p = from;
+  function peek() { return toks[p]; }
+  function eat(v) { const tk = toks[p]; if (tk && tk.t === 'op' && tk.v === v) { p++; return true; } return false; }
+  function expect(v) { if (!eat(v)) syntaxError('缺少 ' + v); }
+  function primary() {
+    const tk = toks[p];
+    if (!tk) syntaxError('表达式不完整');
+    if (tk.t === 'num' || tk.t === 'str' || tk.t === 'ref' || tk.t === 'range') { p++; return; }
+    if (tk.t === 'name') {
+      p++;
+      if (eat('(')) {
+        let count = 0;
+        if (!eat(')')) {
+          count++;
+          expr();
+          while (eat(',')) { count++; expr(); }
+          expect(')');
+        }
+        checkDeferredArity(tk.v, count);
+        return;
+      }
+      /* 未知名称 / 未知函数是运行期 #NAME?，不是语法错误；dry-run 必须放行。 */
+      return;
+    }
+    if (tk.t === 'op' && tk.v === '(') { p++; expr(); expect(')'); return; }
+    if (tk.t === 'op' && (tk.v === '-' || tk.v === '+')) { p++; primary(); return; }
+    syntaxError('语法错误');
+  }
+  function power() { primary(); while (peek() && peek().t === 'op' && peek().v === '^') { p++; primary(); } }
+  function postfix() { power(); while (peek() && peek().t === 'op' && peek().v === '%') p++; }
+  function mul() { postfix(); while (peek() && peek().t === 'op' && (peek().v === '*' || peek().v === '/')) { p++; postfix(); } }
+  function add() { mul(); while (peek() && peek().t === 'op' && (peek().v === '+' || peek().v === '-')) { p++; mul(); } }
+  function cat() { add(); while (peek() && peek().t === 'op' && peek().v === '&') { p++; add(); } }
+  function expr() {
+    cat();
+    const tk = peek();
+    if (tk && tk.t === 'op' && ['<', '>', '<=', '>=', '<>', '='].indexOf(tk.v) >= 0) { p++; cat(); }
+  }
+  if (from === to) syntaxError('函数参数不能为空');
+  expr();
+  if (p !== to) syntaxError('函数参数存在多余内容');
+}
 /* Excel 日期序列号 / 日期字符串 → JS Date（1900 日期系统：25569 = 1970-01-01）*/
 function toDate(v) {
   if (v && v.range) v = v.values[0];
@@ -151,7 +203,7 @@ const FN = {
   COUNTIF: a => { const rng = a[0] && a[0].range ? a[0].values : [a[0]]; let n = 0; rng.forEach(v => { if (matchCriteria(v, a[1])) n++; }); return n; },
   AVERAGEIF: a => { const rng = a[0] && a[0].range ? a[0].values : [a[0]]; const av = a[2] && a[2].range ? a[2].values : rng; let s = 0, n = 0; for (let i = 0; i < rng.length; i++) if (matchCriteria(rng[i], a[1])) { s += (asNum(av[i]) || 0); n++; } return n ? s / n : 0; },
   IF: a => {
-    if (a.length < 2 || a.length > 3) syntaxError('IF 需要 2 或 3 个参数');
+    checkDeferredArity('IF', a.length);
     for (let i = 0; i < a.length; i++) if (a[i].empty) syntaxError('IF 参数不能为空');
     const cond = numOf(a[0].value());
     if (cond) return a[1].value();
@@ -162,7 +214,8 @@ const FN = {
   NOT: a => (numOf(a[0]) ? 0 : 1),
   /* 延迟实参：第一参求值失败时才求第二参，避免 1/0 在进入函数前已抛出。 */
   IFERROR: a => {
-    if (a.length !== 2 || a[0].empty || a[1].empty) syntaxError('IFERROR 需要两个非空参数');
+    checkDeferredArity('IFERROR', a.length);
+    if (a[0].empty || a[1].empty) syntaxError('IFERROR 参数不能为空');
     try { return a[0].value(); }
     catch (e) { if (e && e.syntaxErr) throw e; return a[1].value(); }
   },
@@ -219,12 +272,14 @@ const FN = {
   RANK: a => { const n = toNums(a[1]); return n.filter(x => x > numOf(a[0])).length + 1; },
   STDEV: a => { const n = toNums(a); if (n.length < 2) return 0; const m = n.reduce((x, y) => x + y, 0) / n.length; return Math.sqrt(n.reduce((x, y) => x + Math.pow(y - m, 2), 0) / (n.length - 1)); },
   ROW: (a, ctx) => {
+    checkDeferredArity('ROW', a.length);
     if (!a.length) return ctx && ctx.at ? ctx.at.r + 1 : 0;
     if (a[0].ref && refIsBad(a[0].ref)) throwErr('#REF!');
     const pos = a[0].ref ? refPosition(a[0].ref) : null;
     return pos ? pos.r + 1 : 0;
   },
   COLUMN: (a, ctx) => {
+    checkDeferredArity('COLUMN', a.length);
     if (!a.length) return ctx && ctx.at ? ctx.at.c + 1 : 0;
     if (a[0].ref && refIsBad(a[0].ref)) throwErr('#REF!');
     const pos = a[0].ref ? refPosition(a[0].ref) : null;
@@ -328,6 +383,8 @@ function evalFormula(text, stack, at) {
                 p++;
               }
               const to = p;
+              /* 只解析、不求值地验证每个延迟分支；嵌套延迟函数由验证器递归覆盖。 */
+              validateFormulaTokens(toks, from, to);
               const ref = to === from + 1 && (toks[from].t === 'ref' || toks[from].t === 'range') ? toks[from].v : null;
               args.push({
                 ref: ref,

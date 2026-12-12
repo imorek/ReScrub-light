@@ -9,7 +9,8 @@
  *   · 除零 #DIV/0!、越界引用 #REF!、负数开方 #NUM! 错误码
  *   · IFERROR 延迟求值与异常后的参数边界、ROW/COLUMN 当前位置
  *   · IS* 区分公式字面量、直接录入数字、文本与空白单元格
- *   · SUM/ROUND/文本函数、IF 分支完整性与公式语法检查（共 140 条）
+ *   · SUM/ROUND/文本函数、IF 分支完整性与公式语法检查（共 154 条）
+ *   · F1.3：所有延迟分支均做 dry-run 语法验证，但不触发其中的求值错误
  *   · F2.2：按实际执行分支校验 #REF!，覆盖上游引用与正反向区域
  *   · F2.1：跨格错误传播、IFERROR 捕获、VLOOKUP #N/A 与错误旧值清理
  *   · 单用例可用 setup 先写入上游单元格；所有错误用例同时要求值为空
@@ -206,6 +207,22 @@ const CASES = [
   { n: '越界引用后的残余 token 优先报语法错误', r: 137, c: 1, input: '=A600 2', expect: '#ERROR!' },
   { n: '越界引用后合法运算仍可被 IFERROR 捕获', r: 138, c: 1, input: '=IFERROR(A600+2,99)', expect: 99 },
   { n: '括号中的越界引用仍可被 IFERROR 捕获', r: 139, c: 1, input: '=IFERROR((A600),99)', expect: 99 },
+
+  /* F1.3：未使用分支必须语法正确，但 dry-run 不执行其中的函数或引用。 */
+  { n: 'IF 未使用真分支残余 token 报错', r: 140, c: 1, input: '=IF(1,2,3 4)', expect: '#ERROR!' },
+  { n: 'IF 未使用假分支残余 token 报错', r: 141, c: 1, input: '=IF(0,2 3,4)', expect: '#ERROR!' },
+  { n: 'IFERROR 未使用备用分支残余 token 报错', r: 142, c: 1, input: '=IFERROR(1,2 3)', expect: '#ERROR!' },
+  { n: 'IF 未使用嵌套函数空参数报错', r: 143, c: 1, input: '=IF(1,2,SUM(1,))', expect: '#ERROR!' },
+  { n: 'IFERROR 未使用嵌套函数空参数报错', r: 144, c: 1, input: '=IFERROR(1,SUM(1,))', expect: '#ERROR!' },
+  { n: '未使用嵌套 IF 参数数量错误', r: 145, c: 1, input: '=IF(1,2,IF(1))', expect: '#ERROR!' },
+  { n: '未使用嵌套 IFERROR 参数数量错误', r: 146, c: 1, input: '=IFERROR(1,IFERROR(1))', expect: '#ERROR!' },
+  { n: '未使用 ROW 多参数报错', r: 147, c: 1, input: '=IF(1,2,ROW(A1,A2))', expect: '#ERROR!' },
+  { n: '未使用分支未知字符报错', r: 148, c: 1, input: '=IF(1,2,@1)', expect: '#ERROR!' },
+  { n: 'dry-run 不执行未知函数', r: 149, c: 1, input: '=IF(1,2,UNKNOWN(1,2))', expect: 2 },
+  { n: 'dry-run 不执行嵌套 IFERROR', r: 150, c: 1, input: '=IF(1,2,IFERROR(1/0,3))', expect: 2 },
+  { n: 'dry-run 支持括号与算术优先级', r: 151, c: 1, input: '=IF(1,2,(1+2)*3)', expect: 2 },
+  { n: 'dry-run 允许无参数普通函数', r: 152, c: 1, input: '=IF(1,2,SUM())', expect: 2 },
+  { n: 'dry-run 允许无参数 ROW', r: 153, c: 1, input: '=IF(1,2,ROW())', expect: 2 },
 ];
 
 let pass = 0, fail = 0;

@@ -4,7 +4,7 @@
 > 另一份副本 `~/Downloads/ReScrub-light-bd-202612112150` 的领先资产已全部合并进来（见「合并记录」），它不再作为开发线。
 >
 > 配套文档：`docs/project.md`（项目主文档）、`docs/optimization-plan.md`（30 万行规模优化）、`docs/naming-convention.md`（命名规范）。
-> 详细实施：`docs/formula-fix-plan.md`（P1-2 公式收尾，6 步）、`docs/scale-s1-plan.md`（P3-S1 止血，3 天）。
+> 详细实施：`docs/followup-plan.md`（后续六天总计划）、`docs/formula-fix-plan.md`（P1-2 原收尾记录）、`docs/scale-s1-plan.md`（P3-S1 止血，3 天）。
 > 配套测试：`test/`（`bash test/ci.sh` 一键门禁）。
 
 ## 优先级定义
@@ -70,7 +70,7 @@
 
 **原清单验收**：`node test/formula.assert.js` 60/60；非错误用例同时要求 `ct.err` 为空。`bash test/ci.sh` 全绿。30 万行同环境对照：修改前 3.535 s/轮、修改后 3.491 s/轮，无重算性能回归。
 
-**2026-12-12 双树交叉复核**：确认当前 IFERROR 的 token 区间实现优于对照树（对照有 6 条静默错值），但发现当前直接录入数字的 `ISNUMBER` 回归，以及双方共同的 `#REF!` 预校验、跨格错误吞成 0、IF 急切求值、残缺公式被接受等缺口。原 60 条断言通过不再视为完整公式语义验收；详见 `docs/cross-review-p1-2.md`。
+**2026-12-12 双树交叉复核与选择性合并**：确认当前 IFERROR 的 token 区间实现优于对照树（对照有 6 条静默错值），未合并其 `argThunk()`。已吸收对照组关于直接录入数字的判断证据，同步修复 `ISNUMBER/ISTEXT`，并将门禁扩至 68 条；当前 68/68，同一测试在对照代码上 63/68。剩余双方共同缺口为 `#REF!` 预校验、跨格错误吞成 0、IF 急切求值、残缺公式被接受，详见 `docs/cross-review-p1-2.md` 与 `docs/followup-plan.md`。
 
 ### P1-3 凭据泄漏封堵 ✅ 已完成（随合并引入）
 
@@ -147,4 +147,4 @@
 
 ## 下一步建议
 
-按性价比排序：**P1-2b/c 公式语义补漏**（数值类型、IF 分支、解析完整性、跨格错误与按需 `#REF!` 校验，见 `docs/cross-review-p1-2.md`）→ **P3-S1 止血**（差分撤销 + 视口二分，详见 `docs/scale-s1-plan.md`）→ 其余。
+按 `docs/followup-plan.md` 的六天排期执行：**P1-2b**（IF 分支与解析完整性）→ **P1-2c**（跨格错误与按需 `#REF!` 校验）→ **P3-S1 止血**（差分撤销 + 视口二分）→ 其余。

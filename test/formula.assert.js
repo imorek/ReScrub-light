@@ -7,8 +7,9 @@
  *   · TEXTJOIN 首参为分隔符（不再把分隔符混入内容）
  *   · YEAR / MONTH / DAY 读取引用单元格的日期
  *   · 除零 #DIV/0!、越界引用 #REF!、负数开方 #NUM! 错误码
- *   · IFERROR 延迟求值、ROW/COLUMN 当前位置、IS* 标量解包
- *   · SUM/IF/ROUND/文本函数等常规功能回归
+ *   · IFERROR 延迟求值与异常后的参数边界、ROW/COLUMN 当前位置
+ *   · IS* 区分公式字面量、直接录入数字、文本与空白单元格
+ *   · SUM/IF/ROUND/文本函数等常规功能回归（共 68 条）
  * 运行：node test/formula.assert.js
  * =========================================================================== */
 'use strict';
@@ -95,12 +96,24 @@ const CASES = [
   { n: '自引用不死循环', r: 52, c: 1, input: '=B53', expect: 0 },
 
   { n: 'SQRT 负数返回 #NUM!', r: 53, c: 1, input: '=SQRT(-4)', expect: '#NUM!' },
-  { n: 'DAYS 同日期差为零', r: 54, c: 1, input: '=DAYS(10,10)', expect: 0 },
-  { n: 'IFERROR 捕获除零错误', r: 55, c: 1, input: '=IFERROR(1/0,0)', expect: 0 },
+  { n: 'DAYS 引用日期且同日差为零', r: 54, c: 1, input: '=DAYS(A4,A4)', expect: 0 },
+  { n: 'IFERROR 捕获除零错误', r: 55, c: 1, input: '=IFERROR(1/0,99)', expect: 99 },
   { n: 'ROW/COLUMN 返回当前位置', r: 56, c: 1, input: '=ROW()+COLUMN()', expect: 59 },
   { n: 'ISTEXT 解包字符串字面量', r: 57, c: 1, input: '=ISTEXT("a")', expect: 1 },
   { n: 'ISBLANK 解包空字符串', r: 58, c: 1, input: '=ISBLANK("")', expect: 1 },
   { n: 'ISNUMBER 不把数字文本当数值', r: 59, c: 1, input: '=ISNUMBER("5")', expect: 0 },
+
+  /* 双树交叉复核：防止采纳对照组的数值判断时带回其 ISTEXT 矛盾。 */
+  { n: 'ISNUMBER 识别直接录入数字', r: 60, c: 1, input: '=ISNUMBER(A5)', expect: 1 },
+  { n: 'ISTEXT 不把直接录入数字当文本', r: 61, c: 1, input: '=ISTEXT(A5)', expect: 0 },
+  { n: 'ISNUMBER 拒绝文本单元格', r: 62, c: 1, input: '=ISNUMBER(A2)', expect: 0 },
+  { n: 'ISTEXT 识别文本单元格', r: 63, c: 1, input: '=ISTEXT(A2)', expect: 1 },
+  { n: 'ISTEXT 空白单元格不是文本', r: 64, c: 1, input: '=ISTEXT(A100)', expect: 0 },
+
+  /* 对照 argThunk 在这些公式上分别返回 2、0、3；必须保持当前实现。 */
+  { n: 'IFERROR 异常后跳过当前参数余下表达式', r: 65, c: 1, input: '=IFERROR(1/0+2,99)', expect: 99 },
+  { n: 'IFERROR 捕获括号内异常', r: 66, c: 1, input: '=IFERROR((1/0),99)', expect: 99 },
+  { n: 'IFERROR 不求值未使用分支', r: 67, c: 1, input: '=IFERROR(1,UNKNOWN+2)', expect: 1 },
 ];
 
 let pass = 0, fail = 0;

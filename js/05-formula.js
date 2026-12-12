@@ -65,6 +65,14 @@ function unwrap(v) {
   if (v && v.str !== undefined) return v.str;
   return v;
 }
+/* ISNUMBER 的值判定：公式里的字符串字面量始终是文本；但直接录入单元格的
+   数字在当前模型中以字符串保存，必须按数值可解析性识别。区域取首值。 */
+function isNumericValue(v) {
+  if (v && v.str !== undefined) return false;
+  const value = v && v.range ? v.values[0] : v;
+  return typeof value === 'number' ||
+    (typeof value === 'string' && value.trim() !== '' && asNum(value) != null);
+}
 function asNum(v) {
   if (v === null || v === undefined || v === '') return null;
   if (typeof v === 'number') return v;
@@ -189,8 +197,14 @@ const FN = {
     return '#N/A';
   },
   ISBLANK: a => { const v = unwrap(a[0]); return (v === '' || v == null) ? 1 : 0; },
-  ISNUMBER: a => (typeof unwrap(a[0]) === 'number' ? 1 : 0),
-  ISTEXT: a => (typeof unwrap(a[0]) === 'string' ? 1 : 0),
+  ISNUMBER: a => (isNumericValue(a[0]) ? 1 : 0),
+  ISTEXT: a => {
+    /* 字面量（包括 ""）一定是文本；空白单元格不是文本。数值型单元格
+       即使底层保存为字符串，也不能同时被 ISTEXT 判为文本。 */
+    if (a[0] && a[0].str !== undefined) return 1;
+    const v = unwrap(a[0]);
+    return typeof v === 'string' && v !== '' && !isNumericValue(v) ? 1 : 0;
+  },
   RANK: a => { const n = toNums(a[1]); return n.filter(x => x > numOf(a[0])).length + 1; },
   STDEV: a => { const n = toNums(a); if (n.length < 2) return 0; const m = n.reduce((x, y) => x + y, 0) / n.length; return Math.sqrt(n.reduce((x, y) => x + Math.pow(y - m, 2), 0) / (n.length - 1)); },
   ROW: (a, ctx) => {

@@ -9,7 +9,7 @@
  *   · 除零 #DIV/0!、越界引用 #REF!、负数开方 #NUM! 错误码
  *   · IFERROR 延迟求值与异常后的参数边界、ROW/COLUMN 当前位置
  *   · IS* 区分公式字面量、直接录入数字、文本与空白单元格
- *   · SUM/ROUND/文本函数、IF 分支完整性与公式语法检查（共 125 条）
+ *   · SUM/ROUND/文本函数、IF 分支完整性与公式语法检查（共 140 条）
  *   · F2.2：按实际执行分支校验 #REF!，覆盖上游引用与正反向区域
  *   · F2.1：跨格错误传播、IFERROR 捕获、VLOOKUP #N/A 与错误旧值清理
  *   · 单用例可用 setup 先写入上游单元格；所有错误用例同时要求值为空
@@ -187,6 +187,25 @@ const CASES = [
   { n: 'ROW 显式越界引用报错', r: 122, c: 1, input: '=ROW(A600)', expect: '#REF!' },
   { n: 'IFERROR 捕获 ROW 越界引用', r: 123, c: 1, input: '=IFERROR(ROW(A600),99)', expect: 99 },
   { n: 'IF 未使用 ROW 越界分支不失败', r: 124, c: 1, input: '=IF(1,2,ROW(A600))', expect: 2 },
+
+  /* F2.2 双树复核：吸收对照组互补边界场景。 */
+  { n: 'IFERROR 正常原始格不读越界备用', r: 125, c: 1, input: '=IFERROR(A1,A600)', setup: [{ r: 0, c: 0, v: '7' }], expect: '7' },
+  { n: 'IFERROR 两分支都越界仍传播', r: 126, c: 1, input: '=IFERROR(A600,A601)', expect: '#REF!' },
+  { n: 'IFERROR 捕获越界列', r: 127, c: 1, input: '=IFERROR(ZZ1,99)', expect: 99 },
+  { n: '最大行加一即越界', r: 128, c: 1, input: '=IFERROR(A501,99)', expect: 99 },
+  { n: '最大合法行区域可求和', r: 129, c: 1, input: '=SUM(A500:A500)', expect: 0 },
+
+  /* F2.2 独立审查：错误不能被兄弟 IFERROR 清除；语法检查先于引用错误。 */
+  { n: '兄弟 IFERROR 不清除前置 #REF!', r: 130, c: 1, input: '=SUM(A600,IFERROR(1,2))', expect: '#REF!' },
+  { n: '算术右支 IFERROR 不清除前置 #REF!', r: 131, c: 1, input: '=A600+IFERROR(1,2)', expect: '#REF!' },
+  { n: '兄弟 IFERROR 捕获其他错误也不清除 #REF!', r: 132, c: 1, input: '=SUM(A600,IFERROR(1/0,2))', expect: '#REF!' },
+  { n: '外层 IFERROR 捕获整个组合表达式的 #REF!', r: 133, c: 1, input: '=IFERROR(SUM(A600,IFERROR(1,2)),99)', expect: 99 },
+  { n: '组合公式上游 #REF! 跨格传播', r: 134, c: 1, input: '=A10', setup: [{ r: 9, c: 0, v: '=A600+IFERROR(1,2)' }], expect: '#REF!' },
+  { n: 'IFERROR 不用 #REF! 吞掉参数残余 token', r: 135, c: 1, input: '=IFERROR(A600 2,99)', expect: '#ERROR!' },
+  { n: 'IFERROR 不用 #REF! 吞掉未知字符', r: 136, c: 1, input: '=IFERROR(A600@,99)', expect: '#ERROR!' },
+  { n: '越界引用后的残余 token 优先报语法错误', r: 137, c: 1, input: '=A600 2', expect: '#ERROR!' },
+  { n: '越界引用后合法运算仍可被 IFERROR 捕获', r: 138, c: 1, input: '=IFERROR(A600+2,99)', expect: 99 },
+  { n: '括号中的越界引用仍可被 IFERROR 捕获', r: 139, c: 1, input: '=IFERROR((A600),99)', expect: 99 },
 ];
 
 let pass = 0, fail = 0;

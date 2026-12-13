@@ -312,7 +312,7 @@ function invalidateGraph() { for (let i = 0; i < sheets.length; i++) { sheets[i]
    不进快照也不进差分），_win = 已接管、_done = 已算完，两者不同即处于求值环上；
    curRefs 是当前求值格的引用收集器（求值顺带建图，免去二次扫描 token）；
    buildingSheet / pendingSet 只在窗口内有效。 */
-let recalcWin = 0, curRefs = null, buildingSheet = null, pendingSet = null;
+let recalcWin = 0, curRefs = null, buildingSheet = null, pendingSet = null, legacyMode = false;
 /* 增量维护某公式格的入边：先撤旧边、再建新边。refs 为数组（可能含重复，闭包侧用 seen 去重） */
 function setCellRefs(key, refs, ref, dep) {
   const old = ref.get(key);
@@ -365,10 +365,11 @@ function evalWindow(key, cells) {
 function recalcFrom(startKeys) {
   const s = CS();
   if (!s._ref || !s._dep) { recalcAll(); return; }
-  const clo = closureOf(startKeys, s._dep);
+  const starts = startKeys.slice();
+  if (s._volatile) s._volatile.forEach(k => starts.push(k));
+  const clo = closureOf(starts, s._dep);
   const set = new Set(clo);
-  for (let i = 0; i < startKeys.length; i++) set.add(startKeys[i]);
-  if (s._volatile) s._volatile.forEach(k => set.add(k));
+  for (let i = 0; i < starts.length; i++) set.add(starts[i]);
   if (!set.size) return;
   recalcWin++;
   pendingSet = set;                 /* 本窗口只重算这个闭包；窗口外引用直接读缓存 */
@@ -377,6 +378,7 @@ function recalcFrom(startKeys) {
   set.forEach(function (k) { evalWindow(k, cells); });
   buildingSheet = null;
   pendingSet = null;
+  if (s._hasCycle) recalcAllLegacy();
 }
 function cellValue(r, c, stack) {
   if (r < 0 || c < 0 || r >= MAXR || c >= MAXC) return 0;
@@ -384,6 +386,15 @@ function cellValue(r, c, stack) {
   const key = r + '_' + c;
   const sh = buildingSheet || CS();
   const ct = sh.cells[key];
+  if (legacyMode) {
+    if (!ct) return '';
+    if (ct.f) {
+      const legacyKey = r + ',' + c;
+      if ((stack || []).indexOf(legacyKey) >= 0) return 0;
+      return evalFormula(ct.f, (stack || []).concat(legacyKey), { r: r, c: c });
+    }
+    return ct.v;
+  }
   if (curRefs !== null) {
     curRefs.push(key);   /* 顺带收集引用 → 建图 */
     /* 窗口内、且属于待算范围的公式格若尚未求值，就地递归（深度优先保证依赖先算） */
@@ -394,7 +405,10 @@ function cellValue(r, c, stack) {
     /* 引用到正在求值、尚未算完的格 → 处于环上，统一返回 0（不死循环）；
        否则直读缓存值；缓存错误通过 throw 沿原异常通道传播，
        #ERROR! 属语法错误、不会被 IFERROR 捕获。 */
-    if (ct._win === recalcWin && ct._done !== recalcWin) return 0;
+    if (ct._win === recalcWin && ct._done !== recalcWin) {
+      if (buildingSheet) buildingSheet._hasCycle = true;
+      return 0;
+    }
     if (ct.err) { const e = new Error(ct.err); e.fnErr = ct.err; if (ct.err === '#ERROR!') e.syntaxErr = true; throw e; }
     return ct.v;
   }
@@ -542,14 +556,33 @@ function computeCell(r, c) {
 }
 /* 显式全量重算：重建整张表的依赖图，再按依赖深度优先一遍求值（替代原固定 4 轮全表扫）。
    仍只处理当前工作表，与原实现一致；每格只做一次词法分析，引用由求值顺带收集。 */
-function recalcAll() {
+function recalcGraphAll() {
   const s = CS(), cells = s.cells;
-  s._ref = new Map(); s._dep = new Map(); s._volatile = new Set();
+  s._ref = new Map(); s._dep = new Map(); s._volatile = new Set(); s._hasCycle = false;
   recalcWin++;
   pendingSet = null;                /* 全量：窗口内所有公式格都要算 */
   buildingSheet = s;
   for (const k in cells) { if (cells[k].f) evalWindow(k, cells); }
   buildingSheet = null;
+}
+/* 循环依赖统一回退到旧版 4 轮递归求值，避免 DFS 入口顺序改变既有循环结果。
+   仅检测到回边时走这里；普通 DAG 始终使用上面的单遍缓存路径。 */
+function recalcAllLegacy() {
+  const s = CS(), keys = Object.keys(s.cells).filter(k => s.cells[k].f || s.cells[k].err);
+  legacyMode = true;
+  try {
+    for (let i = 0; i < 4; i++) keys.forEach(k => {
+      const p = k.split('_'), r = +p[0], c = +p[1], ct = s.cells[k];
+      if (!ct || !ct.f) return;
+      try { const v = evalFormula(ct.f, [r + ',' + c], { r: r, c: c }); ct.v = v; ct.err = null; }
+      catch (e) { ct.v = ''; ct.err = e.fnErr || '#ERROR!'; }
+      markDirtyKey(s.name, k);
+    });
+  } finally { legacyMode = false; s._hasCycle = false; }
+}
+function recalcAll() {
+  recalcGraphAll();
+  if (CS()._hasCycle) recalcAllLegacy();
 }
 /* 写入原始输入：以 = 开头视为公式。写入后立即增量重算「该格 + 依赖它的闭包」，
    不再要求调用方额外 recalcAll —— 这是单格编辑 ≤16ms 的关键。 */

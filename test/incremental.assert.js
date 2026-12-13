@@ -81,12 +81,20 @@ function ok(good, name, actual) {
   ok(cell(c, 19999, 1).v === 24690 && ms < 100, '2 万公式格单格增量编辑 <100ms（专项基准目标另测）', { ms, value: cell(c, 19999, 1).v });
 }
 {
+  const c = context();
+  run(c, `setCellInput(0,0,'=B1+1');setCellInput(0,1,'=A1');recalcAll();setCellInput(0,0,'=B1+2')`);
+  const inc = [cell(c, 0, 0).v, cell(c, 0, 1).v];
+  run(c, 'recalcAll()');
+  const full = [cell(c, 0, 0).v, cell(c, 0, 1).v];
+  ok(inc[0] === 2 && inc[1] === 2 && full[0] === 2 && full[1] === 2, '含常数循环引用的增量与全量结果一致', { inc, full });
+}
+{
   let now = 0;
   const c = context(500, { now: () => now });
-  run(c, `setCellInput(0,0,'=TODAY()');setCellInput(0,1,'=B1')`);
+  run(c, `setCellInput(0,0,'=TODAY()');setCellInput(0,1,'=A1+1')`);
   now += 86400000;
   run(c, `setCellInput(0,2,'x')`);
-  ok(cell(c, 0, 0).v === 25570, 'TODAY 易失缓存随单格编辑更新', cell(c, 0, 0));
+  ok(cell(c, 0, 0).v === 25570 && cell(c, 0, 1).v === 25571, 'TODAY 及其下游均随单格编辑更新', [cell(c, 0, 0), cell(c, 0, 1)]);
 }
 console.log('\n=== 增量重算断言汇总 ===');
 console.log('PASS ' + pass + ' / FAIL ' + fail);

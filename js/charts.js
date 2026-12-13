@@ -183,7 +183,7 @@ function applyTableStyle(code) {
     const st = Object.assign({}, ct.s || {});
     if (r === ns.r1) { st.bg = t[0]; st.col = t[2]; st.b = 1; }
     else st.bg = (r % 2 === 0) ? t[1] : '';
-    ct.s = st;
+    ct.s = internStyle(st);
   }
   renderGrid(); toast('已套用表格样式');
 }

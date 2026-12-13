@@ -621,7 +621,7 @@ const DIALOGS = {
         const ns = normSel(); pushUndo();
         for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) {
           const t = ensureCell(r, c);
-          t.s = Object.assign({}, t.s || {}, { col: '#0563c1', u: 1 });
+          t.s = internStyle(Object.assign({}, t.s || {}, { col: '#0563c1', u: 1 }));
           t.cmt = (tip ? tip + '｜' : '') + url;
         }
         if (txt) { const a = ensureCell(ns.r1, ns.c1); a.f = ''; a.v = txt; }

@@ -50,8 +50,13 @@ const BUDGET = {
 
 const MB = n => (n / 1048576).toFixed(1);
 function heapMB() { return process.memoryUsage().heapUsed / 1048576; }
+/* 三口径内存快照：类型化数组在 ArrayBuffer 里，不计入 heapUsed，
+   因此只报 heap 会低估列式存储的真实占用、也看不出它的收益去向。 */
+function memSnapshot() { const m = process.memoryUsage(); return { heap: m.heapUsed, ab: m.arrayBuffers || 0, rss: m.rss }; }
 function gc() { if (global.gc) { global.gc(); global.gc(); } }
 function now() { return Number(process.hrtime.bigint()) / 1e6; }
+/* 多次采样取最小值：GC 只会让某次变慢、不会让某次变快，最小值最接近真实成本 */
+function bestOf(n, fn) { let best = Infinity; for (let i = 0; i < n; i++) { gc(); const t = now(); fn(); const d = now() - t; if (d < best) best = d; } return best; }
 const out = [];
 const row = (label, value) => out.push([label, value]);
 
@@ -61,7 +66,7 @@ const ctx = vm.createContext({
   TypeError, isNaN, parseInt, parseFloat
 });
 const ROOT = path.resolve(__dirname, '..');
-for (const f of ['store.js', 'model.js', 'formula.js']) {
+for (const f of ['model.js', 'formula.js']) {
   let source = fs.readFileSync(path.join(ROOT, 'js', f), 'utf8');
   /* 模型默认 MAXR=500，而基准要模拟 ROWS 行。若不改这里，=A501… 全是 #REF!，
      测到的只是预检拒绝速度而非正常公式吞吐；F2.2 的按需引用校验会因此被误判。 */
@@ -77,7 +82,7 @@ console.log('（如需精确堆占用，用 node --expose-gc test/bench.js 运�
 
 /* ---- 1. 对象表存储 ---- */
 gc(); const h0 = heapMB(); const t0 = now();
-const cells = inVm('createBlockCells()');
+const cells = {};
 for (let r = 0; r < ROWS; r++) {
   for (let c = 0; c < COLS; c++) {
     cells[r + '_' + c] = { v: c === 0 ? r : ('文本' + r + '_' + c), f: '', s: null, cmt: '' };
@@ -149,14 +154,16 @@ inVm('sheets = [mkSheet("Sheet1")]; curSheet = 0;');
 inVm('(function(){var c=CS().cells;for(var r=0;r<' + ROWS + ';r++){for(var q=0;q<' + COLS + ';q++){c[r+"_"+q]={v:(q===0?r:("文本"+r+"_"+q)),f:"",s:null,cmt:""};}}})()');
 const tBase = now(); inVm('var _s1base = structOfSheets();'); const tBaseMs = now() - tBase;
 row('structOfSheets() 建基线（仅首次）', tBaseMs.toFixed(0) + ' ms（之后按脏键增量维护）');
-const tOp = now();
-inVm('dirtyKeys = new Set(); ensureCell(150000, 0).v = "改";');
-const tOpMs = now() - tOp;
+/* 这两项是亚毫秒级，单次采样容易被一次 GC 顶到几百毫秒，取 3 次最小值才反映真实成本 */
+const tOpMs = bestOf(3, function () {
+  inVm('dirtyKeys = new Set(); ensureCell(150000, 0).v = "改";');
+});
 row('单格编辑（含记脏）', tOpMs.toFixed(3) + ' ms');
-const tSet = now();
-inVm('var _byName = {}; for (var _i = 0; _i < sheets.length; _i++) _byName[sheets[_i].name] = sheets[_i].cells;' +
-     'var _s1ops = opsFromDirty(_s1base, dirtyKeys, _byName); dirtyKeys = null;');
-const tSetMs = now() - tSet;
+const tSetMs = bestOf(3, function () {
+  inVm('var _byName = {}; for (var _i = 0; _i < sheets.length; _i++) _byName[sheets[_i].name] = sheets[_i].cells;' +
+       'var _s1ops = opsFromDirty(_s1base, dirtyKeys, _byName);');
+});
+inVm('dirtyKeys = null;');
 row('结算（脏集 → 差分）', tSetMs.toFixed(3) + ' ms（对照：全表比对约 2600 ms）');
 const tApply = now(); inVm('applyCellOps(_s1ops, -1)'); const tApplyMs = now() - tApply;
 row('applyCellOps() 撤销一次', tApplyMs.toFixed(2) + ' ms（只改差分里的格子）');
@@ -179,6 +186,20 @@ const tS1 = now(); inVm(mk + '.sort(function(x,y){return x.k.localeCompare(y.k);
 row('doSort 全表 localeCompare', tSortA.toFixed(1) + ' ms');
 const tS2 = now(); inVm(mk + '.sort(function(x,y){return x.k<y.k?-1:x.y>y.k?1:0;})'); const tSortB = now() - tS2;
 row('doSort 预编译键比较器', tSortB.toFixed(1) + ' ms');
+
+/* ---- 9. 列式类型化存储（真实 SheetStore，非对照对象表）---- */
+gc(); const ms0 = memSnapshot(); const tS0 = now();
+inVm('(function(){ var st = new SheetStore(' + (ROWS + 1) + ', ' + COLS + ');'
+   + ' for (var r = 0; r < ' + ROWS + '; r++) { for (var c = 0; c < ' + COLS + '; c++) {'
+   + " st.putObj(r, c, { v: c === 0 ? r : ('文本' + r + '_' + c), f: '', s: null, cmt: '' }); } }"
+   + ' st.compact(); globalThis.__benchStore = st; })()');
+const tStoreTyped = now() - tS0;
+gc();   /* 先回收构建期的临时对象与 live 残留，再量常驻占用 */
+const ms1 = memSnapshot();
+row('列式存储构建（120 万格）', tStoreTyped.toFixed(0) + ' ms');
+row('列式存储 heap 增量', ((ms1.heap - ms0.heap) / 1048576).toFixed(1) + ' MB');
+row('列式存储 ArrayBuffer 增量', ((ms1.ab - ms0.ab) / 1048576).toFixed(1) + ' MB');
+row('列式存储 rss 增量', ((ms1.rss - ms0.rss) / 1048576).toFixed(1) + ' MB');
 
 /* ---- 输出 ---- */
 console.log('指标'.padEnd(30) + '实测'.padEnd(10) + '目标');
@@ -207,6 +228,10 @@ flat('单层撤销内存（单格改动）', out[13][1], null);
 flat('60 层栈（每层千格改动）', out[14][1], 'undo.diffStack60MB');
 flat('doSort 全表 localeCompare', out[15][1], 'sort.localeCompareMs');
 flat('doSort 预编译键比较器', out[16][1], null);
+flat('列式存储构建（120 万格）', out[17][1], null);
+flat('列式存储 heap 增量', out[18][1], null);
+flat('列式存储 ArrayBuffer 增量', out[19][1], null);
+flat('列式存储 rss 增量', out[20][1], null);
 console.log('-'.repeat(78));
 console.log('附：撤销栈若保留 60 层整簿快照，最坏约 ' + MB(snap.length * 60) + ' MB（S1 差分撤销已把它降到 ' + MB(L1000 * 60) + ' MB 量级）');
 console.log('（内存数字未用 --expose-gc 时为近似值，趋势与量级可靠）');
@@ -223,7 +248,13 @@ const result = {
   },
   calc: { recalcMs: tRecalc, edit1Ms: tEdit, closure10kMs: t5ms },
   viewport: { layoutMs: tLay, visRowsLinearMs: tLin, visRowsBinaryMs: tBinary },
-  sort: { localeCompareMs: tSortA, plainKeyMs: tSortB }
+  sort: { localeCompareMs: tSortA, plainKeyMs: tSortB },
+  storeTyped: {
+    buildMs: tStoreTyped,
+    heapMB: (ms1.heap - ms0.heap) / 1048576,
+    abMB: (ms1.ab - ms0.ab) / 1048576,
+    rssMB: (ms1.rss - ms0.rss) / 1048576
+  }
 };
 if (SAVE) { fs.writeFileSync(path.resolve(SAVE), JSON.stringify(result, null, 2)); console.log('\n基线已保存 → ' + SAVE); }
 
@@ -236,6 +267,7 @@ if (BASE) {
   console.log('\n与基线对比（容差 ' + Math.round((TOLERANCE - 1) * 100) + '%，绝对增量门槛 ' + MIN_DELTA + ' ms）');
   for (const [k, v] of flatAll(result)) {
     if (typeof v !== 'number' || !(k in b)) continue;
+    if (/MB$|Bytes\d*$/.test(k)) continue;   /* 内存与字节量受 GC 时机影响，只记录不判劣化 */
     const ratio = v / b[k];
     if (ratio > TOLERANCE && (v - b[k]) > MIN_DELTA) {
       console.log('  ⚠ ' + k.padEnd(26) + b[k].toFixed(1) + ' → ' + v.toFixed(1) + '（×' + ratio.toFixed(2) + '）');

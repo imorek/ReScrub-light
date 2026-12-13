@@ -158,7 +158,7 @@ function doFill(p, opt) {
       for (let c = ns.c1; c <= ns.c2; c++) {
         const src = getCell(ns.r1 + ((r - ns.r1) % span), c);
         const t = ensureCell(r, c);
-        if (src) { t.v = src.v; t.f = src.f ? src.f.replace(/([A-Z]+)([0-9]+)/g, mk => shiftRef(mk, r - ns.r1 - ((r - ns.r1) % span))) : ''; t.s = src.s ? Object.assign({}, src.s) : null; if (t.f) computeCell(r, c); }
+        if (src) { t.v = src.v; t.f = src.f ? src.f.replace(/([A-Z]+)([0-9]+)/g, mk => shiftRef(mk, r - ns.r1 - ((r - ns.r1) % span))) : ''; t.s = internStyle(src.s); if (t.f) computeCell(r, c); }
         else if (hasCell(r, c)) { t.v = ''; t.f = ''; }
       }
     }
@@ -166,19 +166,19 @@ function doFill(p, opt) {
     for (let r = p.r; r < ns.r1; r++) for (let c = ns.c1; c <= ns.c2; c++) {
       const src = getCell(ns.r1, c);
       const t = ensureCell(r, c);
-      if (src) { t.v = src.v; t.s = src.s ? Object.assign({}, src.s) : null; }
+      if (src) { t.v = src.v; t.s = internStyle(src.s); }
     }
   } else if (p.c > ns.c2) {
     for (let c = ns.c2 + 1; c <= p.c; c++) for (let r = ns.r1; r <= ns.r2; r++) {
       const src = getCell(r, ns.c1);
       const t = ensureCell(r, c);
-      if (src) { t.v = src.v; t.f = src.f || ''; t.s = src.s ? Object.assign({}, src.s) : null; if (t.f) computeCell(r, c); }
+      if (src) { t.v = src.v; t.f = src.f || ''; t.s = internStyle(src.s); if (t.f) computeCell(r, c); }
     }
   } else if (p.c < ns.c1) {
     for (let c = p.c; c < ns.c1; c++) for (let r = ns.r1; r <= ns.r2; r++) {
       const src = getCell(r, ns.c1);
       const t = ensureCell(r, c);
-      if (src) { t.v = src.v; t.f = src.f || ''; t.s = src.s ? Object.assign({}, src.s) : null; if (t.f) computeCell(r, c); }
+      if (src) { t.v = src.v; t.f = src.f || ''; t.s = internStyle(src.s); if (t.f) computeCell(r, c); }
     }
   }
   recalcAll();

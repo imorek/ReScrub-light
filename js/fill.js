@@ -224,8 +224,8 @@ function fillExec(ns, dir, to, mode, force, opt) {
       const t = ensureCell(d.r, d.c);
       const idx = i % task.src.length;
       const src = srcs[idx], base = task.src[idx];
-      if (mode2 === 'format') { t.s = src && src.s ? Object.assign({}, src.s) : null; return; }
-      t.s = (mode2 === 'noformat' || !src || !src.s) ? null : Object.assign({}, src.s);
+      if (mode2 === 'format') { t.s = internStyle(src && src.s ? src.s : null); return; }
+      t.s = (mode2 === 'noformat' || !src) ? null : internStyle(src.s);
       if (src && src.f) {
         t.f = fillShiftFormula(src.f, d.r - base.r, d.c - base.c);
         t.err = null; computeCell(d.r, d.c);

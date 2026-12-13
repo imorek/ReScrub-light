@@ -98,7 +98,7 @@ function numFmtApply(name) {
   const ns = normSel(); pushUndo();
   for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) {
     const ct = ensureCell(r, c);
-    ct.s = Object.assign({}, ct.s || {}, { fmt: name });
+    ct.s = internStyle(Object.assign({}, ct.s || {}, { fmt: name }));
   }
   renderGrid(); toast('数字格式：' + name);
 }
@@ -118,7 +118,7 @@ function mergeSelection(center) {
   if (center) for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) {
     if (r !== ns.r1 || c !== ns.c1) { delete CS().cells[r + '_' + c]; markDirtyKey(CS().name, r + '_' + c); }
   }
-  if (center) ensureCell(ns.r1, ns.c1).s = Object.assign({}, ensureCell(ns.r1, ns.c1).s || {}, { al: 'center', va: 'middle' });
+  if (center) ensureCell(ns.r1, ns.c1).s = internStyle(Object.assign({}, ensureCell(ns.r1, ns.c1).s || {}, { al: 'center', va: 'middle' }));
   renderGrid(); toast('已合并单元格');
 }
 function unmergeSelection() {

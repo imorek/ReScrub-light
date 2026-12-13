@@ -95,23 +95,23 @@ function renderGrid() {
       if (m && (m.r1 !== r || m.c1 !== c)) continue;
       const w = m ? (s._cx[m.c2] + cw(m.c2) - s._cx[m.c1]) : cw(c);
       const h = m ? (s._ry[m.r2] + rh(m.r2) - s._ry[m.r1]) : rh(r);
-      const ct = s.cells[r + '_' + c];
-      const st = ct && ct.s ? ct.s : null;
-      const raw = ct ? ct.v : '';
-      const disp = ct && ct.err ? ct.err : fmtValue(raw, st);
+      const st = s._store.readS(r, c);
+      const raw = s._store.readV(r, c);
+      const cerr = s._store.readErr(r, c);
+      const disp = cerr ? cerr : fmtValue(raw, st);
       const isNum = disp !== '' && /^-?[\d￥%,.:]/.test(disp) && typeof raw !== 'object';
       let cls = 'cell' + (isNum ? ' num' : '');
       if (st && st.al === 'center') cls += ' ctr';
       if (st && st.al === 'right') cls += ' num';
       if (st && st.al === 'left') cls = 'cell';
-      if (ct && ct.err) cls += ' err';
+      if (cerr) cls += ' err';
       const align = st && st.al ? ' style="' + 'justify-content:' + (st.al === 'center' ? 'center' : st.al === 'right' ? 'flex-end' : 'flex-start') + ';' + cellCSS(st) + '"'
         : (st ? ' style="' + cellCSS(st) + '"' : '');
       ht += '<div class="' + cls + '" data-rc="' + r + '_' + c + '" style="left:' + s._cx[c] + 'px;top:' + s._ry[r] + 'px;width:' +
         w + 'px;height:' + h + 'px;' + (st ? cellCSS(st) : '') + (st && st.al ? 'justify-content:' + (st.al === 'center' ? 'center' : st.al === 'right' ? 'flex-end' : 'flex-start') + ';' : '') +
         (!s.gridlines ? 'border-color:transparent;' : '') + '">' +
         '<span class="txt">' + (disp === '' ? '' : esc(disp)) + '</span>' +
-        (ct && ct.cmt ? '<span class="cmt-dot"></span>' : '') + '</div>';
+        (s._store.readCmt(r, c) ? '<span class="cmt-dot"></span>' : '') + '</div>';
     }
   }
   /* 单元格写入独立的 #gridLayer 图层：这样重绘不会波及同层的编辑框 editbox 与选区覆盖层，
@@ -186,21 +186,21 @@ function renderSelection() {
 }
 /* 状态栏统计 */
 function colValues(ns) {
-  const out = [], cs = CS().cells;
+  const out = [], sto = CS()._store;
   for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) {
-    const ct = cs[r + '_' + c];
-    if (!ct || ct.v === '') continue;
-    const num = typeof ct.v === 'number' ? ct.v : (String(ct.v).trim() !== '' && !isNaN(Number(ct.v)) ? Number(ct.v) : null);
+    const v = sto.readV(r, c);
+    if (v === '' || v === null || v === undefined) continue;
+    const num = typeof v === 'number' ? v : (String(v).trim() !== '' && !isNaN(Number(v)) ? Number(v) : null);
     if (num != null) out.push(num);
   }
   return out;
 }
 function colTexts(ns) {
   let n = 0;
-  const cs = CS().cells;
+  const sto = CS()._store;
   for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) {
-    const ct = cs[r + '_' + c];
-    if (ct && ct.v !== '') n++;
+    const v = sto.readV(r, c);
+    if (v !== '' && v !== null && v !== undefined) n++;
   }
   return n;
 }

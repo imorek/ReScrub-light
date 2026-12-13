@@ -29,14 +29,34 @@ let baseStruct = null;              /* 增量基线：Map<工作表名\u0001单�
 let baseSheets = '';                /* 基线时的工作表名单，用于识别「增删 / 改名工作表」这类结构变更 */
 
 /* 整簿 JSON 快照：保留给低频、且需要「整簿字符串」的场景（填充回退、流程复现起点、记录器 pre）。 */
+/* 整簿快照：cells 由存储显式导出为纯对象（不依赖 Proxy 的 ownKeys / 属性访问），
+   这样序列化既不会物化活对象，键序也稳定可复现。 */
 function snapshot() {
-  if (typeof ensureBlockWorkbook === 'function') ensureBlockWorkbook();
-  return JSON.stringify({ sheets: sheets, cur: curSheet }, function (k, v) { return (k && k.charAt(0) === '_') ? undefined : v; });
+  const arr = [];
+  for (let i = 0; i < sheets.length; i++) {
+    const sh = sheets[i], o = {};
+    for (const k in sh) if (k !== 'cells' && k.charAt(0) !== '_') o[k] = sh[k];
+    o.cells = sh._store.toPlain();
+    arr.push(o);
+  }
+  return JSON.stringify({ sheets: arr, cur: curSheet });
 }
 /* 整簿字符串恢复（外部低频调用）。注意：恢复后差分基线作废，下一次 pushUndo 会自动重建。 */
 function restore(str) {
-  const o = JSON.parse(str);
-  sheets = o.sheets; curSheet = o.cur;
+  const o = JSON.parse(str), arr = [];
+  for (let i = 0; i < o.sheets.length; i++) {
+    const raw = o.sheets[i], cs = raw.cells || {};
+    const sh = mkSheet(raw.name);
+    for (const k in raw) if (k !== 'cells' && k.charAt(0) !== '_') sh[k] = raw[k];
+    for (const k in cs) {
+      const u = k.indexOf('_');
+      if (u < 0) continue;
+      sh._store.putObj(+k.slice(0, u), +k.slice(u + 1), cs[k]);
+    }
+    sh._store.compact();   /* 导入只走缓冲区，把临时活对象交还紧凑存储 */
+    arr.push(sh);
+  }
+  sheets = arr; curSheet = o.cur;
   baseStruct = null; baseSheets = ''; dirtyKeys = null;
   if (typeof invalidateGraph === 'function') invalidateGraph();
   layout(); renderGrid(); renderSheetTabs(); updateUndoBtns();
@@ -54,13 +74,17 @@ function metaStr() {
 /* 元数据恢复：沿用同名工作表已有的 cells 对象（未改动格子由此保留），结构按快照重建 */
 function restoreMeta(str) {
   const o = JSON.parse(str);
-  const keep = {};
-  for (let i = 0; i < sheets.length; i++) { const nm = sheets[i].name; if (!(nm in keep)) keep[nm] = sheets[i].cells; }
+  const keep = {}, keepStore = {};
+  for (let i = 0; i < sheets.length; i++) {
+    const nm = sheets[i].name;
+    if (!(nm in keep)) { keep[nm] = sheets[i].cells; keepStore[nm] = sheets[i]._store; }
+  }
   const ns = [];
   for (let i = 0; i < o.sheets.length; i++) {
     const src = o.sheets[i], s = {};
     for (const k in src) s[k] = src[k];
-    s.cells = keep[src.name] || {};
+    if (keep[src.name]) { s.cells = keep[src.name]; s._store = keepStore[src.name]; }
+    else { const st = new SheetStore(MAXR, MAXC); s._store = st; s.cells = makeCellsView(st); }
     ns.push(s);
   }
   sheets = ns; curSheet = o.cur;
@@ -78,7 +102,7 @@ function settleTop() {
   const keys = dirtyKeys;
   dirtyKeys = null;                                           /* 先关记录，结算过程中的读取不再入集 */
   const byName = {};
-  for (let i = 0; i < sheets.length; i++) byName[sheets[i].name] = sheets[i].cells;
+  for (let i = 0; i < sheets.length; i++) byName[sheets[i].name] = sheets[i];
   if (baseStruct === null || keys === null) {
     /* 基线已丢（只会在外部 restore 之后出现）：无从得知「操作前」，该层降级为不可回退 */
     L.ops = []; L.mode = 'diff'; L.degraded = true;
@@ -169,7 +193,7 @@ function selSnapshot() {
     const row = [];
     for (let c = ns.c1; c <= ns.c2; c++) {
       const ct = getCell(r, c);
-      row.push(ct ? { v: ct.v, f: ct.f, s: ct.s ? Object.assign({}, ct.s) : null } : null);
+      row.push(ct ? { v: ct.v, f: ct.f, s: internStyle(ct.s) } : null);
     }
     rows.push(row);
   }

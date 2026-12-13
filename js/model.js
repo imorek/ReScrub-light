@@ -10,42 +10,366 @@
  *   - colName(c) / colIndex(name) / refOf(r,c) 列名与单元格地址互转
  *   - normSel() 规范化选区；mergeAt(r,c) 查找包含某格合并区域
  * 依赖：无（纯数据层，可被渲染层与公式层共用）
+ *
+ * P3-S2 存储层：单元格不再一格一个 JS 对象（"行_列" 字符串键 + 稀疏对象表，
+ *   实测 30 万行 × 4 列约 174 MB 堆），改由 SheetStore 以「按列分块 + 类型化数组 +
+ *   字符串去重表 + 样式池 id」紧凑存放；对外仍由 makeCellsView() 的 Proxy 暴露
+ *   原来的对象访问语义（cells["r_c"] 读 / 写 / delete、Object.keys、for..in），
+ *   22 个模块的调用点因此不需要整体改写。少数热路径（公式求值、视口渲染、差分结算）
+ *   改走 store 的直读 / 直写 API，避免为整表物化出几十万个临时对象。
+ *   外部契约（cells 的值形状 { v, f, s, cmt, err, link }）与快照 JSON 完全不变。
  * =========================================================================== */
 const MAXR = 500, MAXC = 100, ROW_H = 22, COL_W = 72, HEAD_W = 46, HEAD_H = 23;
 let viewScale = 1;
 let sheets = [], curSheet = 0;
+/* =======================================================================
+   样式池（P3-S2.1）
+   -----------------------------------------------------------------------
+   单元格样式对象原先「一格一份」：30 万格同款格式就是 30 万个内容相同的对象（实测约 73 MB）。
+   internStyle() 把内容相同的样式归并成同一个「已冻结」对象，写路径一律先复制再 intern。
+   于是同款样式只存一份、差分比较可直接用引用相等（a.s === b.s 命中）、快照里也不再重复。
+   冻结是为了让「漏网的原地写」立刻暴露，而不是悄悄污染所有共享该样式的格子；
+   确需改样式时用 cloneStyle() 复制一份再 internStyle()，不要原地改。
+   ======================================================================= */
+const STYLE_POOL = new Map();   /* 规范键 → 样式 id */
+const STYLE_BY_ID = [null];     /* 样式 id → 冻结样式对象（0 号保留给「无样式」） */
+function styleKeyOf(s) {
+  const ks = Object.keys(s).sort();
+  let out = '';
+  for (let i = 0; i < ks.length; i++) out += ks[i] + '\u0002' + String(s[ks[i]]) + '\u0003';
+  return out;
+}
+function styleIdOf(s) {
+  if (!s) return 0;
+  const k = styleKeyOf(s);
+  let id = STYLE_POOL.get(k);
+  if (id === undefined) { id = STYLE_BY_ID.length; STYLE_BY_ID.push(Object.freeze(Object.assign({}, s))); STYLE_POOL.set(k, id); }
+  return id;
+}
+function styleAtId(id) { return id > 0 ? STYLE_BY_ID[id] : null; }
+function internStyle(s) { return s ? styleAtId(styleIdOf(s)) : null; }
+/* 复制一份可改的样式（写路径用：先 cloneStyle 再改再 internStyle） */
+function cloneStyle(s) { return s ? Object.assign({}, s) : null; }
+
+/* =======================================================================
+   分块列式类型化存储（P3-S2.2）
+   -----------------------------------------------------------------------
+   每列按 1000 行一块；块内用定长类型化数组存值，字符串（文本 / 公式 / 批注 / 错误 /
+   链接）统一进列级去重表，样式存全局池 id。数值走 Float64Array 直存，文本走 Int32Array
+   指向字符串表。空块 / 空字段数组惰性分配，因此稀疏表不会为没数据的列付出代价。
+   对外仍通过 cells 的对象语义读写；store 自己只在「直读 / 直写 / 遍历」时被直接调用。
+   ----------------------------------------------------------------------- */
+const STORE_BLK = 1000;                 /* 分块粒度：1000 行一块 */
+function StoreBlock(n) {
+  this.n = n;
+  this.tag = new Uint8Array(n);         /* 0 空 1 数值 2 文本 */
+  this.num = new Float64Array(n);       /* tag=1 的数值 */
+  this.vstr = new Int32Array(n);        /* tag=2 的字符串表下标，-1 无 */
+  for (let i = 0; i < n; i++) this.vstr[i] = -1;
+  this.f = null; this.s = null; this.cmt = null; this.err = null; this.link = null;  /* 惰性分配 */
+}
+/* 块内某位是否承载数据（值 / 公式 / 样式 / 批注 / 错误 / 链接 任一非空） */
+function blkOcc(b, i) {
+  return b.tag[i] !== 0 ||
+    (b.f !== null && b.f[i] >= 0) || (b.s !== null && b.s[i] > 0) ||
+    (b.cmt !== null && b.cmt[i] >= 0) || (b.err !== null && b.err[i] >= 0) ||
+    (b.link !== null && b.link[i] >= 0);
+}
+function SheetStore(maxr, maxc) {
+  this.maxr = maxr; this.maxc = maxc;
+  this.nblk = Math.ceil(maxr / STORE_BLK);
+  this.cols = [];
+  for (let c = 0; c < maxc; c++) this.cols.push(new Array(this.nblk).fill(null));
+  this.strTab = [];                     /* 列级字符串去重表 */
+  this.strMap = new Map();
+  this.live = new Map();                /* idx → 活对象（交互 / 命令路径的权威副本） */
+  this.win = new Map();                 /* idx → 求值窗口状态（S3 的 _win/_done 迁到这里） */
+}
+SheetStore.prototype.blk = function (c, b, create) {
+  let x = this.cols[c][b];
+  if (!x && create) { x = new StoreBlock(Math.min(STORE_BLK, this.maxr - b * STORE_BLK)); this.cols[c][b] = x; }
+  return x;
+};
+SheetStore.prototype.addStr = function (s) {
+  let id = this.strMap.get(s);
+  if (id === undefined) { id = this.strTab.length; this.strTab.push(s); this.strMap.set(s, id); }
+  return id;
+};
+/* 把 "行_列" 键解析成 idx（越界返回 -1）。热路径不走这里。 */
+SheetStore.prototype.keyToIdx = function (k) {
+  const u = k.indexOf('_');
+  if (u < 0) return -1;
+  const r = +k.slice(0, u), c = +k.slice(u + 1);
+  if (!(r >= 0 && r < this.maxr && c >= 0 && c < this.maxc)) return -1;
+  return r * this.maxc + c;
+};
+/* 该格是否「存在」（活对象或缓冲区任一非空字段） */
+SheetStore.prototype.exists = function (idx) {
+  if (this.live.has(idx)) return true;
+  const r = (idx / this.maxc) | 0, c = idx - r * this.maxc;
+  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  return !!blk && blkOcc(blk, r - b * STORE_BLK);
+};
+SheetStore.prototype.existsRC = function (r, c) { return this.exists(r * this.maxc + c); };
+/* 解包缓冲区某位为普通单元格对象（可传入复用对象，避免遍历时大量临时分配） */
+SheetStore.prototype.unpackInto = function (blk, i, o) {
+  o.v = ''; o.f = ''; o.s = null; o.cmt = ''; o.err = null; o.link = '';
+  if (blk.tag[i] === 1) o.v = blk.num[i];
+  else if (blk.tag[i] === 2) o.v = this.strTab[blk.vstr[i]];
+  if (blk.f !== null && blk.f[i] >= 0) o.f = this.strTab[blk.f[i]];
+  if (blk.s !== null && blk.s[i] > 0) o.s = styleAtId(blk.s[i]);
+  if (blk.cmt !== null && blk.cmt[i] >= 0) o.cmt = this.strTab[blk.cmt[i]];
+  if (blk.err !== null && blk.err[i] >= 0) o.err = this.strTab[blk.err[i]];
+  if (blk.link !== null && blk.link[i] >= 0) o.link = this.strTab[blk.link[i]];
+  return o;
+};
+SheetStore.prototype.unpack = function (blk, i) {
+  return this.unpackInto(blk, i, { v: '', f: '', s: null, cmt: '', err: null, link: '' });
+};
+/* 取活对象（不存在则按缓冲区解包一份并登记）；ensureCell 用这个「保证存在」 */
+SheetStore.prototype.obj = function (idx) {
+  let o = this.live.get(idx);
+  if (o !== undefined) return o;
+  const r = (idx / this.maxc) | 0, c = idx - r * this.maxc;
+  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  o = blk ? this.unpack(blk, r - b * STORE_BLK) : { v: '', f: '', s: null, cmt: '', err: null, link: '' };
+  this.live.set(idx, o);
+  return o;
+};
+SheetStore.prototype.objRC = function (r, c) { return this.obj(r * this.maxc + c); };
+/* 删除某格（活对象与缓冲区一起清） */
+SheetStore.prototype.remove = function (idx) {
+  this.live.delete(idx);
+  this.win.delete(idx);
+  const r = (idx / this.maxc) | 0, c = idx - r * this.maxc;
+  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  if (!blk) return;
+  const i = r - b * STORE_BLK;
+  blk.tag[i] = 0; blk.num[i] = 0; blk.vstr[i] = -1;
+  if (blk.f) blk.f[i] = -1; if (blk.s) blk.s[i] = 0;
+  if (blk.cmt) blk.cmt[i] = -1; if (blk.err) blk.err[i] = -1; if (blk.link) blk.link[i] = -1;
+};
+SheetStore.prototype.removeRC = function (r, c) { this.remove(r * this.maxc + c); };
+/* 整体写入一个普通单元格对象（cells[k] = obj 的落地） */
+SheetStore.prototype.putObj = function (r, c, o) {
+  const idx = r * this.maxc + c;
+  if (o === null || o === undefined) { this.remove(idx); return; }
+  const b = (r / STORE_BLK) | 0, blk = this.blk(c, b, true), i = r - b * STORE_BLK;
+  const v = o.v;
+  if (v === '' || v === null || v === undefined) { blk.tag[i] = 0; blk.num[i] = 0; blk.vstr[i] = -1; }
+  else if (typeof v === 'number') { blk.tag[i] = 1; blk.num[i] = v; blk.vstr[i] = -1; }
+  else { blk.tag[i] = 2; blk.vstr[i] = this.addStr(v); blk.num[i] = 0; }
+  if (o.f) { if (!blk.f) blk.f = new Int32Array(blk.n).fill(-1); blk.f[i] = this.addStr(o.f); }
+  else if (blk.f) blk.f[i] = -1;
+  if (o.s) { if (!blk.s) blk.s = new Int32Array(blk.n); blk.s[i] = styleIdOf(o.s); }
+  else if (blk.s) blk.s[i] = 0;
+  if (o.cmt) { if (!blk.cmt) blk.cmt = new Int32Array(blk.n).fill(-1); blk.cmt[i] = this.addStr(o.cmt); }
+  else if (blk.cmt) blk.cmt[i] = -1;
+  if (o.err) { if (!blk.err) blk.err = new Int32Array(blk.n).fill(-1); blk.err[i] = this.addStr(o.err); }
+  else if (blk.err) blk.err[i] = -1;
+  if (o.link) { if (!blk.link) blk.link = new Int32Array(blk.n).fill(-1); blk.link[i] = this.addStr(o.link); }
+  else if (blk.link) blk.link[i] = -1;
+  this.live.set(idx, o);
+};
+/* 遍历所有非空格：cb(r, c, obj)；先活对象、后缓冲区，避免重复。 */
+SheetStore.prototype.each = function (cb) {
+  const seen = new Set();
+  this.live.forEach(function (o, idx) {
+    seen.add(idx);
+    cb((idx / this.maxc) | 0, idx - ((idx / this.maxc) | 0) * this.maxc, o);
+  }, this);
+  for (let c = 0; c < this.maxc; c++) {
+    const col = this.cols[c];
+    for (let b = 0; b < this.nblk; b++) {
+      const blk = col[b];
+      if (!blk) continue;
+      const base = b * STORE_BLK, n = blk.n;
+      for (let i = 0; i < n; i++) {
+        if (!blkOcc(blk, i)) continue;
+        const r = base + i, idx = r * this.maxc + c;
+        if (seen.has(idx)) continue;
+        cb(r, c, this.unpack(blk, i));
+      }
+    }
+  }
+};
+/* 所有非空格的 "行_列" 键（供 Object.keys / for..in）。
+   顺序固定按 (行, 列) 升序：内部既有活对象、又有分块缓冲，遍历顺序天然与当初写入顺序不同，
+   若不排序，两次快照（snapshot → restore → snapshot）会因键序不同而序列化出不同字符串。 */
+SheetStore.prototype.keys = function () {
+  const maxc = this.maxc, arr = [];
+  this.each(function (r, c) { arr.push(r * maxc + c); });
+  arr.sort(function (a, b) { return a - b; });
+  const out = new Array(arr.length);
+  for (let i = 0; i < arr.length; i++) { const v = arr[i], r = (v / maxc) | 0; out[i] = r + '_' + (v - r * maxc); }
+  return out;
+};
+/* 导出为纯对象（快照用）：不物化活对象，避免整簿序列化时弹出几十万个临时对象 */
+SheetStore.prototype.toPlain = function () {
+  const ks = this.keys(), o = {};
+  for (let i = 0; i < ks.length; i++) {
+    const k = ks[i], u = k.indexOf('_'), r = +k.slice(0, u), c = +k.slice(u + 1);
+    o[k] = { v: this.readV(r, c), f: this.readF(r, c), s: this.readS(r, c), cmt: this.readCmt(r, c), err: this.readErr(r, c), link: this.readLink(r, c) };
+  }
+  return o;
+};
+/* 差分结算用：读取某格的「结构」（不存在返回 null），样式取池内冻结对象 */
+SheetStore.prototype.readStruct = function (r, c) {
+  const idx = r * this.maxc + c, o = this.live.get(idx);
+  if (o !== undefined) {
+    const empty = (o.v === '' || o.v === null || o.v === undefined) && !o.f && !o.s && !o.cmt && !o.err && !o.link;
+    return empty ? null : cellStruct(o);
+  }
+  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  if (!blk) return null;
+  const i = r - b * STORE_BLK;
+  if (!blkOcc(blk, i)) return null;
+  return cellStruct(this.unpack(blk, i));
+};
+/* 直读：值（live 优先，其后是数值/文本缓冲区） */
+SheetStore.prototype.readV = function (r, c) {
+  const idx = r * this.maxc + c;
+  if (this.live.size) { const o = this.live.get(idx); if (o !== undefined) return o.v; }
+  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  if (!blk) return '';
+  const i = r - b * STORE_BLK;
+  if (blk.tag[i] === 1) return blk.num[i];
+  if (blk.tag[i] === 2) return this.strTab[blk.vstr[i]];
+  return '';
+};
+SheetStore.prototype.readF = function (r, c) {
+  const idx = r * this.maxc + c;
+  if (this.live.size) { const o = this.live.get(idx); if (o !== undefined) return o.f; }
+  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  if (!blk || blk.f === null) return '';
+  const v = blk.f[r - b * STORE_BLK];
+  return v >= 0 ? this.strTab[v] : '';
+};
+SheetStore.prototype.readErr = function (r, c) {
+  const idx = r * this.maxc + c;
+  if (this.live.size) { const o = this.live.get(idx); if (o !== undefined) return o.err; }
+  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  if (!blk || blk.err === null) return null;
+  const v = blk.err[r - b * STORE_BLK];
+  return v >= 0 ? this.strTab[v] : null;
+};
+SheetStore.prototype.readS = function (r, c) {
+  const idx = r * this.maxc + c;
+  if (this.live.size) { const o = this.live.get(idx); if (o !== undefined) return o.s; }
+  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  if (!blk || blk.s === null) return null;
+  return styleAtId(blk.s[r - b * STORE_BLK]);
+};
+SheetStore.prototype.readCmt = function (r, c) {
+  const idx = r * this.maxc + c;
+  if (this.live.size) { const o = this.live.get(idx); if (o !== undefined) return o.cmt; }
+  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  if (!blk || blk.cmt === null) return '';
+  const v = blk.cmt[r - b * STORE_BLK];
+  return v >= 0 ? this.strTab[v] : '';
+};
+SheetStore.prototype.readLink = function (r, c) {
+  const idx = r * this.maxc + c;
+  if (this.live.size) { const o = this.live.get(idx); if (o !== undefined) return o.link; }
+  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  if (!blk || blk.link === null) return '';
+  const v = blk.link[r - b * STORE_BLK];
+  return v >= 0 ? this.strTab[v] : '';
+};
+/* 直写：有活对象写活对象，否则写缓冲区（求值写回 / 批量导入用，避免整表物化） */
+SheetStore.prototype.writeV = function (r, c, v) {
+  const idx = r * this.maxc + c;
+  if (this.live.size) { const o = this.live.get(idx); if (o !== undefined) { o.v = v; return; } }
+  const b = (r / STORE_BLK) | 0, blk = this.blk(c, b, true), i = r - b * STORE_BLK;
+  if (v === '' || v === null || v === undefined) { blk.tag[i] = 0; blk.num[i] = 0; blk.vstr[i] = -1; }
+  else if (typeof v === 'number') { blk.tag[i] = 1; blk.num[i] = v; blk.vstr[i] = -1; }
+  else { blk.tag[i] = 2; blk.vstr[i] = this.addStr(v); blk.num[i] = 0; }
+};
+SheetStore.prototype.writeF = function (r, c, f) {
+  const idx = r * this.maxc + c;
+  if (this.live.size) { const o = this.live.get(idx); if (o !== undefined) { o.f = f; return; } }
+  const b = (r / STORE_BLK) | 0, blk = this.blk(c, b, true), i = r - b * STORE_BLK;
+  if (f) { if (!blk.f) blk.f = new Int32Array(blk.n).fill(-1); blk.f[i] = this.addStr(f); }
+  else if (blk.f) blk.f[i] = -1;
+};
+SheetStore.prototype.writeErr = function (r, c, e) {
+  const idx = r * this.maxc + c;
+  if (this.live.size) { const o = this.live.get(idx); if (o !== undefined) { o.err = e; return; } }
+  const b = (r / STORE_BLK) | 0, blk = this.blk(c, b, true), i = r - b * STORE_BLK;
+  if (e) { if (!blk.err) blk.err = new Int32Array(blk.n).fill(-1); blk.err[i] = this.addStr(e); }
+  else if (blk.err) blk.err[i] = -1;
+};
+SheetStore.prototype.writeS = function (r, c, s) {
+  const idx = r * this.maxc + c;
+  if (this.live.size) { const o = this.live.get(idx); if (o !== undefined) { o.s = s; return; } }
+  const b = (r / STORE_BLK) | 0, blk = this.blk(c, b, true), i = r - b * STORE_BLK;
+  if (s) { if (!blk.s) blk.s = new Int32Array(blk.n); blk.s[i] = styleIdOf(s); }
+  else if (blk.s) blk.s[i] = 0;
+};
+/* 求值窗口状态（S3 的 _win/_done 搬到这里，不再污染单元格对象与快照） */
+SheetStore.prototype.winOf = function (idx) { const w = this.win.get(idx); return w ? w.w : 0; };
+SheetStore.prototype.doneOf = function (idx) { const w = this.win.get(idx); return w ? w.d : 0; };
+SheetStore.prototype.setWin = function (idx, v) { let w = this.win.get(idx); if (!w) { w = { w: 0, d: 0 }; this.win.set(idx, w); } w.w = v; };
+SheetStore.prototype.setDone = function (idx, v) { let w = this.win.get(idx); if (!w) { w = { w: 0, d: 0 }; this.win.set(idx, w); } w.d = v; };
+SheetStore.prototype.clearWin = function () { this.win.clear(); };
+/* 把活对象写回缓冲区并清空 live（把交互期物化出来的对象交还给紧凑存储） */
+SheetStore.prototype.compact = function () {
+  const self = this;
+  this.live.forEach(function (o, idx) {
+    const r = (idx / self.maxc) | 0, c = idx - r * self.maxc;
+    self.putObj(r, c, o);
+  });
+  this.live.clear();
+};
+
+/* cells 的对象视图：把「行_列」键的对象访问转发给 store，保留原语义 */
+function makeCellsView(store) {
+  const target = {};
+  return new Proxy(target, {
+    get(t, k) {
+      if (typeof k !== 'string') return t[k];
+      const idx = store.keyToIdx(k);
+      if (idx < 0) return t[k];
+      return store.exists(idx) ? store.obj(idx) : undefined;
+    },
+    set(t, k, v) {
+      if (typeof k !== 'string') { t[k] = v; return true; }
+      const idx = store.keyToIdx(k);
+      if (idx < 0) { t[k] = v; return true; }
+      const r = (idx / store.maxc) | 0;
+      store.putObj(r, idx - r * store.maxc, v);
+      return true;
+    },
+    has(t, k) {
+      if (typeof k !== 'string') return k in t;
+      const idx = store.keyToIdx(k);
+      return idx >= 0 && store.exists(idx);
+    },
+    deleteProperty(t, k) {
+      if (typeof k !== 'string') return delete t[k];
+      const idx = store.keyToIdx(k);
+      if (idx >= 0) store.remove(idx);
+      return true;
+    },
+    ownKeys(t) { return store.keys().concat(Object.keys(t)); },
+    getOwnPropertyDescriptor(t, k) {
+      if (typeof k !== 'string') return Object.getOwnPropertyDescriptor(t, k);
+      const idx = store.keyToIdx(k);
+      if (idx < 0 || !store.exists(idx)) return undefined;
+      return { value: store.obj(idx), writable: true, enumerable: true, configurable: true };
+    },
+  });
+}
+
 function mkSheet(name) {
+  const store = new SheetStore(MAXR, MAXC);
   return {
-    name: name, cells: typeof createBlockCells === 'function' ? createBlockCells() : {}, cw: {}, rh: {}, merges: [], freeze: { r: 0, c: 0 },
+    name: name, cells: makeCellsView(store), _store: store, cw: {}, rh: {}, merges: [], freeze: { r: 0, c: 0 },
     filters: {}, dv: {}, conds: [], sel: { r1: 0, c1: 0, r2: 0, c2: 0 }, active: { r: 0, c: 0 },
     gridlines: true, headingsOn: true
   };
 }
-function CS() {
-  const s = sheets[curSheet];
-  if (s && typeof ensureBlockCells === 'function') ensureBlockCells(s);
-  return s;
-}
-/* 样式池：相同 JSON 的样式只保留一个冻结对象，读取时懒池化。
-   需要原地修改的调用点必须先复制，不能用共享对象做 delete / 属性写入。 */
-const STYLE_POOL = new Map(), STYLE_OBJECTS = [];
-function styleKeyOf(st) {
-  const o = {};
-  Object.keys(st).sort().forEach(k => { o[k] = st[k]; });
-  return JSON.stringify(o);
-}
-function poolStyle(st) {
-  if (!st) return null;
-  const key = styleKeyOf(st);
-  let id = STYLE_POOL.get(key);
-  if (id === undefined) {
-    id = STYLE_OBJECTS.length;
-    STYLE_POOL.set(key, id);
-    STYLE_OBJECTS.push(Object.freeze(Object.assign({}, st)));
-  }
-  return STYLE_OBJECTS[id];
-}
-function stylePoolStats() { return { styles: STYLE_OBJECTS.length, keys: STYLE_POOL.size }; }
+function CS() { return sheets[curSheet]; }
 /* ---------------------------------------------------------------------------
    撤销差分用的脏键集合（S1）
    只在「一次操作从开始到结算」的窗口内开启：pushUndo() 开、settleTop() 关。
@@ -57,25 +381,19 @@ function stylePoolStats() { return { styles: STYLE_OBJECTS.length, keys: STYLE_P
    --------------------------------------------------------------------------- */
 let dirtyKeys = null;
 function getCell(r, c) {
-  const s = CS(), x = s.cells[r + '_' + c] || null;
-  if (x !== null && dirtyKeys !== null) dirtyKeys.add(s.name + '\u0001' + r + '_' + c);
-  if (x && x.s) x.s = poolStyle(x.s);
-  return x;
+  const s = CS(), st = s._store;
+  if (!st.existsRC(r, c)) return null;
+  if (dirtyKeys !== null) dirtyKeys.add(s.name + '\u0001' + r + '_' + c);
+  return st.objRC(r, c);
 }
 function ensureCell(r, c) {
-  const s = CS(), k = r + '_' + c;
-  let x = s.cells[k];
-  if (!x) {
-    if (typeof s.cells.$ensure === 'function') x = s.cells.$ensure(k);
-    else { x = { v: '', f: '', s: null, cmt: '' }; s.cells[k] = x; }
-  }
-  if (x.s) x.s = poolStyle(x.s);
-  if (dirtyKeys !== null) dirtyKeys.add(s.name + '\u0001' + k);
-  return x;
+  const s = CS();
+  if (dirtyKeys !== null) dirtyKeys.add(s.name + '\u0001' + r + '_' + c);
+  return s._store.objRC(r, c);
 }
 /* 给「不经 getCell / ensureCell 直接改 cells」的少数位置补记脏（删除、挪动、批量改写） */
 function markDirtyKey(sheetName, key) { if (dirtyKeys !== null) dirtyKeys.add(sheetName + '\u0001' + key); }
-function hasCell(r, c) { return !!CS().cells[r + '_' + c]; }
+function hasCell(r, c) { return CS()._store.existsRC(r, c); }
 function cw(c) { return (CS().cw[c] || COL_W) * viewScale; }
 function rh(r) { return (CS().rh[r] || ROW_H) * viewScale; }
 function sameLayoutMap(a, b) {
@@ -146,41 +464,36 @@ function mergeAt(r, c) {
   return null;
 }
 /* =======================================================================
-   差分撤销的数据层（S1 止血）
+   差分撤销的数据层（S1 止血 + S2 存储层适配）
    -----------------------------------------------------------------------
    撤销栈原先每层存一份「整簿 JSON」（实测 60.4 MB / 层，60 层最坏 3.6 GB）。
    下面这组纯函数把它拆成「只记本次操作真正改动过的格子 + 一小段工作表元数据」：
      · 单元格结构 = { v, f, s, cmt, err, link } 这 6 个可撤销字段；
-     · s 是唯一会被原地改动的对象字段（如清除超链接会 delete ct.s.col），故拍基线时深拷贝一份，
-       值为 null 时零开销；
+     · s 现为池内冻结对象（internStyle），差分比较可直接命中引用相等；
      · 键 = 工作表名 + ':' + 单元格键，因此增删工作表也能被差分正确覆盖。
    放在 model.js 而非 history.js 的原因：① 这里是纯数据层、不依赖 DOM；
    ② 规模基准 test/bench.js 可以直接加载这些函数测真实成本，不必另写一份复刻实现。
    ======================================================================= */
-/* s（样式）是唯一会在原地被改的对象字段（如「清除超链接」会 delete ct.s.col），
-   所以这里必须深拷贝一份，否则基线会被后续原地改动污染、差分漏判。s 为 null（多数格）时无开销。 */
-function cellStruct(c) { return { v: c.v, f: c.f, s: c.s ? Object.assign({}, c.s) : null, cmt: c.cmt, err: c.err, link: c.link }; }
-function copyStruct(t) { return { v: t.v, f: t.f, s: t.s ? Object.assign({}, t.s) : null, cmt: t.cmt, err: t.err, link: t.link }; }
+function cellStruct(c) { return { v: c.v, f: c.f, s: internStyle(c.s), cmt: c.cmt, err: c.err, link: c.link }; }
+function copyStruct(t) { return { v: t.v, f: t.f, s: internStyle(t.s), cmt: t.cmt, err: t.err, link: t.link }; }
 function sameStruct(a, b) {
   if (a.v !== b.v || a.f !== b.f || a.cmt !== b.cmt || a.err !== b.err || a.link !== b.link) return false;
   if (a.s === b.s) return true;
   if (!a.s || !b.s) return false;
-  return JSON.stringify(a.s) === JSON.stringify(b.s);
+  return styleKeyOf(a.s) === styleKeyOf(b.s);
 }
 /* 把所有工作表的所有非空格拍成差分基线：Map<工作表名:单元格键, 单元格结构> */
 function structOfSheets() {
-  if (typeof ensureBlockWorkbook === 'function') ensureBlockWorkbook();
   const m = new Map();
   for (let i = 0; i < sheets.length; i++) {
-    const sh = sheets[i], cs = sh.cells;
-    for (const k in cs) { const c = cs[k]; m.set(sh.name + '\u0001' + k, cellStruct(c)); }
+    const sh = sheets[i];
+    sh._store.each(function (r, c, o) { m.set(sh.name + '\u0001' + r + '_' + c, cellStruct(o)); });
   }
   return m;
 }
 /* 由「脏集 + 增量基线」算出本次操作的差分（history.js 的 settleTop 调用它）。
    keys：getCell / ensureCell 在「pushUndo 到结算」窗口内登记过的「工作表名\u0001单元格键」；
-   byName：工作表名 → cells 对象。顺带把基线更新到本次操作之后，供下一次结算使用。
-   放在 model.js 是为了让规模基准能直接测真实实现（见 test/bench.js 第 7 节）。 */
+   byName：工作表名 → 工作表对象或 cells 视图。顺带把基线更新到本次操作之后，供下一次结算使用。 */
 function opsFromDirty(base, keys, byName) {
   const ops = [];
   keys.forEach(function (k) {
@@ -188,18 +501,20 @@ function opsFromDirty(base, keys, byName) {
     const nm = k.slice(0, cut), key = k.slice(cut + 1);
     const before = base.get(k) || null;
     const sc = byName[nm];
-    const cell = (sc && sc[key]) || null;
-    const after = cell ? cellStruct(cell) : null;
+    let after = null;
+    if (sc) {
+      if (sc._store) after = sc._store.readStruct(+key.slice(0, key.indexOf('_')), +key.slice(key.indexOf('_') + 1));
+      else { const cell = sc[key]; after = cell ? cellStruct(cell) : null; }
+    }
     if (before === null && after === null) return;
     if (before !== null && after !== null && sameStruct(before, after)) return;
     ops.push({ k: k, before: before ? copyStruct(before) : null, after: after ? copyStruct(after) : null });
-    if (after !== null) base.set(k, cellStruct(cell)); else base.delete(k);
+    if (after !== null) base.set(k, cellStruct(after)); else base.delete(k);
   });
   return ops;
 }
 /* 按差分撤销（dir=-1，取 before）或重做（dir=1，取 after）：撤销与重做共用一条实现 */
 function applyCellOps(ops, dir) {
-  if (typeof ensureBlockWorkbook === 'function') ensureBlockWorkbook();
   for (let i = 0; i < ops.length; i++) {
     const op = ops[i], cut = op.k.indexOf('\u0001');
     const nm = op.k.slice(0, cut), key = op.k.slice(cut + 1);
@@ -207,8 +522,11 @@ function applyCellOps(ops, dir) {
     for (let j = 0; j < sheets.length; j++) {
       const sh = sheets[j];
       if (sh.name !== nm) continue;
-      if (t === null) delete sh.cells[key];
-      else sh.cells[key] = copyStruct(t);
+      if (t === null) sh._store.remove(sh._store.keyToIdx(key));
+      else {
+        const u = key.indexOf('_');
+        sh._store.putObj(+key.slice(0, u), +key.slice(u + 1), copyStruct(t));
+      }
       break;
     }
   }

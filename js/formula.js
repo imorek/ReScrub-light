@@ -337,27 +337,27 @@ function closureOf(startKeys, dep) {
 /* 求值单个公式格并重建其入边。被引用到、且属于本窗口待算范围的公式格会由 cellValue
    就地递归（深度优先天然保证依赖先算），因此不需要显式拓扑排序；环上的格由 cellValue
    统一返回 0（沿用「不死循环」语义）。同一窗口内每格只求值一次。 */
-function evalWindow(key, cells) {
-  const ct = cells[key];
-  if (!ct || !ct.f || ct._win === recalcWin) return;
-  ct._win = recalcWin;
-  let src = String(ct.f).trim();
+function evalWindow(key, st) {
+  const p = splitCellKey(key), idx = p.r * st.maxc + p.c;
+  const fml = st.readF(p.r, p.c);
+  if (!fml || st.winOf(idx) === recalcWin) return;
+  st.setWin(idx, recalcWin);
+  let src = String(fml).trim();
   if (src.charAt(0) === '=') src = src.slice(1);
   const toks = tokenize(src);
-  const p = splitCellKey(key);
   const outer = curRefs, refs = [];
   curRefs = refs;
   try {
-    ct.v = evalFormula(src, [key], { r: p.r, c: p.c }, toks); ct.err = null;
-  } catch (e) { ct.v = ''; ct.err = e.fnErr || '#ERROR!'; }
+    st.writeV(p.r, p.c, evalFormula(src, [key], { r: p.r, c: p.c }, toks)); st.writeErr(p.r, p.c, null);
+  } catch (e) { st.writeV(p.r, p.c, ''); st.writeErr(p.r, p.c, e.fnErr || '#ERROR!'); }
   curRefs = outer;
-  ct._done = recalcWin;
+  st.setDone(idx, recalcWin);
   /* 重算写回的是真实发生变化的格子，必须补记脏键，否则撤销看不到下游的连带变化。
      易失函数单独登记，任何后续编辑都使其缓存失效，不能因依赖图为空而停在旧日期。 */
   if (buildingSheet) {
     markDirtyKey(buildingSheet.name, key);
     setCellRefs(key, refs, buildingSheet._ref, buildingSheet._dep);
-    if (/(^|[^A-Za-z_])(TODAY|NOW)\s*\(/i.test(ct.f)) buildingSheet._volatile.add(key);
+    if (/(^|[^A-Za-z_])(TODAY|NOW)\s*\(/i.test(fml)) buildingSheet._volatile.add(key);
     else buildingSheet._volatile.delete(key);
   }
 }
@@ -374,51 +374,45 @@ function recalcFrom(startKeys) {
   recalcWin++;
   pendingSet = set;                 /* 本窗口只重算这个闭包；窗口外引用直接读缓存 */
   buildingSheet = s;
-  const cells = s.cells;
-  set.forEach(function (k) { evalWindow(k, cells); });
+  const st = s._store;
+  set.forEach(function (k) { evalWindow(k, st); });
   buildingSheet = null;
   pendingSet = null;
   if (s._hasCycle) recalcAllLegacy();
 }
 function cellValue(r, c, stack) {
   if (r < 0 || c < 0 || r >= MAXR || c >= MAXC) return 0;
-  /* 直读 cells、不经 getCell：求值会扫过大量被引用格，若登记进脏集会让差分范围失控 */
+  /* 直读存储、不经 getCell：求值会扫过大量被引用格，若登记进脏集会让差分范围失控；
+     若再走 cells 的对象视图，还会为整表物化出几十万个临时对象，失去 S2 的存储收益。 */
   const key = r + '_' + c;
-  const sh = buildingSheet || CS();
-  if (curRefs !== null) curRefs.push(key);  /* 普通值也先要登记依赖，不能只返回值 */
-  /* 普通值无需物化单元格对象；只有公式格才进入依赖窗口与缓存包装。 */
-  if (sh.cells.$formula && !sh.cells.$formula(key)) return sh.cells.$value(key);
-  let ct = typeof readCellFast === 'function' ? readCellFast(sh, key) : sh.cells[key];
+  const sh = buildingSheet || CS(), st = sh._store;
+  const idx = r * st.maxc + c;
+  const fml = st.readF(r, c);
   if (legacyMode) {
-    if (!ct) return '';
-    if (ct.f) {
+    if (!fml && !st.existsRC(r, c)) return '';
+    if (fml) {
       const legacyKey = r + ',' + c;
       if ((stack || []).indexOf(legacyKey) >= 0) return 0;
-      return evalFormula(ct.f, (stack || []).concat(legacyKey), { r: r, c: c });
+      return evalFormula(fml, (stack || []).concat(legacyKey), { r: r, c: c });
     }
-    return ct.v;
+    return st.readV(r, c);
   }
   if (curRefs !== null) {
+    curRefs.push(key);   /* 顺带收集引用 → 建图 */
     /* 窗口内、且属于待算范围的公式格若尚未求值，就地递归（深度优先保证依赖先算） */
-    if (ct && ct.f && ct._win !== recalcWin && (pendingSet === null || pendingSet.has(key))) {
-      evalWindow(key, sh.cells);
-      /* $read 是普通快照：上游递归写回后必须重读，不能继续使用旧值。 */
-      ct = typeof readCellFast === 'function' ? readCellFast(sh, key) : sh.cells[key];
-    }
+    if (fml && st.winOf(idx) !== recalcWin && (pendingSet === null || pendingSet.has(key))) evalWindow(key, st);
   }
-  if (!ct) return '';
-  if (ct.f) {
-    /* 引用到正在求值、尚未算完的格 → 处于环上，统一返回 0（不死循环）；
-       否则直读缓存值；缓存错误通过 throw 沿原异常通道传播，
-       #ERROR! 属语法错误、不会被 IFERROR 捕获。 */
-    if (ct._win === recalcWin && ct._done !== recalcWin) {
-      if (buildingSheet) buildingSheet._hasCycle = true;
-      return 0;
-    }
-    if (ct.err) { const e = new Error(ct.err); e.fnErr = ct.err; if (ct.err === '#ERROR!') e.syntaxErr = true; throw e; }
-    return ct.v;
+  if (!fml) return st.existsRC(r, c) ? st.readV(r, c) : '';
+  /* 引用到正在求值、尚未算完的格 → 处于环上，统一返回 0（不死循环）；
+     否则直读缓存值；缓存错误通过 throw 沿原异常通道传播，
+     #ERROR! 属语法错误、不会被 IFERROR 捕获。 */
+  if (st.winOf(idx) === recalcWin && st.doneOf(idx) !== recalcWin) {
+    if (buildingSheet) buildingSheet._hasCycle = true;
+    return 0;
   }
-  return ct.v;
+  const err = st.readErr(r, c);
+  if (err) { const e = new Error(err); e.fnErr = err; if (err === '#ERROR!') e.syntaxErr = true; throw e; }
+  return st.readV(r, c);
 }
 function evalFormula(text, stack, at, preToks) {
   let src = String(text).trim();
@@ -563,25 +557,27 @@ function computeCell(r, c) {
 /* 显式全量重算：重建整张表的依赖图，再按依赖深度优先一遍求值（替代原固定 4 轮全表扫）。
    仍只处理当前工作表，与原实现一致；每格只做一次词法分析，引用由求值顺带收集。 */
 function recalcGraphAll() {
-  const s = CS(), cells = s.cells;
+  const s = CS(), st = s._store;
   s._ref = new Map(); s._dep = new Map(); s._volatile = new Set(); s._hasCycle = false;
   recalcWin++;
   pendingSet = null;                /* 全量：窗口内所有公式格都要算 */
   buildingSheet = s;
-  for (const k in cells) { if (cells[k].f) evalWindow(k, cells); }
+  st.win.clear();                   /* 全量重算前清空窗口状态，顺带回收上一轮的格子临时态 */
+  st.each(function (r, c, o) { if (o.f) evalWindow(r + '_' + c, st); });
   buildingSheet = null;
 }
 /* 循环依赖统一回退到旧版 4 轮递归求值，避免 DFS 入口顺序改变既有循环结果。
    仅检测到回边时走这里；普通 DAG 始终使用上面的单遍缓存路径。 */
 function recalcAllLegacy() {
-  const s = CS(), keys = Object.keys(s.cells).filter(k => s.cells[k].f || s.cells[k].err);
+  const s = CS(), st = s._store, keys = [];
+  st.each(function (r, c, o) { if (o.f || o.err) keys.push(r + '_' + c); });
   legacyMode = true;
   try {
     for (let i = 0; i < 4; i++) keys.forEach(k => {
-      const p = k.split('_'), r = +p[0], c = +p[1], ct = s.cells[k];
-      if (!ct || !ct.f) return;
-      try { const v = evalFormula(ct.f, [r + ',' + c], { r: r, c: c }); ct.v = v; ct.err = null; }
-      catch (e) { ct.v = ''; ct.err = e.fnErr || '#ERROR!'; }
+      const p = splitCellKey(k), r = p.r, c = p.c, fml = st.readF(r, c);
+      if (!fml) return;
+      try { st.writeV(r, c, evalFormula(fml, [r + ',' + c], { r: r, c: c })); st.writeErr(r, c, null); }
+      catch (e) { st.writeV(r, c, ''); st.writeErr(r, c, e.fnErr || '#ERROR!'); }
       markDirtyKey(s.name, k);
     });
   } finally { legacyMode = false; s._hasCycle = false; }

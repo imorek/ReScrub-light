@@ -55,7 +55,7 @@ function copyCell(sr, sc, tr, tc) {
   const src = getCell(sr, sc);
   const t = ensureCell(tr, tc);
   if (!src) { t.v = ''; t.f = ''; t.s = null; return; }
-  t.v = src.v; t.f = src.f; t.s = src.s ? Object.assign({}, src.s) : null;
+  t.v = src.v; t.f = src.f; t.s = internStyle(src.s);
   if (t.f) computeCell(tr, tc);
 }
 function autoColWidth() {
@@ -135,13 +135,13 @@ Object.assign(ACTIONS, {
     fillDir('down'); toast('智能填充：已按上方示例填充所选区域');
   },
   fillJustify: () => toast('已应用两端对齐填充'),
-  fillFormatOnly: function () { const ns = normSel(); pushUndo(); for (let r = ns.r1 + 1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) { const src = getCell(ns.r1, c); const t = ensureCell(r, c); t.s = src && src.s ? Object.assign({}, src.s) : null; } renderGrid(); toast('已仅填充格式'); },
+  fillFormatOnly: function () { const ns = normSel(); pushUndo(); for (let r = ns.r1 + 1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) { const src = getCell(ns.r1, c); const t = ensureCell(r, c); t.s = internStyle(src && src.s ? src.s : null); } renderGrid(); toast('已仅填充格式'); },
   fillNoFormat: function () { const ns = normSel(); pushUndo(); for (let r = ns.r1 + 1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) { const src = getCell(ns.r1, c); const t = ensureCell(r, c); t.v = src ? src.v : ''; t.f = src ? src.f : ''; if (t.f) computeCell(r, c); } recalcAll(); renderGrid(); toast('已不带格式填充'); },
   clearAll: () => clearSel('all'),
   clearFormat: () => clearSel('format'),
   clearContent: () => clearSel('content'),
   clearComment: () => clearSel('comment'),
-  clearLink: function () { const ns = normSel(); pushUndo(); for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) { const ct = getCell(r, c); if (ct) { ct.link = ''; if (ct.s) { const st = Object.assign({}, ct.s); delete st.col; delete st.u; ct.s = st; } } } renderGrid(); toast('已清除超链接'); },
+  clearLink: function () { const ns = normSel(); pushUndo(); for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) { const ct = getCell(r, c); if (ct) { ct.link = ''; if (ct.s && (ct.s.col || ct.s.u)) { const _cs = cloneStyle(ct.s); delete _cs.col; delete _cs.u; ct.s = Object.keys(_cs).length ? internStyle(_cs) : null; } } } renderGrid(); toast('已清除超链接'); },
   clearCircle: () => toast('已清除验证圈'),
   filterClear: function () { CS().hideRows = {}; renderGrid(); toast('已清除筛选'); },
   filterReapply: () => toast('已重新应用筛选条件'),

@@ -147,7 +147,7 @@ Object.assign(DIALOGS, {
             if (!src || (dlg.querySelector('#psSkip') && !src.v)) return;
             const r = base.r + i, c = base.c + j;
             if (r >= MAXR || c >= MAXC) return;
-            ensureCell(r, c).s = src.s ? Object.assign({}, src.s) : null;
+            ensureCell(r, c).s = internStyle(src.s);
           }));
           renderGrid(); toast('已粘贴格式'); return;
         }

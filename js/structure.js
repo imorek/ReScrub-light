@@ -9,15 +9,20 @@
  *   - 工作表标签的首/前/后/末导航按钮绑定
  * 依赖：core.js、model.js、render.js、history.js
  * =========================================================================== */
+/* 批量重排单元格坐标（插入/删除行列的底层支持）。
+   cells 现为存储视图，不能整体替换成普通对象，改为建一个新存储按目标坐标搬过去。 */
 function relayoutCells(fn) {
-  const s = CS(), nc = {};
-  Object.keys(s.cells).forEach(k => {
-    markDirtyKey(s.name, k);
-    const p = k.split('_'), r = +p[0], c = +p[1];
+  const s = CS(), old = s._store, nst = new SheetStore(MAXR, MAXC);
+  old.each(function (r, c, o) {
+    markDirtyKey(s.name, r + '_' + c);
     const np = fn(r, c);
-    if (np) { const nk = np[0] + '_' + np[1]; nc[nk] = s.cells[k]; markDirtyKey(s.name, nk); }
+    if (!np) return;
+    const nr = np[0], nc2 = np[1];
+    if (nr < 0 || nr >= MAXR || nc2 < 0 || nc2 >= MAXC) return;
+    nst.putObj(nr, nc2, cellStruct(o));
+    markDirtyKey(s.name, nr + '_' + nc2);
   });
-  s.cells = nc;
+  s._store = nst; s.cells = makeCellsView(nst);
 }
 function insertRows(at, n) {
   pushUndo(); const s = CS();
@@ -75,7 +80,7 @@ function applyFormat(patch) {
   pushUndo();
   for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) {
     const ct = ensureCell(r, c);
-    ct.s = Object.assign({}, ct.s || {}, patch);
+    ct.s = internStyle(Object.assign({}, ct.s || {}, patch));
   }
   renderGrid();
 }

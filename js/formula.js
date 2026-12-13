@@ -303,6 +303,8 @@ function evalFormula(text, stack, at) {
   if (src.charAt(0) === '=') src = src.slice(1);
   if (src === '') return '';
   const toks = tokenize(src);
+  /* 全量重算最后一轮复用本次 tokenize 建依赖索引，不再为建图二次扫描。 */
+  if (at && CS()._collectDeps) addDepsTokens(at.r, at.c, toks);
   let p = 0;
   /* 仅 checkArgSyntax 内局部启用 dry 模式，复用同一套语法规则；正常求值恒为 false。 */
   let dry = false;
@@ -438,14 +440,120 @@ function computeCell(r, c) {
     ct.v = v; ct.err = null;
   } catch (e) { ct.v = ''; ct.err = e.fnErr || '#ERROR!'; }
 }
+/* ======================================================================
+   依赖图与增量重算（P3-S3）
+   依赖登记使用公式 token，覆盖 IF/IFERROR 全部分支；只有求值保持惰性。
+   批量直接改 cells 的旧代码通过 recalcAll() 后重建索引避免漂移。
+   ====================================================================== */
+const CALC_RANGE_MAX = 2000;
+const calcDirty = new Set();
+function calcRefBounds(ref) {
+  const m = /^\$?([A-Za-z]{1,3})\$?([0-9]+)(?::\$?([A-Za-z]{1,3})\$?([0-9]+))?$/.exec(ref);
+  if (!m) return null;
+  return { r1: parseInt(m[2], 10) - 1, c1: colIndex(m[1]), r2: m[4] ? parseInt(m[4], 10) - 1 : parseInt(m[2], 10) - 1, c2: m[3] ? colIndex(m[3]) : colIndex(m[1]) };
+}
+function invalidateDeps() {
+  const s = CS();
+  s._depsReady = false; s._depsFull = false;
+}
+function addDepsTokens(r, c, toks) {
+  const s = CS(), key = r + '_' + c, upstream = [];
+  for (let i = 0; i < toks.length; i++) {
+    const tk = toks[i];
+    if (tk.t === 'name' && (tk.v === 'TODAY' || tk.v === 'NOW')) s._volatile.add(key);
+    if (tk.t !== 'ref' && tk.t !== 'range') continue;
+    const b = calcRefBounds(tk.v);
+    if (!b) continue;
+    const r1 = Math.min(b.r1, b.r2), r2 = Math.max(b.r1, b.r2), c1 = Math.min(b.c1, b.c2), c2 = Math.max(b.c1, b.c2);
+    if ((r2 - r1 + 1) * (c2 - c1 + 1) > CALC_RANGE_MAX) { s._depsFull = true; continue; }
+    for (let rr = r1; rr <= r2; rr++) for (let cc = c1; cc <= c2; cc++) {
+      const up = rr + '_' + cc;
+      if (upstream.indexOf(up) < 0) upstream.push(up);
+    }
+  }
+  s._deps[key] = upstream;
+  upstream.forEach(up => {
+    if (!s._dependents[up]) s._dependents[up] = [];
+    const down = s._dependents[up];
+    if (down.indexOf(key) < 0) down.push(key);
+  });
+}
+function addDepsFor(r, c) {
+  const ct = CS().cells[r + '_' + c];
+  if (ct && ct.f) addDepsTokens(r, c, tokenize(ct.f));
+}
+function removeDepsFor(r, c) {
+  const s = CS(), key = r + '_' + c, old = s._deps[key];
+  if (old) old.forEach(up => {
+    const down = s._dependents[up];
+    if (down) { const ix = down.indexOf(key); if (ix >= 0) down.splice(ix, 1); if (!down.length) delete s._dependents[up]; }
+  });
+  delete s._deps[key]; s._volatile.delete(key);
+}
+function rebuildDeps() {
+  const s = CS();
+  s._deps = Object.create(null); s._dependents = Object.create(null); s._volatile = new Set(); s._depsFull = false;
+  for (const k in s.cells) {
+    const ct = s.cells[k];
+    if (!ct.f) continue;
+    const p = k.split('_'); addDepsFor(+p[0], +p[1]);
+  }
+  s._depsReady = true;
+}
+function ensureDeps() { if (!CS()._depsReady) rebuildDeps(); }
+function recalcDirty() {
+  const s = CS();
+  ensureDeps();
+  if (!calcDirty.size && !s._volatile.size) return;
+  if (s._depsFull) { recalcAll(); return; }
+  const affected = new Set(calcDirty), queue = Array.from(calcDirty);
+  for (let i = 0; i < queue.length; i++) {
+    const down = s._dependents[queue[i]];
+    if (!down) continue;
+    down.forEach(k => { if (!affected.has(k)) { affected.add(k); queue.push(k); } });
+  }
+  s._volatile.forEach(k => { if (!affected.has(k)) { affected.add(k); queue.push(k); } });
+  const indegree = new Map(), zero = [];
+  affected.forEach(k => {
+    let n = 0;
+    const ups = s._deps[k];
+    if (ups) ups.forEach(up => { if (affected.has(up)) n++; });
+    indegree.set(k, n);
+    if (!n) zero.push(k);
+  });
+  let done = 0;
+  for (let i = 0; i < zero.length; i++) {
+    const k = zero[i], p = k.split('_');
+    computeCell(+p[0], +p[1]); done++;
+    const down = s._dependents[k];
+    if (!down) continue;
+    down.forEach(d => {
+      if (!affected.has(d)) return;
+      const n = indegree.get(d) - 1;
+      indegree.set(d, n);
+      if (n === 0) zero.push(d);
+    });
+  }
+  if (done !== affected.size) { recalcAll(); return; }  /* 循环依赖保留原有保护语义 */
+  calcDirty.clear();
+}
 function recalcAll() {
   const s = CS();
   const keys = Object.keys(s.cells).filter(k => s.cells[k].f || s.cells[k].err);
-  for (let i = 0; i < 4; i++) keys.forEach(k => { const p = k.split('_'); computeCell(+p[0], +p[1]); });
+  calcDirty.clear();
+  s._deps = Object.create(null); s._dependents = Object.create(null); s._volatile = new Set(); s._depsFull = false;
+  for (let i = 0; i < 4; i++) {
+    s._collectDeps = i === 3;
+    keys.forEach(k => { const p = k.split('_'); computeCell(+p[0], +p[1]); });
+  }
+  s._collectDeps = false; s._depsReady = true;
 }
 function setCellInput(r, c, text) {
-  const ct = ensureCell(r, c);
+  ensureDeps();
+  removeDepsFor(r, c);
+  const ct = ensureCell(r, c), key = r + '_' + c;
+  calcDirty.add(key);
   const txt = String(text);
-  if (txt.charAt(0) === '=') { ct.f = txt; computeCell(r, c); }
+  if (txt.charAt(0) === '=') { ct.f = txt; addDepsFor(r, c); computeCell(r, c); }
   else { ct.f = ''; ct.err = null; ct.v = txt; }
 }

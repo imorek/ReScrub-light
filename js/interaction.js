@@ -288,7 +288,7 @@ function commitEdit(dr, dc) {
   if (String(val) !== String(prev)) {
     pushUndo();
     setCellInput(r, c, val);
-    recalcAll();
+    recalcDirty();
   }
   renderGrid();
   if (dr || dc) { activateCell(clamp(r + dr, 0, MAXR - 1), clamp(c + dc, 0, MAXC - 1), false); }

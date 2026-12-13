@@ -42,7 +42,7 @@ const MIN_DELTA = 2;                                      /* 绝对增量门槛�
 const BUDGET = {
   'store.heapMB': 300, 'undo.snapshotMs': 200,
   'undo.diffRestoreMs': 150, 'undo.diffStack60MB': 120,
-  'calc.recalc4Ms': 2000, 'calc.edit1Ms': 16,
+  'calc.recalc4Ms': 2000, 'calc.edit1Ms': 16, 'calc.incrementalMs': 16,
   'viewport.layoutMs': 10, 'viewport.visRowsBinaryMs': 1,
   'sort.localeCompareMs': 100
 };
@@ -112,6 +112,10 @@ const t4 = now();
 inVm('setCellInput(' + Math.floor(FML / 2) + ', 0, ' + Math.floor(FML / 2) + '); recalcAll();');
 const tEdit = now() - t4;
 row('编辑 1 格后 recalcAll()', tEdit.toFixed(0) + ' ms（每次录入都要等这么久）');
+const tIncremental = now();
+inVm('setCellInput(' + Math.floor(FML / 2) + ', 0, ' + Math.floor(FML / 2) + '); recalcDirty();');
+const tIncrementalMs = now() - tIncremental;
+row('单格编辑（依赖图增量）', tIncrementalMs.toFixed(2) + ' ms（只重算受影响下游）');
 
 /* ---- 6. 视口（与重算统一使用放宽后的真实模型）---- */
 const tLayout = now(); inVm('layout()'); const tLay = now() - tLayout;
@@ -183,17 +187,18 @@ flat('restore() 整簿还原（低频路径）', out[2][1], null);
 flat('recalcAll() 一轮（真实引擎）', out[3][1], null);
 flat('4 轮全量重算', out[3][1].split('4 轮合计 ')[1] || out[3][1], 'calc.recalc4Ms');
 flat('编辑 1 格后 recalcAll()', out[4][1], 'calc.edit1Ms');
-flat('layout() 建前缀和', out[5][1], 'viewport.layoutMs');
-flat('visRows() 线性扫描全表', out[6][1], null);
-flat('visRows() 二分查找', out[7][1], 'viewport.visRowsBinaryMs');
-flat('structOfSheets() 建基线（仅首次）', out[8][1], null);
-flat('单格编辑（含记脏）', out[9][1], null);
-flat('结算（脏集 → 差分）', out[10][1], null);
-flat('applyCellOps() 撤销一次', out[11][1], 'undo.diffRestoreMs');
-flat('单层撤销内存（单格改动）', out[12][1], null);
-flat('60 层栈（每层千格改动）', out[13][1], 'undo.diffStack60MB');
-flat('doSort 全表 localeCompare', out[14][1], 'sort.localeCompareMs');
-flat('doSort 预编译键比较器', out[15][1], null);
+flat('单格编辑（依赖图增量）', out[5][1], 'calc.incrementalMs');
+flat('layout() 建前缀和', out[6][1], 'viewport.layoutMs');
+flat('visRows() 线性扫描全表', out[7][1], null);
+flat('visRows() 二分查找', out[8][1], 'viewport.visRowsBinaryMs');
+flat('structOfSheets() 建基线（仅首次）', out[9][1], null);
+flat('单格编辑（含记脏）', out[10][1], null);
+flat('结算（脏集 → 差分）', out[11][1], null);
+flat('applyCellOps() 撤销一次', out[12][1], 'undo.diffRestoreMs');
+flat('单层撤销内存（单格改动）', out[13][1], null);
+flat('60 层栈（每层千格改动）', out[14][1], 'undo.diffStack60MB');
+flat('doSort 全表 localeCompare', out[15][1], 'sort.localeCompareMs');
+flat('doSort 预编译键比较器', out[16][1], null);
 console.log('-'.repeat(78));
 console.log('附：撤销栈若保留 60 层整簿快照，最坏约 ' + MB(snap.length * 60) + ' MB（S1 差分撤销已把它降到 ' + MB(L1000 * 60) + ' MB 量级）');
 console.log('（内存数字未用 --expose-gc 时为近似值，趋势与量级可靠）');
@@ -208,7 +213,7 @@ const result = {
     layerBytes1: L1, layerBytes100: L100, layerBytes1000: L1000,
     stack60OneCellMB: parseFloat(MB(L1 * 60)), stack60KCellMB: parseFloat(MB(L1000 * 60)),
   },
-  calc: { recalc1Ms: tRecalc4 / 4, recalc4Ms: tRecalc4, edit1Ms: tEdit },
+  calc: { recalc1Ms: tRecalc4 / 4, recalc4Ms: tRecalc4, edit1Ms: tEdit, incrementalMs: tIncrementalMs },
   viewport: { layoutMs: tLay, visRowsLinearMs: tLin, visRowsBinaryMs: tBinary },
   sort: { localeCompareMs: tSortA, plainKeyMs: tSortB }
 };

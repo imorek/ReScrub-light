@@ -147,4 +147,4 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 
 ## 下一步建议
 
-按 `docs/followup-plan.md` 的六天排期执行：**P1-2b 已完成**（IF 分支与解析完整性，87/87；交叉复核见 `docs/cross-review-f1.md`）→ **P1-2c：F2.1 已完成**（跨格求值错误传播，107/107）→ **F2.2 已完成**（按需 `#REF!` 校验，140/140）→ **F1.3 已完成**（全延迟分支 dry-run 验证，178/178）→ **P3-S1 已完成**（视口二分、layout 快路径、记脏差分撤销，见 `docs/cross-review-s1.md`）→ **P3-S2+**（列式存储、依赖图与增量求值等）。
+按 `docs/followup-plan.md` 的六天排期执行：**P1-2b 已完成**（IF 分支与解析完整性，87/87；交叉复核见 `docs/cross-review-f1.md`）→ **P1-2c：F2.1 已完成**（跨格求值错误传播，107/107）→ **F2.2 已完成**（按需 `#REF!` 校验，140/140）→ **F1.3 已完成**（全延迟分支 dry-run 验证，178/178）→ **P3-S1 已完成**（视口二分、layout 快路径、记脏差分撤销，见 `docs/cross-review-s1.md`）→ **P3-S3 已完成**（依赖图与增量重算，单格编辑约 0.34 ms，见 `docs/incremental-recalc.md`）→ **P3-S2**（列式/类型化存储与样式池）。

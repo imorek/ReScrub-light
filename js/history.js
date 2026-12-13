@@ -37,6 +37,7 @@ function restore(str) {
   const o = JSON.parse(str);
   sheets = o.sheets; curSheet = o.cur;
   baseStruct = null; baseSheets = ''; dirtyKeys = null;
+  if (typeof invalidateDeps === 'function') invalidateDeps();
   layout(); renderGrid(); renderSheetTabs(); updateUndoBtns();
 }
 /* 工作表元数据（不含 cells、不含下划线临时字段）序列化 */
@@ -63,7 +64,7 @@ function restoreMeta(str) {
   }
   sheets = ns; curSheet = o.cur;
 }
-function refreshView() { layout(); renderGrid(); renderSheetTabs(); updateUndoBtns(); }
+function refreshView() { rebuildDeps(); layout(); renderGrid(); renderSheetTabs(); updateUndoBtns(); }
 /* 结算「栈顶未封层」：只结算本次操作真正碰过的格子（脏集），不再整表比对。
    脏集由 getCell / ensureCell 在「pushUndo 到结算」这个窗口内登记，规模约等于本次操作
    涉及的范围，与全表大小无关。 */

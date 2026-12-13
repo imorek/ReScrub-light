@@ -141,7 +141,7 @@ Object.assign(ACTIONS, {
   clearFormat: () => clearSel('format'),
   clearContent: () => clearSel('content'),
   clearComment: () => clearSel('comment'),
-  clearLink: function () { const ns = normSel(); pushUndo(); for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) { const ct = getCell(r, c); if (ct) { ct.link = ''; if (ct.s) { delete ct.s.col; delete ct.s.u; } } } renderGrid(); toast('已清除超链接'); },
+  clearLink: function () { const ns = normSel(); pushUndo(); for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) { const ct = getCell(r, c); if (ct) { ct.link = ''; if (ct.s) { ct.s = Object.assign({}, ct.s); delete ct.s.col; delete ct.s.u; } } } renderGrid(); toast('已清除超链接'); },
   clearCircle: () => toast('已清除验证圈'),
   filterClear: function () { CS().hideRows = {}; renderGrid(); toast('已清除筛选'); },
   filterReapply: () => toast('已重新应用筛选条件'),

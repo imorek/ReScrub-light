@@ -22,6 +22,26 @@ function mkSheet(name) {
   };
 }
 function CS() { return sheets[curSheet]; }
+/* 样式池：相同 JSON 的样式只保留一个冻结对象，读取时懒池化。
+   需要原地修改的调用点必须先复制，不能用共享对象做 delete / 属性写入。 */
+const STYLE_POOL = new Map(), STYLE_OBJECTS = [];
+function styleKeyOf(st) {
+  const o = {};
+  Object.keys(st).sort().forEach(k => { o[k] = st[k]; });
+  return JSON.stringify(o);
+}
+function poolStyle(st) {
+  if (!st) return null;
+  const key = styleKeyOf(st);
+  let id = STYLE_POOL.get(key);
+  if (id === undefined) {
+    id = STYLE_OBJECTS.length;
+    STYLE_POOL.set(key, id);
+    STYLE_OBJECTS.push(Object.freeze(Object.assign({}, st)));
+  }
+  return STYLE_OBJECTS[id];
+}
+function stylePoolStats() { return { styles: STYLE_OBJECTS.length, keys: STYLE_POOL.size }; }
 /* ---------------------------------------------------------------------------
    撤销差分用的脏键集合（S1）
    只在「一次操作从开始到结算」的窗口内开启：pushUndo() 开、settleTop() 关。
@@ -35,12 +55,14 @@ let dirtyKeys = null;
 function getCell(r, c) {
   const s = CS(), x = s.cells[r + '_' + c] || null;
   if (x !== null && dirtyKeys !== null) dirtyKeys.add(s.name + '\u0001' + r + '_' + c);
+  if (x && x.s) x.s = poolStyle(x.s);
   return x;
 }
 function ensureCell(r, c) {
   const s = CS(), k = r + '_' + c;
   let x = s.cells[k];
   if (!x) { x = { v: '', f: '', s: null, cmt: '' }; s.cells[k] = x; }
+  if (x.s) x.s = poolStyle(x.s);
   if (dirtyKeys !== null) dirtyKeys.add(s.name + '\u0001' + k);
   return x;
 }

@@ -287,8 +287,7 @@ function commitEdit(dr, dc) {
   const prev = editOriginal;
   if (String(val) !== String(prev)) {
     pushUndo();
-    setCellInput(r, c, val);
-    recalcDirty();
+    setCellInput(r, c, val);   /* setCellInput 已做「该格 + 依赖闭包」的增量重算，无需再全量 recalcAll */
   }
   renderGrid();
   if (dr || dc) { activateCell(clamp(r + dr, 0, MAXR - 1), clamp(c + dc, 0, MAXC - 1), false); }

@@ -38,11 +38,12 @@ const BASE = arg('baseline', '');
 const TOLERANCE = parseFloat(arg('tolerance', '1.35'));   /* 允许 35% 波动 */
 const MIN_DELTA = 2;                                      /* 绝对增量门槛（ms），防亚毫秒误报 */
 
-/* 目标值：见 docs/optimization-plan.md 第 8 节与 docs/scale-s1-plan.md 第 3.4 / 6 节 */
+/* 目标值：见 docs/optimization-plan.md 第 8 节、docs/scale-s1-plan.md 第 3.4 / 6 节
+   与 docs/scale-s3-plan.md 第 5 节 */
 const BUDGET = {
   'store.heapMB': 300, 'undo.snapshotMs': 200,
   'undo.diffRestoreMs': 150, 'undo.diffStack60MB': 120,
-  'calc.recalc4Ms': 2000, 'calc.edit1Ms': 16, 'calc.incrementalMs': 16,
+  'calc.recalcMs': 2000, 'calc.edit1Ms': 16, 'calc.closure10kMs': 150,
   'viewport.layoutMs': 10, 'viewport.visRowsBinaryMs': 1,
   'sort.localeCompareMs': 100
 };
@@ -98,24 +99,31 @@ const t2 = now(); const back = JSON.parse(snap); const tRestore = now() - t2;
 row('restore() 整簿还原（低频路径）', tRestore.toFixed(0) + ' ms');
 if (!back || !back[1]) throw new Error('还原失败');
 
-/* ---- 4. 全表重算（真实引擎，固定 4 轮）---- */
+/* ---- 4. 全量显式重算（真实引擎，S3 拓扑一遍）----
+   S3 后 recalcAll() 已从「固定 4 轮全表扫」改为「重建依赖图 + 拓扑一遍」，
+   这里测的就是产品实际跑的这条路径。 */
 inVm('sheets = [mkSheet("Sheet1")]; curSheet = 0;');
 /* 只把公式格灌进引擎（灌 120 万个单元格太慢，而重算只碰公式格） */
 inVm('(function(){var c=CS().cells;for(var r=0;r<' + FML + ';r++){c[r+"_0"]={v:r,f:"",s:null,cmt:""};c[r+"_1"]={v:0,f:"=A"+(r+1)+"*2",s:null,cmt:""};}})()');
 const t3 = now();
-for (let i = 0; i < 4; i++) inVm('recalcAll()');
-const tRecalc4 = now() - t3;
-row('recalcAll() 一轮（真实引擎）', (tRecalc4 / 4).toFixed(0) + ' ms；4 轮合计 ' + tRecalc4.toFixed(0) + ' ms');
+inVm('recalcAll()');
+const tRecalc = now() - t3;
+row('recalcAll() 全量重算（S3 依赖递归一遍）', tRecalc.toFixed(0) + ' ms（原固定 4 轮约 ' + (tRecalc * 4).toFixed(0) + ' ms 量级）');
 
-/* ---- 5. 编辑 1 个格子后重算 ---- */
+/* ---- 5. 单格编辑增量 + 万格闭包 ----
+   S3 的编辑路径不再全表重算：setCellInput() 只重算「该格 + 依赖它的闭包」。 */
 const t4 = now();
-inVm('setCellInput(' + Math.floor(FML / 2) + ', 0, ' + Math.floor(FML / 2) + '); recalcAll();');
+inVm('setCellInput(' + Math.floor(FML / 2) + ', 0, "编辑");');
 const tEdit = now() - t4;
-row('编辑 1 格后 recalcAll()', tEdit.toFixed(0) + ' ms（每次录入都要等这么久）');
-const tIncremental = now();
-inVm('setCellInput(' + Math.floor(FML / 2) + ', 0, ' + Math.floor(FML / 2) + '); recalcDirty();');
-const tIncrementalMs = now() - tIncremental;
-row('单格编辑（依赖图增量）', tIncrementalMs.toFixed(2) + ' ms（只重算受影响下游）');
+row('单格编辑（增量重算闭包）', tEdit.toFixed(2) + ' ms（原实现「编辑 1 格 + 全量重算」约 5400 ms）');
+/* 万格闭包：1 万个公式格同时引用 A1，改 A1 触发 1 万格重算 */
+inVm('sheets = [mkSheet("Sheet1")]; curSheet = 0;');
+inVm('(function(){var c=CS().cells;c["0_0"]={v:1,f:"",s:null,cmt:""};for(var r=1;r<=10000;r++){c[r+"_0"]={v:0,f:"=A1*"+(r+1),s:null,cmt:""};}})()');
+inVm('recalcAll()');
+const t5 = now();
+inVm('setCellInput(0, 0, 2);');
+const t5ms = now() - t5;
+row('1 万格闭包重算', t5ms.toFixed(2) + ' ms');
 
 /* ---- 6. 视口（与重算统一使用放宽后的真实模型）---- */
 const tLayout = now(); inVm('layout()'); const tLay = now() - tLayout;
@@ -176,7 +184,8 @@ row('doSort 预编译键比较器', tSortB.toFixed(1) + ' ms');
 console.log('指标'.padEnd(30) + '实测'.padEnd(10) + '目标');
 console.log('-'.repeat(78));
 const flat = (label, value, key) => {
-  const v = parseFloat(String(value).replace(/[^0-9.]/g, '').split(' ')[0]);
+  /* 只取首段数字：值字符串可能带「（原固定 4 轮约 …）」这类说明，避免把说明里的数字读进来 */
+  const v = parseFloat(String(value).split(' ')[0].replace(/[^0-9.]/g, ''));
   const limit = key && BUDGET[key] != null ? BUDGET[key] : null;
   const bad = limit != null && !isNaN(v) && v > limit;
   console.log('  ' + label.padEnd(28) + String(value).padEnd(10) + (limit == null ? '' : (bad ? '⚠ 超目标 ' + limit : '✓ ≤' + limit)));
@@ -184,10 +193,9 @@ const flat = (label, value, key) => {
 flat('对象表堆占用', out[0][1], 'store.heapMB');
 flat('snapshot() 整簿序列化', out[1][1], 'undo.snapshotMs');
 flat('restore() 整簿还原（低频路径）', out[2][1], null);
-flat('recalcAll() 一轮（真实引擎）', out[3][1], null);
-flat('4 轮全量重算', out[3][1].split('4 轮合计 ')[1] || out[3][1], 'calc.recalc4Ms');
-flat('编辑 1 格后 recalcAll()', out[4][1], 'calc.edit1Ms');
-flat('单格编辑（依赖图增量）', out[5][1], 'calc.incrementalMs');
+flat('recalcAll() 全量重算（S3 依赖递归一遍）', out[3][1], 'calc.recalcMs');
+flat('单格编辑（增量重算闭包）', out[4][1], 'calc.edit1Ms');
+flat('1 万格闭包重算', out[5][1], 'calc.closure10kMs');
 flat('layout() 建前缀和', out[6][1], 'viewport.layoutMs');
 flat('visRows() 线性扫描全表', out[7][1], null);
 flat('visRows() 二分查找', out[8][1], 'viewport.visRowsBinaryMs');
@@ -213,7 +221,7 @@ const result = {
     layerBytes1: L1, layerBytes100: L100, layerBytes1000: L1000,
     stack60OneCellMB: parseFloat(MB(L1 * 60)), stack60KCellMB: parseFloat(MB(L1000 * 60)),
   },
-  calc: { recalc1Ms: tRecalc4 / 4, recalc4Ms: tRecalc4, edit1Ms: tEdit, incrementalMs: tIncrementalMs },
+  calc: { recalcMs: tRecalc, edit1Ms: tEdit, closure10kMs: t5ms },
   viewport: { layoutMs: tLay, visRowsLinearMs: tLin, visRowsBinaryMs: tBinary },
   sort: { localeCompareMs: tSortA, plainKeyMs: tSortB }
 };

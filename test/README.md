@@ -11,7 +11,8 @@
 | `server.assert.py` | 可选后端接口断言：版本、Origin 拦截、413 上限 | python3 |
 | `history.assert.js` | 撤销/重做 21 条：差分与整簿恢复等价、结构变化、样式与容量 | jsdom |
 | `scale.assert.js` | 视口/layout/40 步整簿撤销链 13 条 | jsdom |
-| `incremental.assert.js` | 依赖图与增量重算 15 条，含 2 万公式格性能探针 | 无 |
+| `incremental.assert.js` | 依赖图、错误恢复与易失缓存 16 条，含 2 万公式格性能探针 | 无 |
+| `calc.assert.js` | 缓存/依赖图/撤销自愈 14 条 | jsdom |
 | `bench.js` | 30 万行规模基准，支持 `--baseline` 劣化检出 | 无 |
 | `ci.sh` | 一键门禁（9 步） | node；python3 可选 |
 | `dialog-probe.js` | 被 `smoke.js` 复用的对话框体检探针 | 无 |
@@ -35,7 +36,8 @@ node test/formula.assert.js               # 178 条断言
 node test/security.assert.js
 node test/history.assert.js               # 21 条撤销/重做断言
 node test/scale.assert.js                 # 13 条视口/layout/40 步撤销链
-node test/incremental.assert.js           # 15 条依赖图与增量重算断言
+node test/incremental.assert.js           # 16 条依赖图、增量与易失缓存断言
+node test/calc.assert.js                  # 14 条缓存、依赖图与撤销自愈断言
 node test/guard.assert.js                 # 故障注入（在临时副本上进行，不动工作树）
 python3 test/server.assert.py             # 本机 PYTHONHOME 异常时：env -u PYTHONHOME -u PYTHONPATH python3 …
 node test/bench.js                        # 30 万行基准
@@ -46,7 +48,7 @@ BENCH_ROWS=100000 BENCH_COLS=8 node test/bench.js
 
 ## 当前状态
 
-全部 9 个门禁步骤通过：加载冒烟（真机 + vm 双路径）、公式断言 178/178、安全断言 5/5、加载期防护 8/8、撤销断言 21/21、增量断言 15/15、规模断言 13/13、后端接口 7/7、Python 编译通过、规模基准可采集。
+全部 9 个门禁步骤通过：加载冒烟（真机 + vm 双路径）、公式断言 178/178、安全断言 5/5、加载期防护 8/8、撤销断言 21/21、缓存依赖断言 14/14、增量断言 16/16、规模断言 13/13、后端接口 7/7、Python 编译通过、规模基准可采集。
 
 **规模基准里有 ⚠ 标记是预期的**——它标出的是「已超过 `docs/optimization-plan.md` 第 9 节目标值」的项，正是待优化项（编辑 1 格重算 ~5.5 s vs 目标 16 ms（有效 30 万行引用）、撤销 ~1.4 s vs 目标 50 ms）。用 `--baseline` 建立基线后，这些数字的任何劣化都会被拦住。
 

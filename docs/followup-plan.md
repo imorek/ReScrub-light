@@ -16,7 +16,7 @@
 | F2.2 / P1-2c ✅ | 按需 `#REF!` 校验、反向区域边界 | 同上；必要时 `docs/optimization-plan.md` | 已完成 | F2.1 |
 | F1.3 ✅ | 未使用分支 dry-run 语法验证 | `js/formula.js`、`test/formula.assert.js` | 已完成 | F2.2 |
 | F3 / P3-S1 ✅ | 视口二分、layout 快路径、记脏差分撤销、容量闸门 | `render.js`、`model.js`、`history.js` 等 | 已完成（`docs/cross-review-s1.md`） | F2 语义稳定 |
-| P3-S3 ✅ | 依赖图、脏集拓扑增量重算 | `js/formula.js`、`test/incremental.assert.js` | 已完成（`docs/incremental-recalc.md`） | F3 实测达标 |
+| P3-S3 ✅ | 依赖图、值缓存、单遍拓扑与增量重算 | `js/formula.js`、`test/calc.assert.js`、`test/incremental.assert.js` | 已完成（`docs/cross-review-s3.md`） | F3 实测达标 |
 | F4 / P3-S2 | 列式/类型化存储与样式池 | 另立设计 | 另行估算 | P3-S3 完成 |
 
 F1、F2 完成前不进入依赖图或增量求值：错误语义尚未稳定时改依赖系统，会把语义问题与性能问题混在一起，难以定位回归。

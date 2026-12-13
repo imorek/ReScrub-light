@@ -284,27 +284,128 @@ function rangeValues(ref, ctx) {
       values.push(cellValue(r, c, ctx.stack || []));
   return { range: true, values: values, rows: Math.abs(r2 - r1) + 1, cols: Math.abs(c2 - c1) + 1 };
 }
+/* ===========================================================================
+ * S3 计算层：依赖图 + 值缓存 + 拓扑增量求值
+ * ---------------------------------------------------------------------------
+ * 原实现有两个致命开销：
+ *   1. cellValue() 对每个被引用公式格都递归重新 parse + 求值，同一个上游被多个下游
+ *      引用时重复计算，链越深越慢；
+ *   2. recalcAll() 固定对全部公式格扫 4 轮，任何一次单格编辑都付全表 4 轮代价
+ *      （30 万公式格实测约 5.6 s）。
+ * 这里替换为：
+ *   · 依赖图：静态扫描公式 token 抽出引用格，建 _ref（该公式格引用了谁）与 _dep
+ *     （谁引用了该格）；未使用分支的引用也一并登记，属保守依赖（只多算、不漏算）；
+ *   · 值缓存：公式格把上次结果缓存在 ct.v / ct.err，引用格直读缓存 O(1)；
+ *   · 拓扑增量：编辑一格只标脏「该格 + 依赖它的闭包」，按拓扑序一遍求值即收敛；
+ *   · 循环引用：拓扑 DFS 检出回边，环内格沿用「不死循环」的统一占位值 0；
+ *   · recalcAll() 退化为「显式全算入口」：全表重建图 + 拓扑一遍，供导入 / 粘贴 /
+ *     填充 / 结构变更后兜底。
+ * 依赖图挂在工作表对象上的 _ref / _dep，下划线前缀使其不进快照、也不进元数据。
+ * =========================================================================== */
+/* 单元格键与 cells 的稀疏键保持一致（"行_列"） */
+function cellKeyOf(r, c) { return r + '_' + c; }
+function splitCellKey(k) { const i = k.indexOf('_'); return { r: parseInt(k.slice(0, i), 10), c: parseInt(k.slice(i + 1), 10) }; }
+/* 图失效：任何「不经公式引擎直接改 cells.f」的路径（撤销 / 结构变更 / 批量导入）都要调用；
+   下一次编辑或 recalcAll 会自动重建。 */
+function invalidateGraph() { for (let i = 0; i < sheets.length; i++) { sheets[i]._ref = null; sheets[i]._dep = null; sheets[i]._volatile = null; } }
+/* 重算窗口状态：recalcWin 每开一个窗口自增；写进单元格的 _win/_done（下划线前缀，
+   不进快照也不进差分），_win = 已接管、_done = 已算完，两者不同即处于求值环上；
+   curRefs 是当前求值格的引用收集器（求值顺带建图，免去二次扫描 token）；
+   buildingSheet / pendingSet 只在窗口内有效。 */
+let recalcWin = 0, curRefs = null, buildingSheet = null, pendingSet = null;
+/* 增量维护某公式格的入边：先撤旧边、再建新边。refs 为数组（可能含重复，闭包侧用 seen 去重） */
+function setCellRefs(key, refs, ref, dep) {
+  const old = ref.get(key);
+  if (old) for (let i = 0; i < old.length; i++) { const set = dep.get(old[i]); if (set) { const j = set.indexOf(key); if (j >= 0) set.splice(j, 1); if (!set.length) dep.delete(old[i]); } }
+  for (let i = 0; i < refs.length; i++) { const rk = refs[i]; let arr = dep.get(rk); if (!arr) { arr = []; dep.set(rk, arr); } arr.push(key); }
+  if (refs.length) ref.set(key, refs); else ref.delete(key);
+}
+/* 某格不再是公式：从图中摘掉它的全部入边 */
+function removeCellRefs(key, ref, dep) {
+  const old = ref.get(key);
+  if (!old) return;
+  for (let i = 0; i < old.length; i++) { const set = dep.get(old[i]); if (set) { const j = set.indexOf(key); if (j >= 0) set.splice(j, 1); if (!set.length) dep.delete(old[i]); } }
+  ref.delete(key);
+}
+/* 从起始键沿 _dep 求「依赖它的公式格」闭包（BFS，含传递依赖） */
+function closureOf(startKeys, dep) {
+  const seen = new Set(), out = [];
+  for (let i = 0; i < startKeys.length; i++) { const arr = dep.get(startKeys[i]); if (arr) for (let j = 0; j < arr.length; j++) { const x = arr[j]; if (!seen.has(x)) { seen.add(x); out.push(x); } } }
+  for (let i = 0; i < out.length; i++) { const arr = dep.get(out[i]); if (arr) for (let j = 0; j < arr.length; j++) { const x = arr[j]; if (!seen.has(x)) { seen.add(x); out.push(x); } } }
+  return out;
+}
+/* 求值单个公式格并重建其入边。被引用到、且属于本窗口待算范围的公式格会由 cellValue
+   就地递归（深度优先天然保证依赖先算），因此不需要显式拓扑排序；环上的格由 cellValue
+   统一返回 0（沿用「不死循环」语义）。同一窗口内每格只求值一次。 */
+function evalWindow(key, cells) {
+  const ct = cells[key];
+  if (!ct || !ct.f || ct._win === recalcWin) return;
+  ct._win = recalcWin;
+  let src = String(ct.f).trim();
+  if (src.charAt(0) === '=') src = src.slice(1);
+  const toks = tokenize(src);
+  const p = splitCellKey(key);
+  const outer = curRefs, refs = [];
+  curRefs = refs;
+  try {
+    ct.v = evalFormula(src, [key], { r: p.r, c: p.c }, toks); ct.err = null;
+  } catch (e) { ct.v = ''; ct.err = e.fnErr || '#ERROR!'; }
+  curRefs = outer;
+  ct._done = recalcWin;
+  /* 重算写回的是真实发生变化的格子，必须补记脏键，否则撤销看不到下游的连带变化。
+     易失函数单独登记，任何后续编辑都使其缓存失效，不能因依赖图为空而停在旧日期。 */
+  if (buildingSheet) {
+    markDirtyKey(buildingSheet.name, key);
+    setCellRefs(key, refs, buildingSheet._ref, buildingSheet._dep);
+    if (/(^|[^A-Za-z_])(TODAY|NOW)\s*\(/i.test(ct.f)) buildingSheet._volatile.add(key);
+    else buildingSheet._volatile.delete(key);
+  }
+}
+/* 从一组起始键做增量重算（编辑路径用）。图失效时退化为一次全量自愈。 */
+function recalcFrom(startKeys) {
+  const s = CS();
+  if (!s._ref || !s._dep) { recalcAll(); return; }
+  const clo = closureOf(startKeys, s._dep);
+  const set = new Set(clo);
+  for (let i = 0; i < startKeys.length; i++) set.add(startKeys[i]);
+  if (s._volatile) s._volatile.forEach(k => set.add(k));
+  if (!set.size) return;
+  recalcWin++;
+  pendingSet = set;                 /* 本窗口只重算这个闭包；窗口外引用直接读缓存 */
+  buildingSheet = s;
+  const cells = s.cells;
+  set.forEach(function (k) { evalWindow(k, cells); });
+  buildingSheet = null;
+  pendingSet = null;
+}
 function cellValue(r, c, stack) {
   if (r < 0 || c < 0 || r >= MAXR || c >= MAXC) return 0;
   /* 直读 cells、不经 getCell：求值会扫过大量被引用格，若登记进脏集会让差分范围失控 */
-  const ct = CS().cells[r + '_' + c];
+  const key = r + '_' + c;
+  const sh = buildingSheet || CS();
+  const ct = sh.cells[key];
+  if (curRefs !== null) {
+    curRefs.push(key);   /* 顺带收集引用 → 建图 */
+    /* 窗口内、且属于待算范围的公式格若尚未求值，就地递归（深度优先保证依赖先算） */
+    if (ct && ct.f && ct._win !== recalcWin && (pendingSet === null || pendingSet.has(key))) evalWindow(key, sh.cells);
+  }
   if (!ct) return '';
-  /* 公式错误通过重新求值沿原异常通道传播，不在正常引用热路径上增加
-     ct.err 分支或 throw 调用；ct.v 只是显示缓存，不能作为引用求值依据。 */
   if (ct.f) {
-    const key = r + ',' + c;
-    if ((stack || []).indexOf(key) >= 0) return 0;
-    return evalFormula(ct.f, (stack || []).concat(key), { r: r, c: c });
+    /* 引用到正在求值、尚未算完的格 → 处于环上，统一返回 0（不死循环）；
+       否则直读缓存值；缓存错误通过 throw 沿原异常通道传播，
+       #ERROR! 属语法错误、不会被 IFERROR 捕获。 */
+    if (ct._win === recalcWin && ct._done !== recalcWin) return 0;
+    if (ct.err) { const e = new Error(ct.err); e.fnErr = ct.err; if (ct.err === '#ERROR!') e.syntaxErr = true; throw e; }
+    return ct.v;
   }
   return ct.v;
 }
-function evalFormula(text, stack, at) {
+function evalFormula(text, stack, at, preToks) {
   let src = String(text).trim();
   if (src.charAt(0) === '=') src = src.slice(1);
   if (src === '') return '';
-  const toks = tokenize(src);
-  /* 全量重算最后一轮复用本次 tokenize 建依赖索引，不再为建图二次扫描。 */
-  if (at && CS()._collectDeps) addDepsTokens(at.r, at.c, toks);
+  /* preToks：调用方已用同一份原文做过词法分析时直接复用，避免每格两次 tokenize */
+  const toks = preToks || tokenize(src);
   let p = 0;
   /* 仅 checkArgSyntax 内局部启用 dry 模式，复用同一套语法规则；正常求值恒为 false。 */
   let dry = false;
@@ -432,128 +533,31 @@ function evalFormula(text, stack, at) {
 }
 /* 单元格公式计算与全表重算。引用边界在 refValue/rangeValues 实际执行时校验，
    未使用分支不做全局预检，也不再重复 tokenize。 */
+/* 单元格公式计算：重建该格入边后求值。下游重算由调用方决定（增量走 recalcFrom，
+   全量走 recalcAll）；这样 charts / 填充等批量路径外层的 recalcAll 仍能兜底。 */
 function computeCell(r, c) {
   const ct = getCell(r, c);
   if (!ct || !ct.f) return;
-  try {
-    const v = evalFormula(ct.f, [r + ',' + c], { r: r, c: c });
-    ct.v = v; ct.err = null;
-  } catch (e) { ct.v = ''; ct.err = e.fnErr || '#ERROR!'; }
+  recalcFrom([cellKeyOf(r, c)]);
 }
-/* ======================================================================
-   依赖图与增量重算（P3-S3）
-   依赖登记使用公式 token，覆盖 IF/IFERROR 全部分支；只有求值保持惰性。
-   批量直接改 cells 的旧代码通过 recalcAll() 后重建索引避免漂移。
-   ====================================================================== */
-const CALC_RANGE_MAX = 2000;
-const calcDirty = new Set();
-function calcRefBounds(ref) {
-  const m = /^\$?([A-Za-z]{1,3})\$?([0-9]+)(?::\$?([A-Za-z]{1,3})\$?([0-9]+))?$/.exec(ref);
-  if (!m) return null;
-  return { r1: parseInt(m[2], 10) - 1, c1: colIndex(m[1]), r2: m[4] ? parseInt(m[4], 10) - 1 : parseInt(m[2], 10) - 1, c2: m[3] ? colIndex(m[3]) : colIndex(m[1]) };
-}
-function invalidateDeps() {
-  const s = CS();
-  s._depsReady = false; s._depsFull = false;
-}
-function addDepsTokens(r, c, toks) {
-  const s = CS(), key = r + '_' + c, upstream = [];
-  for (let i = 0; i < toks.length; i++) {
-    const tk = toks[i];
-    if (tk.t === 'name' && (tk.v === 'TODAY' || tk.v === 'NOW')) s._volatile.add(key);
-    if (tk.t !== 'ref' && tk.t !== 'range') continue;
-    const b = calcRefBounds(tk.v);
-    if (!b) continue;
-    const r1 = Math.min(b.r1, b.r2), r2 = Math.max(b.r1, b.r2), c1 = Math.min(b.c1, b.c2), c2 = Math.max(b.c1, b.c2);
-    if ((r2 - r1 + 1) * (c2 - c1 + 1) > CALC_RANGE_MAX) { s._depsFull = true; continue; }
-    for (let rr = r1; rr <= r2; rr++) for (let cc = c1; cc <= c2; cc++) {
-      const up = rr + '_' + cc;
-      if (upstream.indexOf(up) < 0) upstream.push(up);
-    }
-  }
-  s._deps[key] = upstream;
-  upstream.forEach(up => {
-    if (!s._dependents[up]) s._dependents[up] = [];
-    const down = s._dependents[up];
-    if (down.indexOf(key) < 0) down.push(key);
-  });
-}
-function addDepsFor(r, c) {
-  const ct = CS().cells[r + '_' + c];
-  if (ct && ct.f) addDepsTokens(r, c, tokenize(ct.f));
-}
-function removeDepsFor(r, c) {
-  const s = CS(), key = r + '_' + c, old = s._deps[key];
-  if (old) old.forEach(up => {
-    const down = s._dependents[up];
-    if (down) { const ix = down.indexOf(key); if (ix >= 0) down.splice(ix, 1); if (!down.length) delete s._dependents[up]; }
-  });
-  delete s._deps[key]; s._volatile.delete(key);
-}
-function rebuildDeps() {
-  const s = CS();
-  s._deps = Object.create(null); s._dependents = Object.create(null); s._volatile = new Set(); s._depsFull = false;
-  for (const k in s.cells) {
-    const ct = s.cells[k];
-    if (!ct.f) continue;
-    const p = k.split('_'); addDepsFor(+p[0], +p[1]);
-  }
-  s._depsReady = true;
-}
-function ensureDeps() { if (!CS()._depsReady) rebuildDeps(); }
-function recalcDirty() {
-  const s = CS();
-  ensureDeps();
-  if (!calcDirty.size && !s._volatile.size) return;
-  if (s._depsFull) { recalcAll(); return; }
-  const affected = new Set(calcDirty), queue = Array.from(calcDirty);
-  for (let i = 0; i < queue.length; i++) {
-    const down = s._dependents[queue[i]];
-    if (!down) continue;
-    down.forEach(k => { if (!affected.has(k)) { affected.add(k); queue.push(k); } });
-  }
-  s._volatile.forEach(k => { if (!affected.has(k)) { affected.add(k); queue.push(k); } });
-  const indegree = new Map(), zero = [];
-  affected.forEach(k => {
-    let n = 0;
-    const ups = s._deps[k];
-    if (ups) ups.forEach(up => { if (affected.has(up)) n++; });
-    indegree.set(k, n);
-    if (!n) zero.push(k);
-  });
-  let done = 0;
-  for (let i = 0; i < zero.length; i++) {
-    const k = zero[i], p = k.split('_');
-    computeCell(+p[0], +p[1]); done++;
-    const down = s._dependents[k];
-    if (!down) continue;
-    down.forEach(d => {
-      if (!affected.has(d)) return;
-      const n = indegree.get(d) - 1;
-      indegree.set(d, n);
-      if (n === 0) zero.push(d);
-    });
-  }
-  if (done !== affected.size) { recalcAll(); return; }  /* 循环依赖保留原有保护语义 */
-  calcDirty.clear();
-}
+/* 显式全量重算：重建整张表的依赖图，再按依赖深度优先一遍求值（替代原固定 4 轮全表扫）。
+   仍只处理当前工作表，与原实现一致；每格只做一次词法分析，引用由求值顺带收集。 */
 function recalcAll() {
-  const s = CS();
-  const keys = Object.keys(s.cells).filter(k => s.cells[k].f || s.cells[k].err);
-  calcDirty.clear();
-  s._deps = Object.create(null); s._dependents = Object.create(null); s._volatile = new Set(); s._depsFull = false;
-  for (let i = 0; i < 4; i++) {
-    s._collectDeps = i === 3;
-    keys.forEach(k => { const p = k.split('_'); computeCell(+p[0], +p[1]); });
-  }
-  s._collectDeps = false; s._depsReady = true;
+  const s = CS(), cells = s.cells;
+  s._ref = new Map(); s._dep = new Map(); s._volatile = new Set();
+  recalcWin++;
+  pendingSet = null;                /* 全量：窗口内所有公式格都要算 */
+  buildingSheet = s;
+  for (const k in cells) { if (cells[k].f) evalWindow(k, cells); }
+  buildingSheet = null;
 }
+/* 写入原始输入：以 = 开头视为公式。写入后立即增量重算「该格 + 依赖它的闭包」，
+   不再要求调用方额外 recalcAll —— 这是单格编辑 ≤16ms 的关键。 */
 function setCellInput(r, c, text) {
-  ensureDeps();
-  removeDepsFor(r, c);
-  const ct = ensureCell(r, c), key = r + '_' + c;
-  calcDirty.add(key);
-  const txt = String(text);
-  if (txt.charAt(0) === '=') { ct.f = txt; addDepsFor(r, c); computeCell(r, c); }
-  else { ct.f = ''; ct.err = null; ct.v = txt; }
+  const s = CS();
+  const ct = ensureCell(r, c);
+  const key = cellKeyOf(r, c), txt = String(text);
+  if (txt.charAt(0) === '=') ct.f = txt;
+  else { ct.f = ''; ct.err = null; ct.v = txt; if (s._ref && s._dep) removeCellRefs(key, s._ref, s._dep); if (s._volatile) s._volatile.delete(key); }
+  recalcFrom([key]);
 }

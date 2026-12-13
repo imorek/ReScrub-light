@@ -237,6 +237,24 @@ SheetStore.prototype.readV = function (r, c) {
   if (blk.tag[i] === 2) return this.strTab[blk.vstr[i]];
   return '';
 };
+function jsonValue(v) {
+  if (v === null || v === undefined) return 'null';
+  if (typeof v === 'number') return isFinite(v) ? String(v) : 'null';
+  if (typeof v === 'boolean') return v ? 'true' : 'false';
+  if (typeof v === 'string') return /["\\\x00-\x1F]/.test(v) ? JSON.stringify(v) : '"' + v + '"';
+  return JSON.stringify(v);
+}
+/* 流式导出 cells JSON：保持 keys() 的固定键序，不生成整簿纯对象。 */
+SheetStore.prototype.toJSONString = function () {
+  const ks = this.keys();
+  let out = '{';
+  for (let i = 0; i < ks.length; i++) {
+    const k = ks[i], u = k.indexOf('_'), r = +k.slice(0, u), c = +k.slice(u + 1);
+    if (i) out += ',';
+    out += jsonValue(k) + ':' + JSON.stringify(this.readStruct(r, c));
+  }
+  return out + '}';
+};
 SheetStore.prototype.readF = function (r, c) {
   const idx = r * this.maxc + c;
   if (this.live.size) { const o = this.live.get(idx); if (o !== undefined) return o.f; }

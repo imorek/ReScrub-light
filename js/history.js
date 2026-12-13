@@ -36,10 +36,10 @@ function snapshot() {
   for (let i = 0; i < sheets.length; i++) {
     const sh = sheets[i], o = {};
     for (const k in sh) if (k !== 'cells' && k.charAt(0) !== '_') o[k] = sh[k];
-    o.cells = sh._store.toPlain();
-    arr.push(o);
+    const meta = JSON.stringify(o), cells = sh._store.toJSONString();
+    arr.push(meta === '{}' ? '{"cells":' + cells + '}' : meta.slice(0, -1) + ',"cells":' + cells + '}');
   }
-  return JSON.stringify({ sheets: arr, cur: curSheet });
+  return '{"sheets":[' + arr.join(',') + '],"cur":' + JSON.stringify(curSheet) + '}';
 }
 /* 整簿字符串恢复（外部低频调用）。注意：恢复后差分基线作废，下一次 pushUndo 会自动重建。 */
 function restore(str) {

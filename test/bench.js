@@ -61,7 +61,7 @@ const ctx = vm.createContext({
   TypeError, isNaN, parseInt, parseFloat
 });
 const ROOT = path.resolve(__dirname, '..');
-for (const f of ['model.js', 'formula.js']) {
+for (const f of ['store.js', 'model.js', 'formula.js']) {
   let source = fs.readFileSync(path.join(ROOT, 'js', f), 'utf8');
   /* 模型默认 MAXR=500，而基准要模拟 ROWS 行。若不改这里，=A501… 全是 #REF!，
      测到的只是预检拒绝速度而非正常公式吞吐；F2.2 的按需引用校验会因此被误判。 */
@@ -77,7 +77,7 @@ console.log('（如需精确堆占用，用 node --expose-gc test/bench.js 运�
 
 /* ---- 1. 对象表存储 ---- */
 gc(); const h0 = heapMB(); const t0 = now();
-const cells = {};
+const cells = inVm('createBlockCells()');
 for (let r = 0; r < ROWS; r++) {
   for (let c = 0; c < COLS; c++) {
     cells[r + '_' + c] = { v: c === 0 ? r : ('文本' + r + '_' + c), f: '', s: null, cmt: '' };

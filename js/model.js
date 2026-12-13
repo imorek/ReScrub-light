@@ -16,12 +16,16 @@ let viewScale = 1;
 let sheets = [], curSheet = 0;
 function mkSheet(name) {
   return {
-    name: name, cells: {}, cw: {}, rh: {}, merges: [], freeze: { r: 0, c: 0 },
+    name: name, cells: typeof createBlockCells === 'function' ? createBlockCells() : {}, cw: {}, rh: {}, merges: [], freeze: { r: 0, c: 0 },
     filters: {}, dv: {}, conds: [], sel: { r1: 0, c1: 0, r2: 0, c2: 0 }, active: { r: 0, c: 0 },
     gridlines: true, headingsOn: true
   };
 }
-function CS() { return sheets[curSheet]; }
+function CS() {
+  const s = sheets[curSheet];
+  if (s && typeof ensureBlockCells === 'function') ensureBlockCells(s);
+  return s;
+}
 /* 样式池：相同 JSON 的样式只保留一个冻结对象，读取时懒池化。
    需要原地修改的调用点必须先复制，不能用共享对象做 delete / 属性写入。 */
 const STYLE_POOL = new Map(), STYLE_OBJECTS = [];
@@ -61,7 +65,10 @@ function getCell(r, c) {
 function ensureCell(r, c) {
   const s = CS(), k = r + '_' + c;
   let x = s.cells[k];
-  if (!x) { x = { v: '', f: '', s: null, cmt: '' }; s.cells[k] = x; }
+  if (!x) {
+    if (typeof s.cells.$ensure === 'function') x = s.cells.$ensure(k);
+    else { x = { v: '', f: '', s: null, cmt: '' }; s.cells[k] = x; }
+  }
   if (x.s) x.s = poolStyle(x.s);
   if (dirtyKeys !== null) dirtyKeys.add(s.name + '\u0001' + k);
   return x;
@@ -162,6 +169,7 @@ function sameStruct(a, b) {
 }
 /* 把所有工作表的所有非空格拍成差分基线：Map<工作表名:单元格键, 单元格结构> */
 function structOfSheets() {
+  if (typeof ensureBlockWorkbook === 'function') ensureBlockWorkbook();
   const m = new Map();
   for (let i = 0; i < sheets.length; i++) {
     const sh = sheets[i], cs = sh.cells;
@@ -191,6 +199,7 @@ function opsFromDirty(base, keys, byName) {
 }
 /* 按差分撤销（dir=-1，取 before）或重做（dir=1，取 after）：撤销与重做共用一条实现 */
 function applyCellOps(ops, dir) {
+  if (typeof ensureBlockWorkbook === 'function') ensureBlockWorkbook();
   for (let i = 0; i < ops.length; i++) {
     const op = ops[i], cut = op.k.indexOf('\u0001');
     const nm = op.k.slice(0, cut), key = op.k.slice(cut + 1);

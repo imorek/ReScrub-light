@@ -30,6 +30,7 @@ let baseSheets = '';                /* 基线时的工作表名单，用于识�
 
 /* 整簿 JSON 快照：保留给低频、且需要「整簿字符串」的场景（填充回退、流程复现起点、记录器 pre）。 */
 function snapshot() {
+  if (typeof ensureBlockWorkbook === 'function') ensureBlockWorkbook();
   return JSON.stringify({ sheets: sheets, cur: curSheet }, function (k, v) { return (k && k.charAt(0) === '_') ? undefined : v; });
 }
 /* 整簿字符串恢复（外部低频调用）。注意：恢复后差分基线作废，下一次 pushUndo 会自动重建。 */

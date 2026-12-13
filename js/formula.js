@@ -385,7 +385,10 @@ function cellValue(r, c, stack) {
   /* 直读 cells、不经 getCell：求值会扫过大量被引用格，若登记进脏集会让差分范围失控 */
   const key = r + '_' + c;
   const sh = buildingSheet || CS();
-  const ct = sh.cells[key];
+  if (curRefs !== null) curRefs.push(key);  /* 普通值也先要登记依赖，不能只返回值 */
+  /* 普通值无需物化单元格对象；只有公式格才进入依赖窗口与缓存包装。 */
+  if (sh.cells.$formula && !sh.cells.$formula(key)) return sh.cells.$value(key);
+  let ct = typeof readCellFast === 'function' ? readCellFast(sh, key) : sh.cells[key];
   if (legacyMode) {
     if (!ct) return '';
     if (ct.f) {
@@ -396,9 +399,12 @@ function cellValue(r, c, stack) {
     return ct.v;
   }
   if (curRefs !== null) {
-    curRefs.push(key);   /* 顺带收集引用 → 建图 */
     /* 窗口内、且属于待算范围的公式格若尚未求值，就地递归（深度优先保证依赖先算） */
-    if (ct && ct.f && ct._win !== recalcWin && (pendingSet === null || pendingSet.has(key))) evalWindow(key, sh.cells);
+    if (ct && ct.f && ct._win !== recalcWin && (pendingSet === null || pendingSet.has(key))) {
+      evalWindow(key, sh.cells);
+      /* $read 是普通快照：上游递归写回后必须重读，不能继续使用旧值。 */
+      ct = typeof readCellFast === 'function' ? readCellFast(sh, key) : sh.cells[key];
+    }
   }
   if (!ct) return '';
   if (ct.f) {

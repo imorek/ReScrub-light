@@ -139,6 +139,7 @@ SheetStore.prototype.obj = function (idx) {
 SheetStore.prototype.objRC = function (r, c) { return this.obj(r * this.maxc + c); };
 /* 删除某格（活对象与缓冲区一起清） */
 SheetStore.prototype.remove = function (idx) {
+  this.noteFormula(idx, '');
   this.live.delete(idx);
   this.win.delete(idx);
   const r = (idx / this.maxc) | 0, c = idx - r * this.maxc;
@@ -170,6 +171,7 @@ SheetStore.prototype.putObj = function (r, c, o) {
   if (o.link) { if (!blk.link) blk.link = new Int32Array(blk.n).fill(-1); blk.link[i] = this.addStr(o.link); }
   else if (blk.link) blk.link[i] = -1;
   this.live.set(idx, o);
+  this.noteFormula(idx, o.f);
 };
 /* 遍历所有非空格：cb(r, c, obj)；先活对象、后缓冲区，避免重复。 */
 SheetStore.prototype.each = function (cb) {
@@ -360,6 +362,7 @@ SheetStore.prototype.readV = function (r, c) {
 SheetStore.prototype.readF = function (r, c) {
   const idx = r * this.maxc + c;
   if (this.live.size) { const o = this.live.get(idx); if (o !== undefined) return o.f; }
+  if (this.hotReady) { const f = this.hotF.get(idx); return f === undefined ? '' : f; }
   const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
   if (!blk || blk.f === null) return '';
   const v = blk.f[r - b * STORE_BLK];
@@ -411,6 +414,7 @@ SheetStore.prototype.writeF = function (r, c, f) {
   const b = (r / STORE_BLK) | 0, blk = this.blk(c, b, true), i = r - b * STORE_BLK;
   if (f) { if (!blk.f) blk.f = new Int32Array(blk.n).fill(-1); blk.f[i] = this.addStr(f); }
   else if (blk.f) blk.f[i] = -1;
+  this.noteFormula(idx, f);
 };
 SheetStore.prototype.writeErr = function (r, c, e) {
   const idx = r * this.maxc + c;
@@ -432,7 +436,40 @@ SheetStore.prototype.doneOf = function (idx) { const w = this.win.get(idx); retu
 SheetStore.prototype.setWin = function (idx, v) { let w = this.win.get(idx); if (!w) { w = { w: 0, d: 0 }; this.win.set(idx, w); } w.w = v; };
 SheetStore.prototype.setDone = function (idx, v) { let w = this.win.get(idx); if (!w) { w = { w: 0, d: 0 }; this.win.set(idx, w); } w.d = v; };
 SheetStore.prototype.clearWin = function () { this.win.clear(); };
-/* 把活对象写回缓冲区并清空 live（把交互期物化出来的对象交还给紧凑存储） */
+/* compact 时预建公式热视图：live 清空后，全量重算无需再次 each/unpack。 */
+SheetStore.prototype.buildHotView = function () {
+  const self = this;
+  this.hotF = new Map(); this.hotKeys = [];
+  this.each(function (r, c, o) {
+    if (!o.f) return;
+    const idx = r * self.maxc + c;
+    self.hotF.set(idx, o.f);
+    self.hotKeys.push(r + '_' + c);
+  });
+  this.hotReady = true;
+};
+SheetStore.prototype.ensureHotView = function () { if (!this.hotReady) this.buildHotView(); };
+SheetStore.prototype.noteFormula = function (idx, f) {
+  if (!this.hotReady) return;
+  const key = (idx / this.maxc | 0) + '_' + (idx % this.maxc);
+  if (f) {
+    if (!this.hotF.has(idx)) this.hotKeys.push(key);
+    this.hotF.set(idx, f);
+  } else if (this.hotF.delete(idx)) {
+    const i = this.hotKeys.indexOf(key);
+    if (i >= 0) this.hotKeys.splice(i, 1);
+  }
+};
+SheetStore.prototype.recalcKeys = function () {
+  /* live 里可能有 o.f 的直接修改，不能盲信热索引；live 为空才走 compact 热视图。 */
+  if (this.live.size) {
+    const keys = [];
+    this.each(function (r, c, o) { if (o.f) keys.push(r + '_' + c); });
+    return keys;
+  }
+  this.ensureHotView();
+  return this.hotKeys;
+};
 SheetStore.prototype.compact = function () {
   const self = this;
   this.live.forEach(function (o, idx) {
@@ -440,6 +477,7 @@ SheetStore.prototype.compact = function () {
     self.putObj(r, c, o);
   });
   this.live.clear();
+  this.buildHotView();
 };
 
 /* cells 的对象视图：把「行_列」键的对象访问转发给 store，保留原语义 */

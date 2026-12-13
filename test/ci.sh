@@ -64,7 +64,7 @@ run_node "3/9 公式引擎断言"     test/formula.assert.js
 run_node "4/9 安全断言"        test/security.assert.js
 run_node "5/9 加载期防护断言"   test/guard.assert.js
 step "6/9 撤销、增量、规模、样式池与流式快照断言"
-if node test/history.assert.js 2>&1 | tail -8 && node test/calc.assert.js 2>&1 | tail -5 && node test/incremental.assert.js 2>&1 | tail -6 && node test/scale.assert.js 2>&1 | tail -12 && node test/stylepool.assert.js 2>&1 | tail -12 && node test/snapshot.assert.js 2>&1 | tail -12; then :; else mark_fail "history-calc-incremental-scale-stylepool-snapshot"; fi
+if node test/history.assert.js 2>&1 | tail -8 && node test/calc.assert.js 2>&1 | tail -5 && node test/incremental.assert.js 2>&1 | tail -6 && node test/scale.assert.js 2>&1 | tail -12 && node test/stylepool.assert.js 2>&1 | tail -12 && node test/snapshot.assert.js 2>&1 | tail -12 && node test/hotview.assert.js 2>&1 | tail -8; then :; else mark_fail "history-calc-incremental-scale-stylepool-snapshot"; fi
 
 # ---- 7. 后端语法 ----------------------------------------------------------
 step "7/9 python -m py_compile server/server.py"

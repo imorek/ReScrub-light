@@ -563,14 +563,13 @@ function recalcGraphAll() {
   pendingSet = null;                /* 全量：窗口内所有公式格都要算 */
   buildingSheet = s;
   st.win.clear();                   /* 全量重算前清空窗口状态，顺带回收上一轮的格子临时态 */
-  st.each(function (r, c, o) { if (o.f) evalWindow(r + '_' + c, st); });
+  st.recalcKeys().forEach(function (k) { evalWindow(k, st); });
   buildingSheet = null;
 }
 /* 循环依赖统一回退到旧版 4 轮递归求值，避免 DFS 入口顺序改变既有循环结果。
    仅检测到回边时走这里；普通 DAG 始终使用上面的单遍缓存路径。 */
 function recalcAllLegacy() {
-  const s = CS(), st = s._store, keys = [];
-  st.each(function (r, c, o) { if (o.f || o.err) keys.push(r + '_' + c); });
+  const s = CS(), st = s._store, keys = st.recalcKeys();
   legacyMode = true;
   try {
     for (let i = 0; i < 4; i++) keys.forEach(k => {

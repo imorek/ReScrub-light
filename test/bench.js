@@ -41,7 +41,7 @@ const MIN_DELTA = 2;                                      /* 绝对增量门槛�
 /* 目标值：见 docs/optimization-plan.md 第 8 节、docs/scale-s1-plan.md 第 3.4 / 6 节
    与 docs/scale-s3-plan.md 第 5 节 */
 const BUDGET = {
-  'store.heapMB': 300, 'undo.snapshotMs': 200,
+  'store.heapMB': 300, 'undo.snapshotMs': 200, 'undo.snapshotStreamMs': 300,
   'undo.diffRestoreMs': 150, 'undo.diffStack60MB': 120,
   'calc.recalcMs': 2000, 'calc.edit1Ms': 16, 'calc.closure10kMs': 150,
   'viewport.layoutMs': 10, 'viewport.visRowsBinaryMs': 1,
@@ -82,7 +82,7 @@ console.log('（如需精确堆占用，用 node --expose-gc test/bench.js 运�
 
 /* ---- 1. 对象表存储 ---- */
 gc(); const h0 = heapMB(); const t0 = now();
-const cells = {};
+let cells = {};
 for (let r = 0; r < ROWS; r++) {
   for (let c = 0; c < COLS; c++) {
     cells[r + '_' + c] = { v: c === 0 ? r : ('文本' + r + '_' + c), f: '', s: null, cmt: '' };
@@ -201,6 +201,46 @@ row('列式存储 heap 增量', ((ms1.heap - ms0.heap) / 1048576).toFixed(1) + '
 row('列式存储 ArrayBuffer 增量', ((ms1.ab - ms0.ab) / 1048576).toFixed(1) + ' MB');
 row('列式存储 rss 增量', ((ms1.rss - ms0.rss) / 1048576).toFixed(1) + ' MB');
 
+/* ---- 10. 整簿快照（真实路径）----
+   §2 测的是「对照对象表」的序列化；这里测产品真实路径：S4.1 的
+   SheetStore.jsonCells() / snapshotJSON()（流式拼接）与旧实现 toPlain() + JSON.stringify 的对照。
+   两条路径必须逐字节一致，否则外部快照格式就变了。
+   先释放 §1 的对象表（1.2M 个对象，约 178 MB）——后面不再用到；否则它会与 60 MB 级的
+   快照串同时驻留，把默认堆顶到上限。 */
+cells = null; sheet.cells = null; gc();
+inVm('(function(){ var st = __benchStore;'
+   + " var sh = { name: 'Sheet1', cw: {}, rh: {}, merges: [], cells: makeCellsView(st), _store: st };"
+   + ' globalThis.__benchSheets = [sh]; })()');
+const LEGACY_JSON = '(function(){ var a = [], i, k, sh, o;'
+  + ' for (i = 0; i < __benchSheets.length; i++) { sh = __benchSheets[i]; o = {};'
+  + " for (k in sh) if (k !== 'cells' && k.charAt(0) !== '_') o[k] = sh[k];"
+  + ' o.cells = sh._store.toPlain(); a.push(o); }'
+  + ' return JSON.stringify({ sheets: a, cur: 0 }); })()';
+/* 新路径：纯拼接、无整簿中间对象，跑 3 次取最小值 */
+const tSnapNew = bestOf(3, function () { inVm('snapshotJSON(__benchSheets, 0).length;'); });
+/* 旧路径：toPlain() 会物化 120 万个临时对象，峰值内存高，只跑 2 次取最小值 */
+const tSnapOld = bestOf(2, function () { inVm(LEGACY_JSON + '.length;'); });
+const snapLen = inVm('snapshotJSON(__benchSheets, 0).length');
+row('整簿快照（S4.1 流式，真实路径）', tSnapNew.toFixed(0) + ' ms');
+row('整簿快照（旧 toPlain 物化）', tSnapOld.toFixed(0) + ' ms（对照）');
+row('整簿快照 JSON 体积', MB(snapLen) + ' MB');
+/* 瞬时堆增量：不 gc，量「刚做完这一次」的堆占用。注意这是「分配量」口径——它把还没来得及
+   回收的中间串也算进来，因此只适合两条路径横向比较；真实峰值内存请用隔离进程量：
+   node --expose-gc --max-old-space-size=3000 test/snapshot.peak.js old|new */
+function peakMB(fn) { gc(); const a = memSnapshot(); fn(); const b = memSnapshot(); return (b.heap - a.heap) / 1048576; }
+const peakNew = peakMB(function () { inVm('globalThis.__tmpS = snapshotJSON(__benchSheets, 0);'); });
+const peakOld = peakMB(function () { inVm('globalThis.__tmpS = ' + LEGACY_JSON + ';'); });
+inVm('globalThis.__tmpS = null;');
+row('快照瞬时分配量（流式，未 gc）', peakNew.toFixed(1) + ' MB（口径见注释，非峰值）');
+row('快照瞬时分配量（旧物化，未 gc）', peakOld.toFixed(1) + ' MB（对照）');
+/* 等价性硬校验：30 万行 / 300 个行块边界下，两条路径必须给出完全相同的字符串 */
+const sameSnap = inVm(LEGACY_JSON + ' === snapshotJSON(__benchSheets, 0)');
+if (sameSnap !== true) {
+  console.log('  ⚠ 流式快照与旧实现在 30 万行数据上不一致！');
+  process.exitCode = 1;
+}
+cells = null; inVm('globalThis.__benchSheets = null;'); gc();
+
 /* ---- 输出 ---- */
 console.log('指标'.padEnd(30) + '实测'.padEnd(10) + '目标');
 console.log('-'.repeat(78));
@@ -232,10 +272,16 @@ flat('列式存储构建（120 万格）', out[17][1], null);
 flat('列式存储 heap 增量', out[18][1], null);
 flat('列式存储 ArrayBuffer 增量', out[19][1], null);
 flat('列式存储 rss 增量', out[20][1], null);
+flat('整簿快照（S4.1 流式，真实路径）', out[21][1], 'undo.snapshotStreamMs');
+flat('整簿快照（旧 toPlain 物化）', out[22][1], null);
+flat('整簿快照 JSON 体积', out[23][1], null);
+flat('快照瞬时分配量（流式，未 gc）', out[24][1], null);
+flat('快照瞬时分配量（旧物化，未 gc）', out[25][1], null);
 console.log('-'.repeat(78));
 console.log('附：撤销栈若保留 60 层整簿快照，最坏约 ' + MB(snap.length * 60) + ' MB（S1 差分撤销已把它降到 ' + MB(L1000 * 60) + ' MB 量级）');
 console.log('（内存数字未用 --expose-gc 时为近似值，趋势与量级可靠）');
 console.log('（⚠ 标记表示已超 docs/optimization-plan.md 第 8 节的目标值，属预期——正是待优化项）');
+console.log('（快照峰值内存用隔离进程量：node --expose-gc --max-old-space-size=3000 test/snapshot.peak.js old|new）');
 
 const result = {
   meta: { rows: ROWS, cols: COLS, formulas: FML, node: process.version, at: new Date().toISOString() },
@@ -254,6 +300,10 @@ const result = {
     heapMB: (ms1.heap - ms0.heap) / 1048576,
     abMB: (ms1.ab - ms0.ab) / 1048576,
     rssMB: (ms1.rss - ms0.rss) / 1048576
+  },
+  snapshotStream: {
+    streamMs: tSnapNew, legacyMs: tSnapOld, jsonMB: parseFloat(MB(snapLen)),
+    allocStreamMB: peakNew, allocLegacyMB: peakOld
   }
 };
 if (SAVE) { fs.writeFileSync(path.resolve(SAVE), JSON.stringify(result, null, 2)); console.log('\n基线已保存 → ' + SAVE); }

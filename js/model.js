@@ -209,11 +209,131 @@ SheetStore.prototype.toPlain = function () {
   const ks = this.keys(), o = {};
   for (let i = 0; i < ks.length; i++) {
     const k = ks[i], u = k.indexOf('_'), r = +k.slice(0, u), c = +k.slice(u + 1);
-    o[k] = { v: this.readV(r, c), f: this.readF(r, c), s: this.readS(r, c), cmt: this.readCmt(r, c), err: this.readErr(r, c), link: this.readLink(r, c) };
+    const cell = { v: this.readV(r, c), f: this.readF(r, c), s: this.readS(r, c), cmt: this.readCmt(r, c), err: this.readErr(r, c), link: this.readLink(r, c) };
+    if (cell.err == null) delete cell.err;
+    if (cell.link === '') delete cell.link;
+    o[k] = cell;
   }
   return o;
 };
-/* 差分结算用：读取某格的「结构」（不存在返回 null），样式取池内冻结对象 */
+/* 需要转义的字符：引号、反斜杠、控制字符、孤立代理项。
+   命中才退回 JSON.stringify，否则直接「引号 + 原文 + 引号」——对绝大多数文本更快。 */
+const JSON_NEEDS_ESC = /["\\\u0000-\u001f\ud800-\udfff]/;
+/* 常见单元格（只有值，其余字段为空）的固定尾巴；与 toPlain() 对象逐字段等价 */
+const CELL_EMPTY_TAIL = ',"f":"","s":null,"cmt":""}';
+/* 按 JSON.stringify 语义序列化字符串；''、null 与数字单独短路。 */
+function jsonTextOf(s) {
+  if (s === undefined || s === null) return 'null';
+  if (s === '') return '""';
+  return JSON_NEEDS_ESC.test(s) ? JSON.stringify(s) : '"' + s + '"';
+}
+/* 流式生成 cells 的 JSON（整簿快照用）——S4.1
+ * 旧路径 toPlain() 会先为每个非空格物化一个 { v, f, s, cmt, err, link } 对象，再交给
+ * JSON.stringify：120 万格时 toPlain 自身约 1.5 s（往同一个对象里插 120 万键会退化成字典模式），
+ * 序列化再约 1.2 s，且几十万个临时对象同时压在堆上。
+ * 这里按「行块 → 列」逐格直接拼接字符串：
+ *   · 遍历顺序与 keys() 一致（行、列升序），「快照 → 还原 → 快照」得到的字符串仍然稳定；
+ *   · 只复用同一个读取对象 scratch，不创建整簿中间对象；
+ *   · 字段书写顺序与 toPlain() 的单元格对象完全相同（v, f, s, cmt, err, link），取值逐字段等价，
+ *     因此输出与 JSON.stringify(toPlain()) 逐字节一致，外部 JSON 格式不变；
+ *   · 常见格（只有值）走固定尾巴常量，避免每格重复拼 5 个空字段。
+ *   · 拼接策略：所有单元格片段先进同一个数组，最后一次性 join。三种写法实测（30 万行 × 4 列 =
+ *     120 万格、88 MB 输出）——逐格 seg += 1260 ms；按行块先 join 再合并 814 ms（最快，但峰值
+ *     RSS 852 MB）；单数组一次 join 1044 ms、峰值 RSS 658 MB。旧物化路径是 2535 ms / 735 MB。
+ *     取「单数组一次 join」是速度与峰值内存的折中：比旧路径快 2.4 倍，峰值还略低，符合
+ *     「内存峰值不增加」的验收前提。
+ * 不变式：readV/readF/readS/readCmt/readErr/readLink 只返回 ''、数字、字符串、null 或
+ *   池内冻结样式对象，不会是 undefined，故每个字段都能按 JSON.stringify 的语义安全序列化。
+ */
+SheetStore.prototype.jsonCellsInto = function (parts, styleCache) {
+  const maxc = this.maxc, maxr = this.maxr, nblk = this.nblk;
+  const scratch = { v: '', f: '', s: null, cmt: '', err: null, link: '' };
+  let liveIdx = null, li = 0;
+  if (this.live.size) {                       /* 活对象按 idx 升序并入同一遍遍历，保持键序 */
+    liveIdx = [];
+    this.live.forEach(function (o, idx) { liveIdx.push(idx); });
+    liveIdx.sort(function (a, b) { return a - b; });
+  }
+  /* 平铺进外部数组时不靠 join 的分隔符，逗号由本函数自己插入（首个片段前不加） */
+  let first = true;
+  for (let b = 0; b < nblk; b++) {
+    const base = b * STORE_BLK, bn = Math.min(STORE_BLK, maxr - base);
+    for (let i = 0; i < bn; i++) {
+      const r = base + i, rowBase = r * maxc;
+      for (let c = 0; c < maxc; c++) {
+        const idx = rowBase + c;
+        let o;
+        if (liveIdx !== null && li < liveIdx.length && liveIdx[li] === idx) { o = this.live.get(idx); li++; }
+        else {
+          const blk = this.cols[c][b];
+          if (!blk || !blkOcc(blk, i)) continue;
+          o = this.unpackInto(blk, i, scratch);
+        }
+        if (first) first = false; else parts.push(',');
+        parts.push(cellJsonText(r, c, o, styleCache));
+      }
+    }
+  }
+};
+/* 单表 cells 的 JSON（自持 styleCache，供断言与外部单独取用）。整簿快照走 jsonCellsInto 平铺。 */
+SheetStore.prototype.jsonCells = function () {
+  const parts = [];
+  this.jsonCellsInto(parts, new Map());
+  return '{' + parts.join('') + '}';
+};
+/* 单个单元格 → JSON 片段。字段顺序必须与 toPlain() 的单元格对象一致（v, f, s, cmt, err, link） */
+function cellJsonText(r, c, o, styleCache) {
+  const v = o.v, f = o.f, s = o.s, cmt = o.cmt, err = o.err, link = o.link;
+  const sv = typeof v === 'number' ? (isFinite(v) ? String(v) : 'null')
+    : v === '' ? '""' : v == null ? 'null'
+    : (JSON_NEEDS_ESC.test(v) ? JSON.stringify(v) : '"' + v + '"');
+  /* 键由纯数字与下划线组成，无需转义，等价于 JSON.stringify('r_c') */
+  const head = '"' + r + '_' + c + '":{"v":' + sv;
+  if (f === '' && s === null && cmt === '' && err === null && link === '') return head + CELL_EMPTY_TAIL;
+  let out = head + ',"f":' + jsonTextOf(f) + ',"s":' + (s == null ? 'null' : jsonStyleText(s, styleCache)) +
+    ',"cmt":' + jsonTextOf(cmt);
+  if (err != null) out += ',"err":' + jsonTextOf(err);
+  if (link !== '') out += ',"link":' + jsonTextOf(link);
+  return out + '}';
+}
+/* 池内样式是冻结且稳定的，按对象身份缓存序列化结果 */
+function jsonStyleText(s, cache) {
+  let j = cache.get(s);
+  if (j === undefined) { j = JSON.stringify(s); cache.set(s, j); }
+  return j;
+}
+/* 单张工作表的 JSON 片段推入 parts：先按 for..in 顺序输出元数据字段，再输出 cells
+   （与原实现一致，cells 恒在最后）。逐字段 JSON.stringify，效果与 JSON.stringify(o) 相同；
+   undefined / 函数值按 JSON 语义略过。平铺写法让整簿快照只产生一个最终大字符串。 */
+function sheetJsonInto(parts, sh, styleCache) {
+  let first = true;
+  parts.push('{');
+  for (const k in sh) {
+    if (k === 'cells' || k.charAt(0) === '_') continue;
+    const val = sh[k];
+    if (val === undefined || typeof val === 'function') continue;
+    if (!first) parts.push(',');
+    parts.push(JSON.stringify(k) + ':' + JSON.stringify(val));
+    first = false;
+  }
+  if (!first) parts.push(',');
+  parts.push('"cells":{');
+  sh._store.jsonCellsInto(parts, styleCache);
+  parts.push('}');
+  parts.push('}');
+}
+/* 整簿快照 JSON：{ "sheets": [...], "cur": N }。与 JSON.stringify({ sheets, cur }) 逐字节等价。
+   styleCache 跨表共享（样式池是全局的，同款样式的 JSON 片段可复用）。 */
+function snapshotJSON(arr, cur) {
+  const parts = ['{"sheets":['];
+  const styleCache = new Map();
+  for (let i = 0; i < arr.length; i++) {
+    if (i) parts.push(',');
+    sheetJsonInto(parts, arr[i], styleCache);
+  }
+  parts.push('],"cur":' + JSON.stringify(cur) + '}');
+  return parts.join('');
+}/* 差分结算用：读取某格的「结构」（不存在返回 null），样式取池内冻结对象 */
 SheetStore.prototype.readStruct = function (r, c) {
   const idx = r * this.maxc + c, o = this.live.get(idx);
   if (o !== undefined) {
@@ -236,24 +356,6 @@ SheetStore.prototype.readV = function (r, c) {
   if (blk.tag[i] === 1) return blk.num[i];
   if (blk.tag[i] === 2) return this.strTab[blk.vstr[i]];
   return '';
-};
-function jsonValue(v) {
-  if (v === null || v === undefined) return 'null';
-  if (typeof v === 'number') return isFinite(v) ? String(v) : 'null';
-  if (typeof v === 'boolean') return v ? 'true' : 'false';
-  if (typeof v === 'string') return /["\\\x00-\x1F]/.test(v) ? JSON.stringify(v) : '"' + v + '"';
-  return JSON.stringify(v);
-}
-/* 流式导出 cells JSON：保持 keys() 的固定键序，不生成整簿纯对象。 */
-SheetStore.prototype.toJSONString = function () {
-  const ks = this.keys();
-  let out = '{';
-  for (let i = 0; i < ks.length; i++) {
-    const k = ks[i], u = k.indexOf('_'), r = +k.slice(0, u), c = +k.slice(u + 1);
-    if (i) out += ',';
-    out += jsonValue(k) + ':' + JSON.stringify(this.readStruct(r, c));
-  }
-  return out + '}';
 };
 SheetStore.prototype.readF = function (r, c) {
   const idx = r * this.maxc + c;

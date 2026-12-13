@@ -29,17 +29,11 @@ let baseStruct = null;              /* 增量基线：Map<工作表名\u0001单�
 let baseSheets = '';                /* 基线时的工作表名单，用于识别「增删 / 改名工作表」这类结构变更 */
 
 /* 整簿 JSON 快照：保留给低频、且需要「整簿字符串」的场景（填充回退、流程复现起点、记录器 pre）。 */
-/* 整簿快照：cells 由存储显式导出为纯对象（不依赖 Proxy 的 ownKeys / 属性访问），
-   这样序列化既不会物化活对象，键序也稳定可复现。 */
+/* S4.1：改由存储层按行块流式拼接 JSON（snapshotJSON），不再先 toPlain() 物化整簿单元格对象。
+   输出格式与原先「for..in 抄元数据 + JSON.stringify({sheets, cur})」逐字节一致，
+   restore() 与所有外部调用点因此无需改动。 */
 function snapshot() {
-  const arr = [];
-  for (let i = 0; i < sheets.length; i++) {
-    const sh = sheets[i], o = {};
-    for (const k in sh) if (k !== 'cells' && k.charAt(0) !== '_') o[k] = sh[k];
-    const meta = JSON.stringify(o), cells = sh._store.toJSONString();
-    arr.push(meta === '{}' ? '{"cells":' + cells + '}' : meta.slice(0, -1) + ',"cells":' + cells + '}');
-  }
-  return '{"sheets":[' + arr.join(',') + '],"cur":' + JSON.stringify(curSheet) + '}';
+  return snapshotJSON(sheets, curSheet);
 }
 /* 整簿字符串恢复（外部低频调用）。注意：恢复后差分基线作废，下一次 pushUndo 会自动重建。 */
 function restore(str) {

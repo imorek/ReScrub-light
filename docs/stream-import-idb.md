@@ -1,0 +1,47 @@
+# P3-S4.3 · 流式导入与 IndexedDB 溢出存储
+
+> 日期：2026-12-14
+> 实现：`js/stream-import.js`、`js/backend.js`、`js/model.js` 与 IndexedDB/localStorage 回退。
+
+## 1. 流式导入
+
+### CSV
+
+- 分块状态机，不保存整表；支持 1 字节到 64KB 的任意分块边界。
+- 支持引号内逗号、双引号转义、CRLF、引号内换行、UTF-8 BOM 和 Unicode。
+- 按单元格回调 `{r,c,v}`，后端每 1000 行分批回写，避免一次性保存整表。
+
+### snapshot JSON
+
+- 增量 SAX 解析，不调用整文件 `JSON.parse`。
+- 支持字符串转义、数字、布尔/null、嵌套元数据对象和数组、空格换行和任意分块位置。
+- 按工作表回调 `{index,name,meta,cells}`，当前每张表的 cells 以数组返回供恢复使用。
+- 工作表恢复时写入 SheetStore，保留公式、样式、批注、错误和链接。
+
+### 文件读取
+
+`beFileChunks()` 使用 `Blob.slice()` 分块读取，只有调用 Python 后端时才拼接文本。避免 FileReader 一次性读出整份大文件。
+
+## 2. IndexedDB 溢出存储
+
+- 数据库 `rescrub-light-store`，对象仓库 `snapshots`，当前快照键为 `current`。
+- 优先 `saveWorkbookIDB()` 写入 IndexedDB，保存完整 snapshot JSON；
+- 不支持、打开失败、事务失败或配额失败时回退 localStorage；
+- `loadWorkbookIDB()` 优先从 IndexedDB 恢复，随后尝试 localStorage；
+- “数据增强”对话框新增“保存工作簿到 IndexedDB”和“从 IndexedDB 恢复”入口。
+
+这不是内存映射数据库：JSON 仍是整簿快照格式，主要价值是利用 IndexedDB 的容量和持久化能力，而不是消除快照本身的生成成本。
+
+## 3. 验证
+
+- `test/stream-import.assert.js`：115 条，覆盖 chunkSize=1/2/3/7/64/1024、Unicode、嵌套元数据和 1200 格；
+- `test/idb.assert.js`：7 条，覆盖优先保存、恢复、无 IndexedDB 回退、事务/配额失败回退；
+- `test/stream-backend.assert.js`：2 条，覆盖 Blob.slice 顺序和 JSON 工作表恢复；
+- 全部已加入 `test/ci.sh` 第 6 步，完整 CI 通过。
+
+## 4. 限制与后续
+
+- 当前输入接口为字符串或 `{chunks:[...]}`；后端已接入 `Blob.slice()` 分块文件读取，尚未直接接入网络 `ReadableStream`。
+- JSON 为避免整簿物化按工作表处理，但回调时仍保留该表的 cells 数组；后续可继续按行块分批交付。
+- 异步回调会被等待，但解析阶段没有逐单元格背压暂停。
+- 后续可进一步实现分块快照导出、IndexedDB 按 Block 存储和按需加载。

@@ -16,6 +16,9 @@
 | `stylepool.assert.js` | 样式池、冻结共享、复制-on-write 与快照 9 条 | jsdom |
 | `snapshot.assert.js` | 流式快照逐字节兼容、键序、特殊字符与多表 20 条 | jsdom |
 | `recalc.assert.js` | 块内窗口、数字依赖键、eachFormula 与易失依赖 16 条 | 无 |
+| `stream-import.assert.js` | CSV/JSON 分块导入、Unicode、嵌套元数据与 1200 格 115 条 | 无 |
+| `idb.assert.js` | IndexedDB 保存恢复与 localStorage 回退 7 条 | jsdom |
+| `stream-backend.assert.js` | Blob.slice 与工作表恢复 2 条 | 无 |
 | `bench.js` | 30 万行规模基准，支持 `--baseline` 劣化检出 | 无 |
 | `ci.sh` | 一键门禁（9 步） | node；python3 可选 |
 | `dialog-probe.js` | 被 `smoke.js` 复用的对话框体检探针 | 无 |
@@ -44,6 +47,9 @@ node test/calc.assert.js                  # 14 条缓存、依赖图与撤销自
 node test/stylepool.assert.js             # 9 条样式池断言
 node test/snapshot.assert.js              # 20 条流式快照断言
 node test/recalc.assert.js                # 16 条公式热数据视图断言
+node test/stream-import.assert.js         # 115 条流式导入断言
+node test/idb.assert.js                   # 7 条 IndexedDB 断言
+node test/stream-backend.assert.js        # 2 条导入后端断言
 node --expose-gc --max-old-space-size=3000 test/snapshot.peak.js new  # 隔离峰值内存
 node test/guard.assert.js                 # 故障注入（在临时副本上进行，不动工作树）
 python3 test/server.assert.py             # 本机 PYTHONHOME 异常时：env -u PYTHONHOME -u PYTHONPATH python3 …
@@ -55,7 +61,7 @@ BENCH_ROWS=100000 BENCH_COLS=8 node test/bench.js
 
 ## 当前状态
 
-全部 9 个门禁步骤通过：加载冒烟（真机 + vm 双路径）、公式断言 178/178、安全断言 5/5、加载期防护 8/8、撤销断言 21/21、缓存依赖断言 14/14、增量断言 17/17、样式池断言 9/9、流式快照断言 20/20、热数据视图断言 16/16、规模断言 13/13、后端接口 7/7、Python 编译通过、规模基准可采集。
+全部 9 个门禁步骤通过：加载冒烟（真机 + vm 双路径）、公式断言 178/178、安全断言 5/5、加载期防护 8/8、撤销断言 21/21、缓存依赖断言 14/14、增量断言 17/17、样式池断言 9/9、流式快照断言 20/20、热数据视图断言 16/16、流式导入断言 115/115、IndexedDB 断言 7/7、导入后端断言 2/2、规模断言 13/13、后端接口 7/7、Python 编译通过、规模基准可采集。
 
 **规模基准里有 ⚠ 标记是预期的**——它标出的是「已超过 `docs/optimization-plan.md` 第 9 节目标值」的项，正是待优化项（编辑 1 格重算 ~5.5 s vs 目标 16 ms（有效 30 万行引用）、撤销 ~1.4 s vs 目标 50 ms）。用 `--baseline` 建立基线后，这些数字的任何劣化都会被拦住。
 

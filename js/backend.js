@@ -133,6 +133,54 @@ function beDownload(name, text) {
   a.click();
   setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 400);
 }
+/* ------------------------- IndexedDB 溢出存储与 localStorage 回退 ------------------------- */
+const BE_SNAPSHOT_DB = 'rescrub-light-store', BE_SNAPSHOT_STORE = 'snapshots', BE_SNAPSHOT_LS = '__rescrub_snapshot__';
+function beOpenSnapshotDB() {
+  return new Promise(function (resolve, reject) {
+    if (typeof indexedDB === 'undefined') { reject(new Error('当前环境不支持 IndexedDB')); return; }
+    const req = indexedDB.open(BE_SNAPSHOT_DB, 1);
+    req.onupgradeneeded = function (e) {
+      const db = e.target.result;
+      if (!db.objectStoreNames.contains(BE_SNAPSHOT_STORE)) db.createObjectStore(BE_SNAPSHOT_STORE, { keyPath: 'id' });
+    };
+    req.onsuccess = function (e) { resolve(e.target.result); };
+    req.onerror = function () { reject(req.error || new Error('IndexedDB 打开失败')); };
+  });
+}
+function beSnapshotTx(db, mode) { return db.transaction(BE_SNAPSHOT_STORE, mode).objectStore(BE_SNAPSHOT_STORE); }
+function beSaveLocalFallback(json) { try { localStorage.setItem(BE_SNAPSHOT_LS, json); return true; } catch (e) { return false; } }
+function saveWorkbookIDB() {
+  const json = snapshot();
+  return beOpenSnapshotDB().then(function (db) {
+    return new Promise(function (resolve, reject) {
+      const tx = db.transaction(BE_SNAPSHOT_STORE, 'readwrite'), store = tx.objectStore(BE_SNAPSHOT_STORE);
+      store.put({ id: 'current', json: json, at: Date.now() });
+      tx.oncomplete = function () { resolve('indexeddb'); };
+      tx.onerror = function () { reject(tx.error || new Error('IndexedDB 写入失败')); };
+      tx.onabort = function () { reject(tx.error || new Error('IndexedDB 写入中止')); };
+    });
+  }).catch(function () {
+    return beSaveLocalFallback(json) ? 'localStorage' : 'memory';
+  });
+}
+function loadWorkbookIDB() {
+  return beOpenSnapshotDB().then(function (db) {
+    return new Promise(function (resolve, reject) {
+      const req = beSnapshotTx(db, 'readonly').get('current');
+      req.onsuccess = function () { resolve(req.result && req.result.json ? req.result.json : null); };
+      req.onerror = function () { reject(req.error || new Error('IndexedDB 读取失败')); };
+    });
+  }).then(function (json) {
+    if (json) { restore(json); return 'indexeddb'; }
+    const fallback = localStorage.getItem(BE_SNAPSHOT_LS);
+    if (fallback) { restore(fallback); return 'localStorage'; }
+    return 'empty';
+  }).catch(function () {
+    const fallback = localStorage.getItem(BE_SNAPSHOT_LS);
+    if (fallback) { restore(fallback); return 'localStorage'; }
+    return 'empty';
+  });
+}
 /* ------------------------- 对话框 ------------------------- */
 function beSyncDlg(dlg) {
   const dot = dlg.querySelector('.be-dot'), tt = dlg.querySelector('.tt'), sub = dlg.querySelector('.sub');
@@ -163,6 +211,20 @@ function beShowText(dlg, text) { dlg.querySelector('.be-out').innerHTML = '<div 
 /* 各操作：cmd 与按钮 data-be 对应 */
 function beRun(cmd, dlg) {
   if (cmd === 'check') { beCheck(false, function () { beSyncDlg(dlg); }); return; }
+  if (cmd === 'saveLocal') {
+    beShowText(dlg, '正在保存工作簿到 IndexedDB…');
+    saveWorkbookIDB().then(function (where) {
+      beShowText(dlg, where === 'indexeddb' ? '已保存到 IndexedDB（current）。' : 'IndexedDB 不可用或写入失败，已回退到 localStorage 保存。');
+    });
+    return;
+  }
+  if (cmd === 'loadLocal') {
+    loadWorkbookIDB().then(function (where) {
+      if (where === 'empty') { beShowText(dlg, '没有可恢复的工作簿快照。'); return; }
+      beShowText(dlg, '已从 ' + where + ' 恢复工作簿。');
+    });
+    return;
+  }
   if (cmd === 'export') {
     const u = beUsedRows();
     if (!u) { beShowText(dlg, '当前工作表还没有数据。'); return; }
@@ -215,11 +277,18 @@ function beRun(cmd, dlg) {
     return;
   }
 }
+async function beFileChunks(file, size) {
+  const chunks = [];
+  for (let off = 0; off < file.size; off += size) chunks.push(await file.slice(off, Math.min(file.size, off + size)).text());
+  return chunks;
+}
 function openDataBoostDlg() {
   const mask = el('div', 'mask'), dlg = el('div', 'dlg');
   dlg.style.width = '580px';
   const btns = [
     ['check', '检测本地服务'],
+    ['saveLocal', '保存工作簿到 IndexedDB'],
+    ['loadLocal', '从 IndexedDB 恢复'],
     ['import', '导入 CSV 到表格'],
     ['export', '导出当前工作表 CSV'],
     ['stats', '选区描述统计（后端）'],
@@ -238,7 +307,7 @@ function openDataBoostDlg() {
     '<div class="be-note">本地服务启动方式：在工程目录下执行 <code>python server/server.py</code>；' +
     '未启动时界面仍可正常使用（纯前端模式），只有标注「后端」的操作不可用。' +
     '服务只监听本机地址，可在命令后加 <code>--port 8888</code> 换端口，前端需相应修改服务地址。</div>' +
-    '<input type="file" id="beFile" accept=".csv,.txt" style="display:none">' +
+    '<input type="file" id="beFile" accept=".csv,.txt,.json" style="display:none">' +
     '</div>';
   mask.appendChild(dlg);
   document.body.appendChild(mask);
@@ -250,27 +319,51 @@ function openDataBoostDlg() {
     if (cmd === 'close') { mask.remove(); return; }
     beRun(cmd, dlg);
   });
-  dlg.querySelector('#beFile').addEventListener('change', function () {
+  dlg.querySelector('#beFile').addEventListener('change', async function () {
     const f = this.files && this.files[0];
     if (!f) return;
-    const fr = new FileReader();
-    fr.onload = function () {
-      const text = String(fr.result || '');
+    const text = { chunks: await beFileChunks(f, 65536) };
       if (BE.on) {
-        beCall('/api/csv/parse', { text: text }, function (err, j) {
+        beCall('/api/csv/parse', { text: text.chunks.join('') }, function (err, j) {
           if (err || !j || !j.ok) { beShowText(dlg, '解析失败：' + (err ? err.message : '服务返回异常')); return; }
           const ns = normSel();
           beWrite(ns.r1, ns.c1, j.rows);
           beShowTable(dlg, null, j.rows.slice(0, 30), '已导入 ' + j.rows.length + ' 行到 ' + refOf(ns.r1, ns.c1) + '（后端解析）');
         });
+      } else if (typeof importWorkbookTextStream === 'function') {
+        const isJson = /\.json$/i.test(f.name || '') || /^\s*\{\s*"sheets"/.test(text.chunks[0] || '');
+        if (isJson) {
+          importWorkbookTextStream(text, 'json', {
+            onSheet: function (sh) {
+              const sheet = mkSheet(sh.name || '导入表');
+              Object.assign(sheet, sh.meta || {});
+              (sh.cells || []).forEach(function (x) { sheet.cells[x.r + '_' + x.c] = x.cell; });
+              sheets.push(sheet);
+            }
+          }, 65536).then(function (stat) {
+            curSheet = 0; recalcAll(); renderGrid(); renderSheetTabs(); syncFxBar();
+            beShowText(dlg, '已流式导入 ' + stat.sheets + ' 张工作表、' + stat.cells + ' 个单元格。');
+          }).catch(function (e) { beShowText(dlg, 'JSON 导入失败：' + e.message); });
+        } else {
+          const ns = normSel(), batch = [];
+          let base = ns.r1;
+          importWorkbookTextStream(text, 'csv', {
+            onCell: function (x) {
+              if (x.r - base >= 1000) { beWrite(base, ns.c1, batch.splice(0)); base = x.r; }
+              if (!batch[x.r - base]) batch[x.r - base] = [];
+              batch[x.r - base][x.c] = x.v;
+            }
+          }, 65536).then(function (stat) {
+            beWrite(base, ns.c1, batch);
+            beShowText(dlg, '已流式导入 ' + stat.cells + ' 个单元格到 ' + refOf(ns.r1, ns.c1) + '（分块回写）');
+          }).catch(function (e) { beShowText(dlg, 'CSV 导入失败：' + e.message); });
+        }
       } else {
         const rows = beParseCsv(text);
         const ns = normSel();
         beWrite(ns.r1, ns.c1, rows);
         beShowTable(dlg, null, rows.slice(0, 30), '已导入 ' + rows.length + ' 行到 ' + refOf(ns.r1, ns.c1));
       }
-    };
-    fr.readAsText(f, 'utf-8');
   });
   beSyncDlg(dlg);
   beCheck(true, function () { beSyncDlg(dlg); });

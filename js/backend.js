@@ -213,10 +213,21 @@ function beImportCsvStream(text, ns) {
   pushUndo();
   const opts = { dirty: true, sheetName: CS().name };
   let rows = 0;
-  (text.chunks || [text]).forEach(function (chunk) { rows += storeWriteRows(store, rows, 0, sc.feed(chunk), opts); });
-  rows += storeWriteRows(store, rows, 0, sc.end(), opts);
-  recalcAll(); renderGrid(); syncFxBar();
-  return { rows: rows, cells: store.keys().length };
+  function feed(chunk) { rows += storeWriteRows(store, rows, 0, sc.feed(chunk), opts); }
+  function finish() {
+    rows += storeWriteRows(store, rows, 0, sc.end(), opts);
+    recalcAll(); renderGrid(); syncFxBar();
+    return { rows: rows, cells: store.keys().length };
+  }
+  if (text.chunks && typeof Symbol !== 'undefined' && Symbol.asyncIterator &&
+      typeof text.chunks[Symbol.asyncIterator] === 'function') {
+    return (async function () {
+      for await (const chunk of text.chunks) feed(chunk);
+      return finish();
+    })();
+  }
+  (text.chunks || [text]).forEach(feed);
+  return finish();
 }
 /* 各操作：cmd 与按钮 data-be 对应 */
 function beRun(cmd, dlg) {
@@ -292,6 +303,77 @@ async function beFileChunks(file, size) {
   for (let off = 0; off < file.size; off += size) chunks.push(await file.slice(off, Math.min(file.size, off + size)).text());
   return chunks;
 }
+function beUtf8Decoder() {
+  return typeof TextDecoder === 'function' ? new TextDecoder('utf-8') : null;
+}
+async function beReadFileChunk(file, start, end, decoder) {
+  const part = file.slice(start, end);
+  if (decoder && typeof part.arrayBuffer === 'function') {
+    return decoder.decode(await part.arrayBuffer(), { stream: true });
+  }
+  return part.text();
+}
+/* 大文件回退专用：逐块读取，调用方才决定何时消费下一块。 */
+async function* beFileChunkStream(file, size, firstText, firstEnd) {
+  const decoder = beUtf8Decoder();
+  let off = 0;
+  /* 旧测试/无 TextDecoder 环境可复用首块；真实 Blob 重新读首块以保持解码状态。 */
+  if (firstText !== undefined && !decoder) {
+    yield firstText;
+    off = firstEnd || 0;
+  }
+  for (; off < file.size; off += size) {
+    const text = await beReadFileChunk(file, off, Math.min(file.size, off + size), decoder);
+    if (text) yield text;
+  }
+  if (decoder) {
+    const tail = decoder.decode();
+    if (tail) yield tail;
+  }
+}
+const BE_DOWN_CELLS = 500000, BE_DOWN_BYTES = 16 * 1024 * 1024;
+function beSummaryCall(payload) {
+  return new Promise(function (resolve, reject) {
+    beCall('/api/csv/summary', payload, function (err, j) {
+      if (err || !j || !j.ok) reject(err || new Error(j && j.error ? j.error : '摘要接口失败'));
+      else resolve(j);
+    });
+  });
+}
+async function beEstimateCells(file) {
+  const text = await file.slice(0, 4096).text();
+  const first = text.split(/\r?\n/, 1)[0];
+  const cols = beParseCsv(first)[0] ? beParseCsv(first)[0].length : 1;
+  const lines = text.split(/\r?\n/).filter(function (x) { return x !== ''; }).length;
+  return Math.max(1, Math.ceil(file.size / 4096)) * Math.max(1, lines) * cols;
+}
+async function beUploadSummary(file, dlg) {
+  const chunkSize = 512 * 1024;
+  const decoder = beUtf8Decoder();
+  let first;
+  try {
+    const firstText = await beReadFileChunk(file, 0, Math.min(file.size, chunkSize), decoder);
+    first = await beSummaryCall({ phase: 'start', text: firstText });
+    for (let offset = chunkSize; offset < file.size; offset += chunkSize) {
+      const text = await beReadFileChunk(file, offset, Math.min(file.size, offset + chunkSize), decoder);
+      if (text) await beSummaryCall({ phase: 'append', id: first.id, text });
+    }
+    if (decoder) {
+      const tail = decoder.decode();
+      if (tail) await beSummaryCall({ phase: 'append', id: first.id, text: tail });
+    }
+    const summary = await beSummaryCall({ phase: 'finish', id: first.id });
+    beShowTable(dlg, ['统计项', '结果'], [
+      ['总行数', summary.rows], ['列数', summary.cols], ['分块数', summary.chunks],
+      ['字节数', summary.bytes], ['编码', summary.encoding], ['分隔符', summary.delimiter]
+    ], '已下沉到 Python/pandas 摘要接口（不将整份文件解析到前端内存）');
+    return true;
+  } catch (e) {
+    try { await beSummaryCall({ phase: 'cancel', id: first && first.id }); } catch (ignore) {}
+    return false;
+  }
+}
+
 function openDataBoostDlg() {
   const mask = el('div', 'mask'), dlg = el('div', 'dlg');
   dlg.style.width = '580px';
@@ -332,8 +414,17 @@ function openDataBoostDlg() {
   dlg.querySelector('#beFile').addEventListener('change', async function () {
     const f = this.files && this.files[0];
     if (!f) return;
-    const text = { chunks: await beFileChunks(f, 65536) };
-      if (BE.on) {
+    let localStream = false;
+    if (BE.on && (await beEstimateCells(f) > BE_DOWN_CELLS || f.size > BE_DOWN_BYTES)) {
+      const down = await beUploadSummary(f, dlg);
+      if (down) return;
+      localStream = true;
+    }
+    const firstText = localStream ? await f.slice(0, Math.min(f.size, 65536)).text() : '';
+    const text = localStream
+      ? { chunks: beFileChunkStream(f, 65536, firstText, Math.min(f.size, 65536)) }
+      : { chunks: await beFileChunks(f, 65536) };
+      if (BE.on && !localStream) {
         beCall('/api/csv/parse', { text: text.chunks.join('') }, function (err, j) {
           if (err || !j || !j.ok) { beShowText(dlg, '解析失败：' + (err ? err.message : '服务返回异常')); return; }
           const ns = normSel();
@@ -341,7 +432,7 @@ function openDataBoostDlg() {
           beShowTable(dlg, null, j.rows.slice(0, 30), '已导入 ' + j.rows.length + ' 行到 ' + refOf(ns.r1, ns.c1) + '（后端解析）');
         });
       } else if (typeof importWorkbookTextStream === 'function') {
-        const isJson = /\.json$/i.test(f.name || '') || /^\s*\{\s*"sheets"/.test(text.chunks[0] || '');
+        const isJson = /\.json$/i.test(f.name || '') || /^\s*\{\s*"sheets"/.test(localStream ? firstText : (text.chunks[0] || ''));
         if (isJson) {
           importWorkbookTextStream(text, 'json', {
             onSheet: function (sh) {
@@ -355,8 +446,10 @@ function openDataBoostDlg() {
             beShowText(dlg, '已流式导入 ' + stat.sheets + ' 张工作表、' + stat.cells + ' 个单元格。');
           }).catch(function (e) { beShowText(dlg, 'JSON 导入失败：' + e.message); });
         } else {
-          const ns = normSel(), result = beImportCsvStream(text, ns);
-          beShowText(dlg, '已流式导入 ' + result.rows + ' 行、' + result.cells + ' 个非空单元格到 ' + refOf(ns.r1, ns.c1) + '（直写列块）');
+          const ns = normSel();
+          Promise.resolve(beImportCsvStream(text, ns)).then(function (result) {
+            beShowText(dlg, '已流式导入 ' + result.rows + ' 行、' + result.cells + ' 个非空单元格到 ' + refOf(ns.r1, ns.c1) + '（直写列块）');
+          }).catch(function (e) { beShowText(dlg, 'CSV 导入失败：' + e.message); });
         }
       } else {
         const rows = beParseCsv(text);

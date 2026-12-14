@@ -28,6 +28,12 @@ const chunksOf = (text, size) => {
   for (let i = 0; i < text.length; i += size) out.push(text.slice(i, i + size));
   return out;
 };
+async function* asyncChunksOf(text, size) {
+  for (let i = 0; i < text.length; i += size) {
+    await Promise.resolve();
+    yield text.slice(i, i + size);
+  }
+}
 let assertions = 0;
 function ok(value, message) { assert.ok(value, message); assertions++; }
 function equal(actual, expected, message) {
@@ -182,6 +188,20 @@ async function testLarge() {
     '默认分块统计');
 }
 
+async function testAsyncSources() {
+  const csvText = 'a,"b,c"\n文本🙂,z\n';
+  const expectedCsv = (await readCsv(csvText, 1, true)).cells;
+  const cells = [];
+  const csvStat = await context.importCsvTextStream({ chunks: asyncChunksOf(csvText, 2) }, cell => cells.push(cell), 3);
+  equal(cells, expectedCsv, '异步分块 CSV 与数组分块语义一致');
+  equal(plain(csvStat), { format: 'csv', cells: expectedCsv.length, bytes: Buffer.byteLength(csvText) }, '异步 CSV bytes/cells 统计');
+
+  const sheets = [];
+  const jsonStat = await context.importJsonTextStream({ chunks: asyncChunksOf(jsonText, 7) }, sheet => sheets.push(sheet), 11);
+  equal(sheets, expectedSheets(workbook), '异步分块 JSON 与数组分块语义一致');
+  equal(plain(jsonStat), { format: 'json', cells: 6, sheets: 2, bytes: Buffer.byteLength(jsonText) }, '异步 JSON bytes/cells/sheets 统计');
+}
+
 async function testDispatchAndCallbacks() {
   const csvCells = [];
   const csvStat = await context.importWorkbookTextStream('a,b', 'csv', { onCell: c => csvCells.push(c) }, 1);
@@ -203,6 +223,7 @@ async function testDispatchAndCallbacks() {
   await testCsv();
   await testJson();
   await testLarge();
+  await testAsyncSources();
   await testDispatchAndCallbacks();
   ok(parseLengths.every(n => n <= 128), 'VM 内没有整文件 JSON.parse');
   console.log('stream-import.assert.js: PASS (' + assertions + ' assertions, chunkSizes=' + sizes.join(',') + ')');

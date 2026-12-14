@@ -52,6 +52,28 @@ function _streamImportFeed(text, chunkSize, push) {
   return bytes;
 }
 
+async function _streamImportFeedAsync(text, chunkSize, push) {
+  var source = text && text.chunks;
+  var bytes = 0, byteState = { high: false };
+  for await (var item of source) {
+    var part = typeof item === 'string' ? item : String(item);
+    bytes += _streamImportBytes(part, byteState);
+    for (var p = 0; p < part.length; p += chunkSize) {
+      push(part.slice(p, Math.min(part.length, p + chunkSize)));
+    }
+  }
+  if (byteState.high) bytes += 3;
+  return bytes;
+}
+
+function _streamImportFeedMaybeAsync(text, chunkSize, push) {
+  if (text && text.chunks && typeof Symbol !== 'undefined' && Symbol.asyncIterator &&
+      typeof text.chunks[Symbol.asyncIterator] === 'function') {
+    return _streamImportFeedAsync(text, chunkSize, push);
+  }
+  return Promise.resolve(_streamImportFeed(text, chunkSize, push));
+}
+
 function _streamImportCallback(fn, value, pending) {
   if (!fn) return;
   var result = fn(value);
@@ -166,7 +188,7 @@ async function importCsvTextStream(text, onCell, chunkSize) {
   if (onCell != null && typeof onCell !== 'function') throw new TypeError('onCell 必须是函数');
   var size = _streamImportChunkSize(chunkSize);
   var parser = new _streamImportCsv(onCell);
-  var bytes = _streamImportFeed(text, size, function (s) { parser.push(s); });
+  var bytes = await _streamImportFeedMaybeAsync(text, size, function (s) { parser.push(s); });
   parser.finish();
   if (parser.pending.length) await Promise.all(parser.pending);
   return { format: 'csv', cells: parser.cells, bytes: bytes };
@@ -393,7 +415,7 @@ async function importJsonTextStream(text, onSheet, chunkSize) {
   if (onSheet != null && typeof onSheet !== 'function') throw new TypeError('onSheet 必须是函数');
   var size = _streamImportChunkSize(chunkSize);
   var parser = new _streamImportJson(onSheet);
-  var bytes = _streamImportFeed(text, size, function (s) { parser.push(s); });
+  var bytes = await _streamImportFeedMaybeAsync(text, size, function (s) { parser.push(s); });
   parser.finish();
   if (parser.pending.length) await Promise.all(parser.pending);
   return { format: 'json', cells: parser.cells, sheets: parser.sheets, bytes: bytes };

@@ -601,6 +601,120 @@ def calc_describe(rows, header=True):
     return {"headers": ["列", "计数", "求和", "平均", "中位", "最小", "最大", "标准差"], "rows": out}
 
 
+# ---------------------------------------------------------------- CSV 超限摘要
+SUMMARY_CHUNK_ROWS = 5000
+SUMMARY_MAX_BYTES = 512 * 1024 * 1024
+SUMMARY_MAX_ROWS = 2000000
+SUMMARY_SESSIONS = {}
+
+
+def _summary_records(buf, delimiter):
+    """只切出完整 CSV 记录；引号内换行和跨块转义引号留在 tail。"""
+    records = []
+    start = 0
+    i = 0
+    in_quotes = False
+    field_start = True
+    n = len(buf)
+    while i < n:
+        ch = buf[i]
+        if in_quotes:
+            if ch == '"':
+                if i + 1 >= n:
+                    break
+                if buf[i + 1] == '"':
+                    i += 2
+                    continue
+                in_quotes = False
+            i += 1
+            continue
+        if ch == '"' and field_start:
+            in_quotes = True
+            field_start = False
+            i += 1
+            continue
+        if ch == delimiter:
+            field_start = True
+            i += 1
+            continue
+        if ch == '\r' or ch == '\n':
+            end = i + 1
+            if ch == '\r' and end < n and buf[end] == '\n':
+                end += 1
+            records.append(buf[start:end])
+            start = end
+            i = end
+            field_start = True
+            continue
+        field_start = False
+        i += 1
+    return records, buf[start:]
+
+
+def summary_text_rows(session, lines):
+    if not lines:
+        return
+    if pd is not None:
+        import io
+        # 输入是完整 CSV 记录，不在记录之间额外插入换行
+        for frame in pd.read_csv(io.StringIO(''.join(lines)), sep=session.delimiter,
+                                 header=None, dtype=str, keep_default_na=False,
+                                 chunksize=SUMMARY_CHUNK_ROWS):
+            frame = frame.fillna('')
+            for row in frame.itertuples(index=False, name=None):
+                summary_row(session, list(row))
+    else:
+        import csv as _csv
+        for row in _csv.reader(lines, delimiter=session.delimiter):
+            if not row:
+                continue
+            summary_row(session, row)
+
+
+def summary_row(session, row):
+    session.rows += 1
+    if session.rows > SUMMARY_MAX_ROWS:
+        raise ValueError('摘要行数超过服务端 200 万行上限')
+    session.cols = max(session.cols, len(row))
+    if len(session.preview) < 50:
+        session.preview.append(row)
+
+
+class CsvSummarySession:
+    def __init__(self, delimiter):
+        import uuid
+        self.id = uuid.uuid4().hex
+        self.delimiter = delimiter or ','
+        if len(self.delimiter) != 1:
+            raise ValueError('CSV 分隔符必须是单字符')
+        self.rows = 0
+        self.cols = 0
+        self.preview = []
+        self.bytes = 0
+        self.chunks = 0
+        self.tail = ''
+        self.at = time.time()
+
+    def feed(self, text):
+        if not text:
+            return
+        self.chunks += 1
+        self.bytes += len(text.encode('utf-8'))
+        if self.bytes > SUMMARY_MAX_BYTES:
+            raise ValueError('摘要文件超过服务端 512MB 上限')
+        buf = self.tail + text
+        records, self.tail = _summary_records(buf, self.delimiter)
+        summary_text_rows(self, records)
+
+    def finish(self):
+        if self.tail:
+            summary_text_rows(self, [self.tail])
+            self.tail = ''
+        return {'ok': True, 'rows': self.rows, 'cols': self.cols, 'totalRows': self.rows,
+                'preview': self.preview, 'encoding': 'utf-8', 'delimiter': self.delimiter,
+                'chunks': self.chunks, 'bytes': self.bytes}
+
+
 # ---------------------------------------------------------------- HTTP
 class Handler(BaseHTTPRequestHandler):
     server_version = "WpsCloneBackend/" + VERSION
@@ -699,7 +813,7 @@ class Handler(BaseHTTPRequestHandler):
                 "python": sys.version.split()[0],
                 "pandas": pd is not None,
                 "pandas_version": getattr(pd, "__version__", "") if pd is not None else "",
-                "features": ["stats", "pivot", "sort", "dedup", "csv", "describe", "db", "log"],
+                "features": ["stats", "pivot", "sort", "dedup", "csv", "describe", "summary", "db", "log"],
                 "db_kinds": [k for k in DB_KINDS],
                 "log": {"file": LOG_FILE, "level": LOG_LEVEL, "buffer": len(LOG_BUF)},
             })
@@ -724,7 +838,40 @@ class Handler(BaseHTTPRequestHandler):
         if p is None:
             return
         try:
-            if path == "/api/stats":
+            if path == "/api/csv/summary":
+                phase = str(p.get('phase', 'start'))
+                now = time.time()
+                for sid, sess in list(SUMMARY_SESSIONS.items()):
+                    if now - sess.at > 600:
+                        del SUMMARY_SESSIONS[sid]
+                if phase == 'start':
+                    if len(SUMMARY_SESSIONS) >= 32:
+                        oldest = min(SUMMARY_SESSIONS, key=lambda x: SUMMARY_SESSIONS[x].at)
+                        del SUMMARY_SESSIONS[oldest]
+                    sess = CsvSummarySession(str(p.get('delimiter') or ','))
+                    sess.feed(str(p.get('text') or ''))
+                    SUMMARY_SESSIONS[sess.id] = sess
+                    self._json({'ok': True, 'id': sess.id, 'chunks': sess.chunks})
+                elif phase == 'append':
+                    sess = SUMMARY_SESSIONS.get(str(p.get('id') or ''))
+                    if not sess:
+                        self._json({'ok': False, 'error': '摘要会话不存在或已过期'}, 404)
+                    else:
+                        sess.feed(str(p.get('text') or ''))
+                        sess.at = now
+                        self._json({'ok': True, 'id': sess.id, 'chunks': sess.chunks})
+                elif phase == 'finish':
+                    sess = SUMMARY_SESSIONS.pop(str(p.get('id') or ''), None)
+                    if not sess:
+                        self._json({'ok': False, 'error': '摘要会话不存在或已过期'}, 404)
+                    else:
+                        self._json(sess.finish())
+                elif phase == 'cancel':
+                    SUMMARY_SESSIONS.pop(str(p.get('id') or ''), None)
+                    self._json({'ok': True})
+                else:
+                    self._json({'ok': False, 'error': '未知摘要阶段'}, 400)
+            elif path == "/api/stats":
                 self._json({"ok": True, "stats": calc_stats(p.get("values") or [])})
             elif path == "/api/pivot":
                 self._json({"ok": True, **calc_pivot(p.get("rows") or [], int(p.get("keyCol", 0)),

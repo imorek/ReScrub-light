@@ -139,7 +139,8 @@
 - 原生 fileOpen 流式导入已落地：进度取消、读够 MAXR 即停、整体撤销；
 - 独立 `import.bench.js` 30 万行实测 1332ms、首块 29ms、峰值 RSS 增量 76.5MB，全部达标；
 - `test/import.assert.js` 33 条与 `test/import.bench.js` 已纳入门禁；
-- 后续待办：S4.3.2 超限下沉、S4.3.3 按 Block 换出与按需加载。
+- **S4.3.2 已完成**：超限 CSV 按 512 KiB 分块下沉 `/api/csv/summary`，估算阈值 >50 万格或 >16 MiB；摘要失败回退异步本地流式导入，服务端大小/行数上限与 Origin 防护已纳入测试。详见 `docs/summary-offload.md`。
+- 后续待办：S4.3.3 按 Block 换出与按需加载。
 
 - CSV/JSON 分块解析与 Blob.slice 文件读取已接入后端；
 - IndexedDB 优先、localStorage 回退的工作簿保存/恢复已接入数据增强对话框；

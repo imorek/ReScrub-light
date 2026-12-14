@@ -88,6 +88,11 @@ def raw(req, port=None):
     return code, data
 
 
+def post_json(path, obj):
+    data = json.dumps(obj, ensure_ascii=False).encode('utf-8')
+    return raw((f'POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {len(data)}\r\nConnection: close\r\n\r\n').encode() + data)
+
+
 def main():
     print('本地服务加固验收（P1-4）')
     proc = start()
@@ -119,6 +124,64 @@ def main():
 
         code, _ = raw(b"POST /api/stats HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
         chk('正常小请求体正常处理（200）', code == 200, code)
+
+        code, data = post_json('/api/csv/summary', {'phase': 'start', 'text': 'a,b\n1,"x,y"\n'})
+        chk('摘要 start 返回会话 id', code == 200, code)
+        sid = json.loads(data.split(b'\r\n\r\n', 1)[1].decode('utf-8')).get('id', '')
+        code, _ = post_json('/api/csv/summary', {'phase': 'append', 'id': sid, 'text': '2,z\n'})
+        chk('摘要 append 接受分块', code == 200, code)
+        code, data = post_json('/api/csv/summary', {'phase': 'finish', 'id': sid})
+        summary = json.loads(data.split(b'\r\n\r\n', 1)[1].decode('utf-8'))
+        chk('摘要行数与列数正确', summary.get('rows') == 3 and summary.get('cols') == 2, summary)
+        chk('摘要预览、编码和分块统计完整', len(summary.get('preview', [])) == 3 and summary.get('chunks') == 2 and summary.get('bytes', 0) > 0, summary)
+        code, _ = post_json('/api/csv/summary', {'phase': 'finish', 'id': 'missing'})
+        chk('已完成会话再次 finish 返回 404', code == 404, code)
+        code, data = raw(b"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        chk('health features 含 summary', 'summary' in (json.loads(data.split(b'\r\n\r\n', 1)[1].decode('utf-8')).get('features') or []), code)
+
+        code, data = post_json('/api/csv/summary', {'phase': 'start', 'delimiter': ';', 'text': 'a;b\n1;2\n'})
+        sid = json.loads(data.split(b'\r\n\r\n', 1)[1].decode('utf-8')).get('id', '')
+        code, data = post_json('/api/csv/summary', {'phase': 'finish', 'id': sid})
+        summary = json.loads(data.split(b'\r\n\r\n', 1)[1].decode('utf-8'))
+        chk('摘要保留首行并支持自定义分隔符', code == 200 and summary.get('rows') == 2 and summary.get('preview', [['']])[0] == ['a', 'b'], summary)
+
+        code, data = post_json('/api/csv/summary', {'phase': 'start', 'text': 'a,b\n1,"x'})
+        sid = json.loads(data.split(b'\r\n\r\n', 1)[1].decode('utf-8')).get('id', '')
+        post_json('/api/csv/summary', {'phase': 'append', 'id': sid, 'text': 'y\nq"\n2,z\n'})
+        code, data = post_json('/api/csv/summary', {'phase': 'finish', 'id': sid})
+        summary = json.loads(data.split(b'\r\n\r\n', 1)[1].decode('utf-8'))
+        chk('摘要跨分块保留引号内换行', summary.get('rows') == 3 and summary.get('preview', [])[1] == ['1', 'xy\nq'], summary)
+
+        code, data = post_json('/api/csv/summary', {'phase': 'start', 'text': 'a,b\n1,"x\n'})
+        sid = json.loads(data.split(b'\r\n\r\n', 1)[1].decode('utf-8')).get('id', '')
+        post_json('/api/csv/summary', {'phase': 'append', 'id': sid, 'text': 'y",z\n2,q\n'})
+        code, data = post_json('/api/csv/summary', {'phase': 'finish', 'id': sid})
+        summary = json.loads(data.split(b'\r\n\r\n', 1)[1].decode('utf-8'))
+        chk('分块落在引号内换行边界仍按完整记录统计', summary.get('rows') == 3 and summary.get('preview', [])[1] == ['1', 'x\ny', 'z'], summary)
+
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('rs_summary_unit', SERVER)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        old_bytes, old_rows = mod.SUMMARY_MAX_BYTES, mod.SUMMARY_MAX_ROWS
+        try:
+            mod.SUMMARY_MAX_BYTES = 8
+            sess = mod.CsvSummarySession(',')
+            try:
+                sess.feed('0123456789')
+                chk('摘要文件大小上限生效', False, '未拒绝超限输入')
+            except ValueError:
+                chk('摘要文件大小上限生效', True)
+            mod.SUMMARY_MAX_ROWS = 2
+            sess = mod.CsvSummarySession(',')
+            try:
+                sess.feed('a,b\n1,2\n3,4\n')
+                sess.finish()
+                chk('摘要行数上限生效', False, '未拒绝超限行数')
+            except ValueError:
+                chk('摘要行数上限生效', True)
+        finally:
+            mod.SUMMARY_MAX_BYTES, mod.SUMMARY_MAX_ROWS = old_bytes, old_rows
     finally:
         proc.terminate()
         try:

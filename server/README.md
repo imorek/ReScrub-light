@@ -38,6 +38,7 @@ Python 版本要求：3.9 及以上（已在 3.13 上验证）。**只使用标�
 | POST | `/api/csv/parse` | `{"text":"a,b\n1,2","delimiter":","}` | 二维数组 |
 | POST | `/api/csv/build` | `{"rows":[[...]],"delimiter":","}` | CSV 文本 |
 | POST | `/api/describe` | `{"rows":[[...]],"header":true}` | 每列描述统计 |
+| POST | `/api/csv/summary` | `{"phase":"start|append|finish|cancel","id":"…","text":"…"}` | 超限 CSV 分块摘要：行数、列数、前 50 行预览、字节数与分块数 |
 | GET | `/api/db/types` | — | 支持的数据库类型与驱动安装状态 |
 | POST | `/api/db/test` | `{"kind":"sqlite","database":"/path/app.db"}` | 连接测试 |
 | POST | `/api/db/tables` | 同上 | 库中的表 / 集合 |
@@ -47,6 +48,17 @@ Python 版本要求：3.9 及以上（已在 3.13 上验证）。**只使用标�
 
 请求体用 `text/plain` 发送 JSON，避免浏览器跨域预检；响应统一带
 `Access-Control-Allow-Origin: *`，所以 `file://` 直接打开的页面也能连上本机服务。
+
+### 超限 CSV 摘要
+
+前端在估算超过 50 万格或文件超过 16 MiB 且服务在线时，按 512 KiB 分块调用
+`/api/csv/summary`。每次请求仍受 16 MiB 请求体上限约束，整个文件可以大于 16 MiB；
+会话最多 32 个、600 秒过期，单会话最多 512 MiB / 200 万行。
+
+摘要只返回统计和前 50 行预览，**不会把整份大文件写回工作表**。上传或摘要失败时，
+前端回退到本地异步分块导入。pandas 可用时使用 `chunksize=5000`，未安装时使用标准库
+`csv.reader`；两者都不需要把整个文件保存在服务端。详细契约与基准见
+`docs/summary-offload.md`。
 
 ## 日志
 

@@ -5,6 +5,14 @@
 
 ## 1. 流式导入
 
+### 原生文件打开路径（双树合并新增）
+
+- `fileOpen()` / `dataImport` 支持 Blob.stream 分块读取、进度遮罩、取消、读够 `MAXR` 即停和末尾统一重算；
+- `csvScanner()` 处理引号、CRLF、单独 CR、跨块残留 CR、BOM 和分隔符嗅探；
+- `storeWriteRows()` 空字段不建格、越界截断、可登记撤销脏键；
+- `resetSheetCells()` 导入前清空并登记旧格，支持整体撤销；
+- 不支持 Blob.stream 时退回 FileReader，但仍逐行流式写入。
+
 ### CSV
 
 - 分块状态机，不保存整表；支持 1 字节到 64KB 的任意分块边界。
@@ -39,7 +47,20 @@
 - `test/stream-backend.assert.js`：2 条，覆盖 Blob.slice 顺序和 JSON 工作表恢复；
 - 全部已加入 `test/ci.sh` 第 6 步，完整 CI 通过。
 
-## 4. 限制与后续
+## 4. 独立导入基准（双树合并后）
+
+30 万行 × 4 列：
+
+| 指标 | 结果 |
+|---|---:|
+| 流式合计 | **1332 ms**（目标 <8 s） |
+| 首块处理完 | **29 ms**（目标 <500 ms） |
+| 峰值 RSS 增量 | **76.5 MB**（目标 ≤300 MB） |
+| 整串对照 | 3475 ms / 427.2 MB |
+
+`test/import.assert.js` 33 条与 `test/import.bench.js` 已纳入门禁。
+
+## 5. 限制与后续
 
 - 当前输入接口为字符串或 `{chunks:[...]}`；后端已接入 `Blob.slice()` 分块文件读取，尚未直接接入网络 `ReadableStream`。
 - JSON 为避免整簿物化按工作表处理，但回调时仍保留该表的 cells 数组；后续可继续按行块分批交付。

@@ -138,6 +138,9 @@ const RIBBON = {
     ] }
   ],
   data: [
+    { name: '获取与转换', items: [
+      B('dataImport', 'openFile', '导入数据'), B('fileExportCsv2', 'tableTool', '导出 CSV')
+    ] },
     { name: '排序与筛选', items: [
       B('sortCustom', 'sort', '排序', AR), B('filterAuto', 'filter', '筛选', AR),
       { k: 'col', rows: [

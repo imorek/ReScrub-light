@@ -326,13 +326,150 @@ function showFileMenu(anchor) {
     { label: '退出', icon: 'close', act: 'fileExit' }
   ]);
 }
+/* =======================================================================
+   S4.3.1 流式导入：打开文件…（CSV / TSV / TXT）
+   -----------------------------------------------------------------------
+   大文件不再「先整串读进内存、再整表解析」：用 Blob.stream() 按块读取，边读边解析
+   边写进列块，每块之间交还一次事件循环，因此首屏先绘制、进度条能推进、可随时取消。
+   行数超过表格上限时读够就停，不把整个文件读完。浏览器不支持流式读取时退回
+   FileReader 整串读取，但解析与写入仍是流式的（仍是逐行直写，不建中间整表）。
+   ======================================================================= */
+const IMP_CHUNK = 1048576;            /* 退回路径每次切片的字符数（约 1 MB） */
+let impBusy = false, impCancel = false, impMask = null;
+
+/* 进度遮罩：纯内联样式，不再往 CSS 文件里加一段需要同步到单文件版的规则 */
+function impShow(name) {
+  impCancel = false;
+  const m = document.createElement('div');
+  m.className = 'mask';
+  m.id = 'impMask';
+  m.innerHTML =
+    '<div style="min-width:340px;max-width:440px;background:#fff;border-radius:10px;padding:18px 20px;box-shadow:0 12px 32px rgba(20,32,50,.28)">' +
+    '<div style="font-size:14px;font-weight:600;color:#1f2937;margin-bottom:4px">正在导入</div>' +
+    '<div id="impFile" style="font-size:12px;color:#6b7280;word-break:break-all;margin-bottom:12px"></div>' +
+    '<div style="height:8px;border-radius:6px;background:#eef1f5;overflow:hidden;margin-bottom:8px">' +
+    '<div id="impBar" style="height:100%;width:0%;background:#2f6fed;transition:width .12s linear"></div></div>' +
+    '<div id="impInfo" style="font-size:12px;color:#6b7280"></div>' +
+    '<div style="text-align:right;margin-top:14px"><button class="btn" id="impCancelBtn">取消</button></div>' +
+    '</div>';
+  document.body.appendChild(m);
+  m.querySelector('#impFile').textContent = name || '';
+  m.querySelector('#impCancelBtn').onclick = function () { impCancel = true; };
+  impMask = m;
+  return m;
+}
+function impProgress(ov, got, total, rows) {
+  const bar = ov.querySelector('#impBar'), info = ov.querySelector('#impInfo');
+  const pct = total > 0 ? Math.min(100, Math.round(got / total * 100)) : 0;
+  if (bar) bar.style.width = pct + '%';
+  if (info) info.textContent = '已读取 ' + pct + '%　已写入 ' + rows + ' 行';
+}
+function impHide() { if (impMask && impMask.parentNode) impMask.parentNode.removeChild(impMask); impMask = null; }
+
+function importCsvFile(file) {
+  if (impBusy) { toast('正在导入，请稍候'); return; }
+  impBusy = true;
+  const t0 = Date.now();
+  const ov = impShow(file.name);
+  /* 导入整体记为一步操作：resetSheetCells 登记被覆盖的旧格、storeWriteRows 登记新格，
+     下一次操作结算时差分正好是这次导入，Ctrl+Z 可整体回退。 */
+  pushUndo();
+  resetSheetCells(CS());
+  invalidateGraph();
+  const sc = csvScanner(null);
+  const canStream = typeof file.stream === 'function' && typeof TextDecoder === 'function';
+  const decoder = canStream ? new TextDecoder('utf-8') : null;
+  let r0 = 0, bytes = 0, truncated = false, stopped = false;
+
+  function writeChunk(rows) {
+    if (!rows.length) return;
+    r0 += storeWriteRows(CS()._store, r0, 0, rows, { dirty: true, sheetName: CS().name });
+  }
+  function resultMsg() {
+    return truncated
+      ? '已导入 ' + r0 + ' 行（超出表格 ' + MAXR + ' 行上限，已截断）'
+      : '已导入 ' + r0 + ' 行';
+  }
+  /* 统一收尾：导入期间不逐格重算，末尾一次性 recalcAll，避免几十万次增量求值 */
+  function finish(msg) {
+    if (stopped) return; stopped = true;
+    recalcAll(); invalidateGraph(); layout(); renderGrid(); renderSheetTabs(); syncFxBar(); autoSaveHint();
+    impHide(); impBusy = false;
+    if (!r0) { undoStack.pop(); dirtyKeys = null; updateUndoBtns(); }   /* 一个字都没写进：不留空层 */
+    else settleTop();
+    toast(msg + '（用时 ' + (Date.now() - t0) + ' ms）');
+  }
+  function cancel() {
+    if (stopped) return; stopped = true;
+    settleTop(); impHide(); impBusy = false;
+    toast('已取消导入，已写入的部分可用 Ctrl+Z 回退');
+  }
+
+  if (canStream) {
+    /* 路径一：Blob.stream() 分块读取（首屏最早可绘制、内存最省、读够即停） */
+    const reader = file.stream().getReader();
+    (function pump() {
+      if (impCancel) { try { reader.cancel(); } catch (e) { } cancel(); return; }
+      reader.read().then(function (res) {
+        if (stopped) return;
+        if (res.done) {
+          const fin = decoder.decode();                                 /* 冲刷残留的多字节半字符 */
+          if (fin) writeChunk(sc.feed(fin));
+          writeChunk(sc.end());
+          finish(resultMsg());
+          return;
+        }
+        bytes += res.value.length;
+        writeChunk(sc.feed(decoder.decode(res.value, { stream: true })));
+        impProgress(ov, bytes, file.size, r0);
+        if (r0 >= MAXR) { truncated = true; try { reader.cancel(); } catch (e) { } finish(resultMsg()); return; }
+        setTimeout(pump, 0);                                            /* 交还事件循环：首屏先绘制 */
+      }, function () { finish(resultMsg()); });
+    })();
+  } else {
+    /* 路径二：退回 FileReader 整串读取，切片喂给同一个流式解析器 */
+    const fr = new FileReader();
+    fr.onload = function () {
+      const txt = String(fr.result);
+      (function pump2() {
+        if (impCancel) { cancel(); return; }
+        if (stopped) return;
+        const end = Math.min(bytes + IMP_CHUNK, txt.length);
+        bytes = end;
+        writeChunk(sc.feed(txt.slice(Math.max(0, end - IMP_CHUNK), end)));
+        impProgress(ov, bytes, txt.length, r0);
+        if (end >= txt.length) { writeChunk(sc.end()); finish(resultMsg()); return; }
+        if (r0 >= MAXR) { truncated = true; finish(resultMsg()); return; }
+        setTimeout(pump2, 0);
+      })();
+    };
+    fr.onerror = function () { if (!stopped) { stopped = true; settleTop(); impHide(); impBusy = false; toast('读取文件失败'); } };
+    fr.readAsText(file, 'utf-8');
+  }
+}
+function fileOpen() {
+  if (impBusy) { toast('正在导入，请稍候'); return; }
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = '.csv,.tsv,.txt,text/csv';
+  inp.style.display = 'none';
+  document.body.appendChild(inp);
+  inp.onchange = function () {
+    const f = inp.files && inp.files[0];
+    inp.remove();
+    if (f) importCsvFile(f);
+  };
+  inp.click();
+}
 Object.assign(ACTIONS, {
   fileNew: function () {
     Object.keys(CS().cells).forEach(k => delete CS().cells[k]);
     CS().merges = []; CS().conds = []; pushUndo(); renderGrid(); toast('已新建空白工作簿');
   },
   fileNewTemplate: () => toast('已打开模板库（演示环境）'),
-  fileOpen: () => toast('打开文件：请选择需要打开的工作簿'),
+  fileOpen: fileOpen,
+  dataImport: fileOpen,                 /* 数据选项卡「导入数据」与文件菜单「打开文件…」同一入口 */
+  fileExportCsv2: function () { runAction('fileExportCsv'); },
   fileRecent: () => toast('最近使用：工作簿1、销售统计表、季度报表'),
   fileSave: function () { toast('工作簿已保存'); autoSaveHint(); },
   fileSaveAs: () => toast('已另存为新工作簿'),

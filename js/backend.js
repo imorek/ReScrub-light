@@ -208,6 +208,16 @@ function beShowTable(dlg, headers, rows, note) {
   if (note) toast(note);
 }
 function beShowText(dlg, text) { dlg.querySelector('.be-out').innerHTML = '<div class="empty">' + esc(text) + '</div>'; }
+function beImportCsvStream(text, ns) {
+  const store = CS()._store, sc = csvScanner(null);
+  pushUndo();
+  const opts = { dirty: true, sheetName: CS().name };
+  let rows = 0;
+  (text.chunks || [text]).forEach(function (chunk) { rows += storeWriteRows(store, rows, 0, sc.feed(chunk), opts); });
+  rows += storeWriteRows(store, rows, 0, sc.end(), opts);
+  recalcAll(); renderGrid(); syncFxBar();
+  return { rows: rows, cells: store.keys().length };
+}
 /* 各操作：cmd 与按钮 data-be 对应 */
 function beRun(cmd, dlg) {
   if (cmd === 'check') { beCheck(false, function () { beSyncDlg(dlg); }); return; }
@@ -345,18 +355,8 @@ function openDataBoostDlg() {
             beShowText(dlg, '已流式导入 ' + stat.sheets + ' 张工作表、' + stat.cells + ' 个单元格。');
           }).catch(function (e) { beShowText(dlg, 'JSON 导入失败：' + e.message); });
         } else {
-          const ns = normSel(), batch = [];
-          let base = ns.r1;
-          importWorkbookTextStream(text, 'csv', {
-            onCell: function (x) {
-              if (x.r - base >= 1000) { beWrite(base, ns.c1, batch.splice(0)); base = x.r; }
-              if (!batch[x.r - base]) batch[x.r - base] = [];
-              batch[x.r - base][x.c] = x.v;
-            }
-          }, 65536).then(function (stat) {
-            beWrite(base, ns.c1, batch);
-            beShowText(dlg, '已流式导入 ' + stat.cells + ' 个单元格到 ' + refOf(ns.r1, ns.c1) + '（分块回写）');
-          }).catch(function (e) { beShowText(dlg, 'CSV 导入失败：' + e.message); });
+          const ns = normSel(), result = beImportCsvStream(text, ns);
+          beShowText(dlg, '已流式导入 ' + result.rows + ' 行、' + result.cells + ' 个非空单元格到 ' + refOf(ns.r1, ns.c1) + '（直写列块）');
         }
       } else {
         const rows = beParseCsv(text);

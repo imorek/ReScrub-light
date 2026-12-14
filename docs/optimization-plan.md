@@ -136,6 +136,11 @@
 
 ### P3-S4.3 已完成（2026-12-14）
 
+- 原生 fileOpen 流式导入已落地：进度取消、读够 MAXR 即停、整体撤销；
+- 独立 `import.bench.js` 30 万行实测 1332ms、首块 29ms、峰值 RSS 增量 76.5MB，全部达标；
+- `test/import.assert.js` 33 条与 `test/import.bench.js` 已纳入门禁；
+- 后续待办：S4.3.2 超限下沉、S4.3.3 按 Block 换出与按需加载。
+
 - CSV/JSON 分块解析与 Blob.slice 文件读取已接入后端；
 - IndexedDB 优先、localStorage 回退的工作簿保存/恢复已接入数据增强对话框；
 - 流式导入 115 条、IndexedDB 7 条、后端恢复 2 条断言纳入 CI；

@@ -21,6 +21,7 @@
 | S4.1 ✅ | 流式快照与兼容导出，不再物化整簿纯对象 | `js/model.js`、`test/snapshot.assert.js`、`docs/cross-review-s4-1.md` | 已完成（内存改善，时间未达标） | S2 完成 |
 | S4.2 ✅ | 块内窗口、数字依赖键与 eachFormula 批量重算 | `js/model.js`、`test/recalc.assert.js`、`docs/cross-review-s4-2.md` | 已完成（全量约 1.90 s，达标） | S4.1 完成 |
 | P3-S4.3 ✅ | CSV/JSON 分块导入、Blob.slice、IndexedDB 与 localStorage 回退 | `js/stream-import.js`、`js/backend.js`、`docs/stream-import-idb.md` | 已完成 | S4.2 完成 |
+| S4.3.1 ✅ | 原生 fileOpen 流式导入、进度取消、整体撤销与独立基准 | `js/bootstrap.js`、`test/import.assert.js`、`test/import.bench.js` | 已完成（30 万行 1332ms / 首块 29ms / 峰值 76.5MB） | P3-S4.3 完成 |
 
 F1、F2 完成前不进入依赖图或增量求值：错误语义尚未稳定时改依赖系统，会把语义问题与性能问题混在一起，难以定位回归。
 

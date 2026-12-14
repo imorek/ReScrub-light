@@ -67,6 +67,7 @@ function StoreBlock(n) {
   this.vstr = new Int32Array(n);        /* tag=2 的字符串表下标，-1 无 */
   for (let i = 0; i < n; i++) this.vstr[i] = -1;
   this.f = null; this.s = null; this.cmt = null; this.err = null; this.link = null;  /* 惰性分配 */
+  this.winW = null; this.winD = null;   /* 求值窗口状态，Uint32Array，惰性；不进快照 */
 }
 /* 块内某位是否承载数据（值 / 公式 / 样式 / 批注 / 错误 / 链接 任一非空） */
 function blkOcc(b, i) {
@@ -83,7 +84,6 @@ function SheetStore(maxr, maxc) {
   this.strTab = [];                     /* 列级字符串去重表 */
   this.strMap = new Map();
   this.live = new Map();                /* idx → 活对象（交互 / 命令路径的权威副本） */
-  this.win = new Map();                 /* idx → 求值窗口状态（S3 的 _win/_done 迁到这里） */
 }
 SheetStore.prototype.blk = function (c, b, create) {
   let x = this.cols[c][b];
@@ -139,9 +139,7 @@ SheetStore.prototype.obj = function (idx) {
 SheetStore.prototype.objRC = function (r, c) { return this.obj(r * this.maxc + c); };
 /* 删除某格（活对象与缓冲区一起清） */
 SheetStore.prototype.remove = function (idx) {
-  this.noteFormula(idx, '');
   this.live.delete(idx);
-  this.win.delete(idx);
   const r = (idx / this.maxc) | 0, c = idx - r * this.maxc;
   const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
   if (!blk) return;
@@ -149,6 +147,7 @@ SheetStore.prototype.remove = function (idx) {
   blk.tag[i] = 0; blk.num[i] = 0; blk.vstr[i] = -1;
   if (blk.f) blk.f[i] = -1; if (blk.s) blk.s[i] = 0;
   if (blk.cmt) blk.cmt[i] = -1; if (blk.err) blk.err[i] = -1; if (blk.link) blk.link[i] = -1;
+  if (blk.winW) { blk.winW[i] = 0; blk.winD[i] = 0; }   /* 窗口状态一并清掉，避免删格后残留 */
 };
 SheetStore.prototype.removeRC = function (r, c) { this.remove(r * this.maxc + c); };
 /* 整体写入一个普通单元格对象（cells[k] = obj 的落地） */
@@ -171,7 +170,6 @@ SheetStore.prototype.putObj = function (r, c, o) {
   if (o.link) { if (!blk.link) blk.link = new Int32Array(blk.n).fill(-1); blk.link[i] = this.addStr(o.link); }
   else if (blk.link) blk.link[i] = -1;
   this.live.set(idx, o);
-  this.noteFormula(idx, o.f);
 };
 /* 遍历所有非空格：cb(r, c, obj)；先活对象、后缓冲区，避免重复。 */
 SheetStore.prototype.each = function (cb) {
@@ -191,6 +189,34 @@ SheetStore.prototype.each = function (cb) {
         const r = base + i, idx = r * this.maxc + c;
         if (seen.has(idx)) continue;
         cb(r, c, this.unpack(blk, i));
+      }
+    }
+  }
+};
+/* 遍历所有「公式格」（cb(r, c, idx)；includeErr 为真时把只有错误码的格子也算上）。
+   与 each() 的区别是它不需要把某格解包成对象——批量重算（recalcGraphAll / recalcAllLegacy）
+   只需要知道「哪些格是公式」，30 万格若都走 unpack() 就会白造 30 万个临时对象，
+   还要额外维护一个 seen 集合去重。这里直接读块内的 f / err 索引数组：
+   blk.f === null 的列块整块跳过，真稀疏时几乎不做事；live 里的格子已在上面 forEach 处理过，
+   块侧用 live.has 做针对性去重（只对真有公式/错误的位调用）。 */
+SheetStore.prototype.eachFormula = function (cb, includeErr) {
+  const maxc = this.maxc;
+  this.live.forEach(function (o, idx) {
+    if (o.f || (includeErr && o.err)) cb((idx / maxc) | 0, idx - ((idx / maxc) | 0) * maxc, idx);
+  });
+  for (let c = 0; c < maxc; c++) {
+    const col = this.cols[c];
+    for (let b = 0; b < this.nblk; b++) {
+      const blk = col[b];
+      if (!blk) continue;
+      const hasF = blk.f !== null, hasE = includeErr && blk.err !== null;
+      if (!hasF && !hasE) continue;
+      const base = b * STORE_BLK, n = blk.n;
+      for (let i = 0; i < n; i++) {
+        if (!(hasF && blk.f[i] >= 0) && !(hasE && blk.err[i] >= 0)) continue;
+        const r = base + i, idx = r * maxc + c;
+        if (this.live.has(idx)) continue;    /* 活对象已在上面处理 */
+        cb(r, c, idx);
       }
     }
   }
@@ -362,7 +388,6 @@ SheetStore.prototype.readV = function (r, c) {
 SheetStore.prototype.readF = function (r, c) {
   const idx = r * this.maxc + c;
   if (this.live.size) { const o = this.live.get(idx); if (o !== undefined) return o.f; }
-  if (this.hotReady) { const f = this.hotF.get(idx); return f === undefined ? '' : f; }
   const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
   if (!blk || blk.f === null) return '';
   const v = blk.f[r - b * STORE_BLK];
@@ -414,7 +439,6 @@ SheetStore.prototype.writeF = function (r, c, f) {
   const b = (r / STORE_BLK) | 0, blk = this.blk(c, b, true), i = r - b * STORE_BLK;
   if (f) { if (!blk.f) blk.f = new Int32Array(blk.n).fill(-1); blk.f[i] = this.addStr(f); }
   else if (blk.f) blk.f[i] = -1;
-  this.noteFormula(idx, f);
 };
 SheetStore.prototype.writeErr = function (r, c, e) {
   const idx = r * this.maxc + c;
@@ -430,46 +454,42 @@ SheetStore.prototype.writeS = function (r, c, s) {
   if (s) { if (!blk.s) blk.s = new Int32Array(blk.n); blk.s[i] = styleIdOf(s); }
   else if (blk.s) blk.s[i] = 0;
 };
-/* 求值窗口状态（S3 的 _win/_done 搬到这里，不再污染单元格对象与快照） */
-SheetStore.prototype.winOf = function (idx) { const w = this.win.get(idx); return w ? w.w : 0; };
-SheetStore.prototype.doneOf = function (idx) { const w = this.win.get(idx); return w ? w.d : 0; };
-SheetStore.prototype.setWin = function (idx, v) { let w = this.win.get(idx); if (!w) { w = { w: 0, d: 0 }; this.win.set(idx, w); } w.w = v; };
-SheetStore.prototype.setDone = function (idx, v) { let w = this.win.get(idx); if (!w) { w = { w: 0, d: 0 }; this.win.set(idx, w); } w.d = v; };
-SheetStore.prototype.clearWin = function () { this.win.clear(); };
-/* compact 时预建公式热视图：live 清空后，全量重算无需再次 each/unpack。 */
-SheetStore.prototype.buildHotView = function () {
-  const self = this;
-  this.hotF = new Map(); this.hotKeys = [];
-  this.each(function (r, c, o) {
-    if (!o.f) return;
-    const idx = r * self.maxc + c;
-    self.hotF.set(idx, o.f);
-    self.hotKeys.push(r + '_' + c);
-  });
-  this.hotReady = true;
+/* 求值窗口状态（S3 的 _win/_done）
+   -----------------------------------------------------------------------
+   原先放在 idx → { w, d } 的 Map 上。全量重算里每一格都要 winOf / doneOf /
+   setWin / setDone 各一次，Map 的哈希查找、以及 setWin 首次还要 new 一个 { w, d }
+   对象，是热路径上最容易被忽略的固定开销（30 万公式格 = 上百万次 Map 操作 +
+   几十万个短命对象），而 this.win.clear() 又要整体回收一次 Map。
+   改为寄存在列块内的两个 Uint32Array（惰性分配，与窗口状态同生命周期）：
+     · winOf / doneOf 只是「定位块 + 下标读数组」，无哈希、无对象；
+     · 窗口号 recalcWin 单调自增，数组初值 0 天然表示「未被任何窗口接管」，
+       因此开新窗口时无需清空——换一个尚未用过的窗口号，上一轮状态整体失效；
+     · 状态寄存在块上而非单元格对象上，所以活对象（live）与缓冲区都能覆盖，
+       且下划线风格的生命周期与快照解耦（这两个数组不参与任何序列化）。 */
+SheetStore.prototype.winOf = function (idx) {
+  const r = (idx / this.maxc) | 0, c = idx - r * this.maxc;
+  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  return blk && blk.winW !== null ? blk.winW[r - b * STORE_BLK] : 0;
 };
-SheetStore.prototype.ensureHotView = function () { if (!this.hotReady) this.buildHotView(); };
-SheetStore.prototype.noteFormula = function (idx, f) {
-  if (!this.hotReady) return;
-  const key = (idx / this.maxc | 0) + '_' + (idx % this.maxc);
-  if (f) {
-    if (!this.hotF.has(idx)) this.hotKeys.push(key);
-    this.hotF.set(idx, f);
-  } else if (this.hotF.delete(idx)) {
-    const i = this.hotKeys.indexOf(key);
-    if (i >= 0) this.hotKeys.splice(i, 1);
-  }
+SheetStore.prototype.doneOf = function (idx) {
+  const r = (idx / this.maxc) | 0, c = idx - r * this.maxc;
+  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  return blk && blk.winD !== null ? blk.winD[r - b * STORE_BLK] : 0;
 };
-SheetStore.prototype.recalcKeys = function () {
-  /* live 里可能有 o.f 的直接修改，不能盲信热索引；live 为空才走 compact 热视图。 */
-  if (this.live.size) {
-    const keys = [];
-    this.each(function (r, c, o) { if (o.f) keys.push(r + '_' + c); });
-    return keys;
-  }
-  this.ensureHotView();
-  return this.hotKeys;
+SheetStore.prototype.setWin = function (idx, v) {
+  const r = (idx / this.maxc) | 0, c = idx - r * this.maxc;
+  const b = (r / STORE_BLK) | 0, blk = this.blk(c, b, true), i = r - b * STORE_BLK;
+  if (blk.winW === null) blk.winW = new Uint32Array(blk.n);
+  if (blk.winD === null) blk.winD = new Uint32Array(blk.n);
+  blk.winW[i] = v;
 };
+SheetStore.prototype.setDone = function (idx, v) {
+  const r = (idx / this.maxc) | 0, c = idx - r * this.maxc;
+  const b = (r / STORE_BLK) | 0, blk = this.blk(c, b, true), i = r - b * STORE_BLK;
+  if (blk.winD === null) blk.winD = new Uint32Array(blk.n);
+  blk.winD[i] = v;
+};
+/* 把活对象写回缓冲区并清空 live（把交互期物化出来的对象交还给紧凑存储） */
 SheetStore.prototype.compact = function () {
   const self = this;
   this.live.forEach(function (o, idx) {
@@ -477,7 +497,6 @@ SheetStore.prototype.compact = function () {
     self.putObj(r, c, o);
   });
   this.live.clear();
-  this.buildHotView();
 };
 
 /* cells 的对象视图：把「行_列」键的对象访问转发给 store，保留原语义 */

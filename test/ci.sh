@@ -8,7 +8,7 @@
 #   3. test/formula.assert.js 公式引擎断言
 #   4. test/security.assert.js 安全断言（转义、口令不进快照/分享码）
 #   5. test/guard.assert.js   加载期防护断言（缺文件必须可见报错）
-#   6. history/calc/incremental/scale/stylepool/snapshot.assert.js 撤销、增量、规模、样式池与流式快照断言
+#   6. history/calc/incremental/scale/stylepool/snapshot/recalc.assert.js 撤销、增量、规模、样式池、流式快照与热数据视图断言
 #   7. py_compile             可选后端语法检查
 #   8. test/server.assert.py  可选后端接口断言（版本 / Origin 拦截 / 413 上限）
 #
@@ -63,8 +63,8 @@ run_node "2/9 加载冒烟"        test/smoke.js
 run_node "3/9 公式引擎断言"     test/formula.assert.js
 run_node "4/9 安全断言"        test/security.assert.js
 run_node "5/9 加载期防护断言"   test/guard.assert.js
-step "6/9 撤销、增量、规模、样式池与流式快照断言"
-if node test/history.assert.js 2>&1 | tail -8 && node test/calc.assert.js 2>&1 | tail -5 && node test/incremental.assert.js 2>&1 | tail -6 && node test/scale.assert.js 2>&1 | tail -12 && node test/stylepool.assert.js 2>&1 | tail -12 && node test/snapshot.assert.js 2>&1 | tail -12 && node test/hotview.assert.js 2>&1 | tail -8; then :; else mark_fail "history-calc-incremental-scale-stylepool-snapshot"; fi
+step "6/9 撤销、增量、规模、样式池、流式快照与热数据视图断言"
+if node test/history.assert.js 2>&1 | tail -8 && node test/calc.assert.js 2>&1 | tail -5 && node test/incremental.assert.js 2>&1 | tail -6 && node test/scale.assert.js 2>&1 | tail -12 && node test/stylepool.assert.js 2>&1 | tail -12 && node test/snapshot.assert.js 2>&1 | tail -12 && node test/recalc.assert.js 2>&1 | tail -6; then :; else mark_fail "history-calc-incremental-scale-stylepool-snapshot-recalc"; fi
 
 # ---- 7. 后端语法 ----------------------------------------------------------
 step "7/9 python -m py_compile server/server.py"

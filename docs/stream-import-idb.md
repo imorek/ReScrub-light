@@ -68,4 +68,4 @@ S4.3.3 另增 `rescrub-light-blocks` / `blocks` 按块缓存，支持显式非�
 - 当前输入接口为字符串、 `{chunks:[...]}` 或异步分块源；后端已接入 `Blob.slice()` 分块文件读取，尚未直接接入网络 `ReadableStream`。
 - JSON 为避免整簿物化按工作表处理，但回调时仍保留该表的 cells 数组；后续可继续按行块分批交付。
 - 异步回调会被等待，但解析阶段没有逐单元格背压暂停。
-- 容量按需扩容已落地；后续可进一步实现分块快照导出、自动 Block 水位和崩溃后的冷块 manifest 恢复。
+- 容量按需扩容与冷块 manifest 恢复已落地（`docs/block-manifest.md`）；后续可进一步实现分块快照导出和自动 Block 水位。

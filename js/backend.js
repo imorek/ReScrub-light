@@ -135,6 +135,7 @@ function beDownload(name, text) {
 }
 /* ------------------------- IndexedDB 溢出存储与 localStorage 回退 ------------------------- */
 const BE_SNAPSHOT_DB = 'rescrub-light-store', BE_SNAPSHOT_STORE = 'snapshots', BE_SNAPSHOT_LS = '__rescrub_snapshot__';
+const BE_SNAPSHOT_LS_AT = '__rescrub_snapshot_at__', BE_SNAPSHOT_LS_ID = '__rescrub_snapshot_id__';
 function beOpenSnapshotDB() {
   return new Promise(function (resolve, reject) {
     if (typeof indexedDB === 'undefined') { reject(new Error('当前环境不支持 IndexedDB')); return; }
@@ -148,42 +149,59 @@ function beOpenSnapshotDB() {
   });
 }
 function beSnapshotTx(db, mode) { return db.transaction(BE_SNAPSHOT_STORE, mode).objectStore(BE_SNAPSHOT_STORE); }
-function beSaveLocalFallback(json) { try { localStorage.setItem(BE_SNAPSHOT_LS, json); return true; } catch (e) { return false; } }
+function beSaveLocalFallback(json, at, snapshotId) {
+  try {
+    localStorage.setItem(BE_SNAPSHOT_LS, json);
+    localStorage.setItem(BE_SNAPSHOT_LS_AT, String(at || 0));
+    localStorage.setItem(BE_SNAPSHOT_LS_ID, snapshotId || '');
+    return true;
+  } catch (e) { return false; }
+}
 function saveWorkbookIDB() {
   /* 整簿 JSON 是完整外部契约：序列化前必须把冷块全部换入，不能只保存热区。 */
   const ready = typeof blockOverflowLoadAll === 'function' ? blockOverflowLoadAll() : Promise.resolve();
   return ready.then(function () {
-    const json = snapshot();
+    const json = snapshot(), at = Date.now(), snapshotId = blockOverflowNewSnapshotId();
     return beOpenSnapshotDB().then(function (db) {
       return new Promise(function (resolve, reject) {
         const tx = db.transaction(BE_SNAPSHOT_STORE, 'readwrite'), store = tx.objectStore(BE_SNAPSHOT_STORE);
-        store.put({ id: 'current', json: json, at: Date.now() });
-        tx.oncomplete = function () { resolve('indexeddb'); };
+        store.put({ id: 'current', json: json, at: at, snapshotId: snapshotId });
+        tx.oncomplete = function () { resolve(snapshotId); };
         tx.onerror = function () { reject(tx.error || new Error('IndexedDB 写入失败')); };
         tx.onabort = function () { reject(tx.error || new Error('IndexedDB 写入中止')); };
       });
+    }).then(function (id) {
+      return blockOverflowCompleteSnapshot(id).then(function () { return 'indexeddb'; });
     }).catch(function () {
-      return beSaveLocalFallback(json) ? 'localStorage' : 'memory';
+      if (beSaveLocalFallback(json, at, snapshotId)) {
+        return blockOverflowCompleteSnapshot(snapshotId).then(function () { return 'localStorage'; });
+      }
+      return 'memory';
     });
   });
+}
+function beRestoreSnapshot(json, snapshotId, where) {
+  restore(json);
+  blockOverflowSetSnapshotState(snapshotId, true);
+  return blockOverflowRecoverWorkbook().then(function () { return where; });
+}
+function beFallbackSnapshot() {
+  const json = localStorage.getItem(BE_SNAPSHOT_LS);
+  if (!json) return Promise.resolve('empty');
+  const snapshotId = localStorage.getItem(BE_SNAPSHOT_LS_ID) || '';
+  return beRestoreSnapshot(json, snapshotId, 'localStorage');
 }
 function loadWorkbookIDB() {
   return beOpenSnapshotDB().then(function (db) {
     return new Promise(function (resolve, reject) {
       const req = beSnapshotTx(db, 'readonly').get('current');
-      req.onsuccess = function () { resolve(req.result && req.result.json ? req.result.json : null); };
+      req.onsuccess = function () { resolve(req.result && req.result.json ? req.result : null); };
       req.onerror = function () { reject(req.error || new Error('IndexedDB 读取失败')); };
     });
-  }).then(function (json) {
-    if (json) { restore(json); return 'indexeddb'; }
-    const fallback = localStorage.getItem(BE_SNAPSHOT_LS);
-    if (fallback) { restore(fallback); return 'localStorage'; }
-    return 'empty';
-  }).catch(function () {
-    const fallback = localStorage.getItem(BE_SNAPSHOT_LS);
-    if (fallback) { restore(fallback); return 'localStorage'; }
-    return 'empty';
-  });
+  }).then(function (record) {
+    if (record) return beRestoreSnapshot(record.json, record.snapshotId || '', 'indexeddb');
+    return beFallbackSnapshot();
+  }).catch(function () { return beFallbackSnapshot(); });
 }
 /* ------------------------- 对话框 ------------------------- */
 function beSyncDlg(dlg) {

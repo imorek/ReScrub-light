@@ -7,7 +7,7 @@ const path = require('path');
 const os = require('os');
 const vm = require('vm');
 const ROOT = path.resolve(__dirname, '..');
-const ctx = vm.createContext({ console, Math, Number, String, Boolean, Date, JSON, Object, Array, Map, Set, RegExp, Error, TypeError, isNaN, parseInt, parseFloat });
+const ctx = vm.createContext({ console, Math, Number, String, Boolean, Date, JSON, Object, Array, Map, Set, RegExp, Error, TypeError, isNaN, parseInt, parseFloat, setTimeout, clearTimeout });
 for (const f of ['model.js', 'block-overflow.js']) vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), ctx, { filename: f });
 function mb(n) { return Math.round(n / 1024 / 1024 * 10) / 10; }
 function usage() { if (global.gc) global.gc(); const m = process.memoryUsage(); return { heap: mb(m.heapUsed), arrayBuffer: mb(m.arrayBuffers) }; }

@@ -92,4 +92,4 @@ blockOverflowSetAdapter(adapter);
 
 - 当前没有根据堆水位自动触发换出；容量按需扩容已落地，但自动水位和全操作异步调度仍未完成。
 - 全表排序、结构搬移、撤销基线等同步操作仍需先加载全部冷块；本阶段选择明确保护，不引入全表异步代理。
-- 跨 sheet 公式依赖、按 Block 的撤销增量持久化和崩溃后的冷块 manifest 恢复不在本次切片内。
+- 崩溃后的 manifest 恢复已在 S4.3.4 落地，见 `docs/block-manifest.md`；跨 sheet 公式依赖和按 Block 的撤销增量持久化不在本切片内。

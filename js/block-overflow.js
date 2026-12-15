@@ -13,6 +13,43 @@ const BLOCK_OVERFLOW_STORE = 'blocks';
 const BLOCK_OVERFLOW_LS = '__rescrub_block__';
 let blockOverflowAdapter = null;
 let blockOverflowSeq = 0;               /* 同一记录 ID 的单调版本，用于双存储新旧裁决 */
+const BLOCK_OVERFLOW_MANIFEST = 'manifest:current';
+let blockOverflowSnapshotId = '', blockOverflowSnapshotLoaded = false, blockOverflowManifestEpoch = 0;
+let blockOverflowCoverage = { baseSnapshotId: '', baseLoaded: false, sheets: [] };
+function blockOverflowNewSnapshotId() {
+  return 's' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+}
+function blockOverflowSetSnapshotState(id, loaded) {
+  blockOverflowSnapshotId = String(id || '');
+  blockOverflowSnapshotLoaded = !!loaded;
+  if (!loaded) {
+    blockOverflowManifestEpoch++;
+    blockOverflowCoverage = { baseSnapshotId: '', baseLoaded: false, sheets: [] };
+  }
+}
+function blockOverflowNoteBlock(sheetName, record) {
+  blockOverflowCoverage.baseSnapshotId = blockOverflowSnapshotId;
+  blockOverflowCoverage.baseLoaded = blockOverflowSnapshotLoaded;
+  let entry = blockOverflowCoverage.sheets.find(function (s) { return s.name === sheetName; });
+  if (!entry) { entry = { name: sheetName, blocks: [] }; blockOverflowCoverage.sheets.push(entry); }
+  const meta = { id: record.id, c: record.c, b: record.b, n: record.n, count: record.cells.length,
+    at: record.at, rev: record.rev, where: record.where };
+  const at = entry.blocks.findIndex(function (m) { return m.id === record.id; });
+  if (at >= 0) entry.blocks[at] = meta; else entry.blocks.push(meta);
+}
+function blockOverflowCompleteSnapshot(id) {
+  const previous = blockOverflowCoverage;
+  blockOverflowManifestEpoch++;
+  blockOverflowSetSnapshotState(id, true);
+  blockOverflowCoverage = { baseSnapshotId: blockOverflowSnapshotId, baseLoaded: true, sheets: [] };
+  return blockOverflowFlushManifest(true).then(function () {
+    const jobs = [];
+    previous.sheets.forEach(function (sheet) {
+      sheet.blocks.forEach(function (meta) { jobs.push(blockOverflowGetAdapter().remove(meta.id, meta)); });
+    });
+    return Promise.all(jobs);
+  }).then(function () { return { cold: 0 }; });
+}
 
 function blockOverflowId(sheetName, c, b) {
   return 'block:' + encodeURIComponent(String(sheetName)) + ':' + c + ':' + b;
@@ -174,13 +211,17 @@ SheetStore.prototype.evictBlock = function (c, b, sheetName, deferPrune) {
     const blk = this.cols[c][b], record = this.blockRecord(c, b, sheetName), rev = blk.rev;
     if (!record || !record.cells.length) return false;
     const where = await blockOverflowGetAdapter(this).put(record);
+    record.where = where;
     /* put 等待期间的写入/新 live 都会使旧序列化失效；只撤回同版本外部副本。 */
     if (this.cols[c][b] !== blk || blk.rev !== rev || hasLive()) {
       try { await blockOverflowGetAdapter(this).remove(record.id, record); } catch (e) {}
       return false;
     }
     this.cols[c][b] = null;
-    this.cold.set(key, { id: record.id, c: c, b: b, n: blk.n, count: record.cells.length, where: where });
+    this.cold.set(key, { id: record.id, c: c, b: b, n: blk.n, count: record.cells.length,
+      at: record.at, rev: record.rev, where: where });
+    blockOverflowNoteBlock(sheetName, record);
+    blockOverflowScheduleManifest();
     if (!deferPrune) this.pruneStrings();
     return true;
   })().finally(() => { this.evicting.delete(key); });
@@ -194,7 +235,8 @@ SheetStore.prototype.loadBlock = function (c, b) {
   const promise = blockOverflowGetAdapter(this).get(meta.id).then(record => {
     if (!record) throw new Error('冷块记录不存在：' + meta.id);
     this.installBlockRecord(record);
-    return blockOverflowGetAdapter(this).remove(meta.id, record).catch(function () {}).then(() => this.cols[c][b]);
+    /* 非破坏性换入：保留外部记录与覆盖清单，直到新完整快照提交。 */
+    return this.cols[c][b];
   }).finally(() => { this.loading.delete(key); });
   this.loading.set(key, promise);
   return promise;
@@ -221,6 +263,81 @@ SheetStore.prototype.loadAll = function () {
 };
 SheetStore.prototype.coldCount = function () { return this.cold.size; };
 
+/* 覆盖清单描述持久化 Block，即使块已换入也保留，直到新完整快照提交。 */
+let blockOverflowManifestTimer = null, blockOverflowManifestQueue = Promise.resolve();
+function blockOverflowCopySheets(list) {
+  return (list || []).map(function (sheet) {
+    return { name: sheet.name, blocks: sheet.blocks.map(function (meta) { return Object.assign({}, meta); }) };
+  });
+}
+function blockOverflowManifestRecord() {
+  return { id: BLOCK_OVERFLOW_MANIFEST, version: 2, at: Date.now(), rev: ++blockOverflowSeq,
+    baseSnapshotId: blockOverflowCoverage.baseSnapshotId,
+    baseLoaded: blockOverflowCoverage.baseLoaded,
+    sheets: blockOverflowCopySheets(blockOverflowCoverage.sheets) };
+}
+function blockOverflowWriteManifest(adapter, epoch) {
+  if (epoch !== blockOverflowManifestEpoch) return Promise.resolve('stale');
+  return (adapter || blockOverflowGetAdapter()).put(blockOverflowManifestRecord());
+}
+function blockOverflowScheduleManifest() {
+  if (blockOverflowManifestTimer !== null) return;
+  const adapter = blockOverflowGetAdapter(), epoch = blockOverflowManifestEpoch;
+  blockOverflowManifestTimer = setTimeout(function () {
+    blockOverflowManifestTimer = null;
+    blockOverflowManifestQueue = blockOverflowManifestQueue.then(function () { return blockOverflowWriteManifest(adapter, epoch); });
+  }, 0);
+}
+function blockOverflowFlushManifest(force) {
+  if (force || blockOverflowManifestTimer !== null) {
+    clearTimeout(blockOverflowManifestTimer); blockOverflowManifestTimer = null;
+    const adapter = blockOverflowGetAdapter(), epoch = blockOverflowManifestEpoch;
+    blockOverflowManifestQueue = blockOverflowManifestQueue.then(function () { return blockOverflowWriteManifest(adapter, epoch); });
+  }
+  return blockOverflowManifestQueue;
+}
+function blockOverflowRecoverWorkbook() {
+  return blockOverflowGetAdapter().get(BLOCK_OVERFLOW_MANIFEST).then(function (manifest) {
+    if (!manifest) return { status: 'empty', cold: 0 };
+    if (manifest.version !== 2 || !Array.isArray(manifest.sheets)) return { status: 'invalid', cold: 0 };
+    if (!blockOverflowSnapshotLoaded) return { status: 'no-snapshot', cold: 0 };
+    if (!manifest.baseLoaded || manifest.baseSnapshotId !== blockOverflowSnapshotId) return { status: 'stale', cold: 0 };
+    /* 两阶段恢复：先验证全部目标，再修改任何运行时状态。 */
+    const plans = [];
+    for (let i = 0; i < manifest.sheets.length; i++) {
+      const saved = manifest.sheets[i], sheet = sheets.find(function (s) { return s.name === saved.name; });
+      if (!sheet || sheet._store.live.size || !Array.isArray(saved.blocks)) return { status: 'stale', cold: 0 };
+      const st = sheet._store;
+      for (let j = 0; j < saved.blocks.length; j++) {
+        const meta = saved.blocks[j], c = meta.c, b = meta.b;
+        if (!Number.isInteger(c) || !Number.isInteger(b) || c < 0 || c >= st.maxc || b < 0 || b >= st.nblk ||
+            !Number.isInteger(meta.n) || meta.n < 1 || meta.n > STORE_BLK || meta.id !== blockOverflowId(saved.name, c, b)) {
+          return { status: 'invalid', cold: 0 };
+        }
+        plans.push({ store: st, meta: meta });
+      }
+    }
+    let cold = 0;
+    plans.forEach(function (plan) {
+      const st = plan.store, meta = plan.meta, key = st.coldKey(meta.c, meta.b), current = st.cold.get(key);
+      if (current && blockOverflowNewest(current, meta) === current) return;
+      st.cols[meta.c][meta.b] = null;
+      st.cold.set(key, meta);
+      cold++;
+    });
+    blockOverflowCoverage = { baseSnapshotId: manifest.baseSnapshotId, baseLoaded: manifest.baseLoaded,
+      sheets: blockOverflowCopySheets(manifest.sheets) };
+    if (cold) {
+      if (typeof baseStruct !== 'undefined') { baseStruct = null; baseSheets = ''; dirtyKeys = null; }
+      if (typeof invalidateGraph === 'function') invalidateGraph();
+      if (typeof layout === 'function') layout();
+      if (typeof renderGrid === 'function') renderGrid();
+      if (typeof renderSheetTabs === 'function') renderSheetTabs();
+    }
+    return { status: cold ? 'recovered' : 'empty', cold: cold };
+  });
+}
+
 function blockOverflowHotRange(sheet) {
   if (sheet === CS() && typeof visRows === 'function' && typeof visCols === 'function') {
     const rr = visRows(), cc = visCols(), rs = rr[1] - rr[0] + 1, cs = cc[1] - cc[0] + 1;
@@ -246,8 +363,12 @@ function blockOverflowEvictSheet(sheet, hot) {
 }
 function blockOverflowEvictWorkbook() {
   const jobs = sheets.map(sheet => blockOverflowEvictSheet(sheet, sheet === CS() ? blockOverflowHotRange(sheet) : null));
-  return Promise.all(jobs).then(counts => ({ evicted: counts.reduce((a, b) => a + b, 0),
-    cold: sheets.reduce((n, s) => n + s._store.coldCount(), 0) }));
+  return Promise.all(jobs).then(function (counts) {
+    return blockOverflowFlushManifest().then(function () {
+      return { evicted: counts.reduce((a, b) => a + b, 0),
+        cold: sheets.reduce((n, s) => n + s._store.coldCount(), 0) };
+    });
+  });
 }
 function blockOverflowLoadRange(sheet, r0, r1, c0, c1) {
   return sheet._store.loadRange(r0, r1, c0, c1);
@@ -266,9 +387,9 @@ async function ensureCellAsync(r, c) {
   return st.objRC(r, c);
 }
 function blockOverflowLoadAll() {
-  return Promise.all(sheets.map(sheet => sheet._store.loadAll())).then(() => ({
-    cold: sheets.reduce((n, s) => n + s._store.coldCount(), 0)
-  }));
+  return Promise.all(sheets.map(sheet => sheet._store.loadAll()))
+    .then(function () { return blockOverflowFlushManifest(); })
+    .then(() => ({ cold: sheets.reduce((n, s) => n + s._store.coldCount(), 0) }));
 }
 function blockOverflowHasColdRange(sheet, r0, r1, c0, c1) {
   return sheet._store.hasColdRange(r0, r1, c0, c1);

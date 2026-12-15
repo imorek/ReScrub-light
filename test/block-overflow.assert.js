@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const ROOT = path.resolve(__dirname, '..');
-const ctx = vm.createContext({ console, Math, Number, String, Boolean, Date, JSON, Object, Array, Map, Set, RegExp, Error, TypeError, isNaN, parseInt, parseFloat });
+const ctx = vm.createContext({ console, Math, Number, String, Boolean, Date, JSON, Object, Array, Map, Set, RegExp, Error, TypeError, isNaN, parseInt, parseFloat, setTimeout, clearTimeout });
 for (const f of ['model.js', 'block-overflow.js', 'formula.js']) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), ctx, { filename: f });
 }
@@ -142,7 +142,7 @@ function fakeIDB() {
   await idbStore.evictBlock(0, 1, 'S');
   ok(fake.records.size === 1 && idbStore.cold.get('0_1').where === 'indexeddb', '默认适配器优先写 IndexedDB Block');
   await idbStore.loadBlock(0, 1);
-  ok(fake.records.size === 0 && idbStore.readV(100, 0) === '值100', 'IndexedDB Block 换入后删除旧记录');
+  ok(fake.records.has('block:S:0:1') && idbStore.readV(100, 0) === '值100', 'IndexedDB Block 非破坏性换入后保留恢复副本');
 
   reset(); const lsStore = ctx.CS()._store; fill(lsStore);
   const ls = new Map(); ctx.indexedDB = undefined;
@@ -151,7 +151,7 @@ function fakeIDB() {
   await lsStore.evictBlock(0, 1, 'S');
   ok(lsStore.cold.get('0_1').where === 'localStorage' && ls.size === 1, 'IndexedDB 不可用时按 Block 回退 localStorage');
   await lsStore.loadBlock(0, 1);
-  ok(lsStore.readV(100, 0) === '值100' && ls.size === 0, 'localStorage 回退记录可换入并清理');
+  ok(lsStore.readV(100, 0) === '值100' && ls.has('__rescrub_block__block:S:0:1'), 'localStorage 回退记录可换入且保留恢复副本');
 
   console.log('\n=== S4.3.3 Block 溢出断言汇总 ===');
   console.log('PASS ' + pass + ' / FAIL 0');

@@ -38,6 +38,7 @@ function snapshot() {
 /* 整簿字符串恢复（外部低频调用）。注意：恢复后差分基线作废，下一次 pushUndo 会自动重建。 */
 function restore(str) {
   const o = JSON.parse(str), arr = [];
+  if (typeof blockOverflowSetSnapshotState === 'function') blockOverflowSetSnapshotState(0, false);
   /* 大容量快照在全新页面恢复时 MAXR 仍是默认 500：先按最高有效行推断容量，
      否则 putObj 会在不存在的块/负槽数上失败。空尾行容量不必持久化，按需再扩即可。 */
   let needRows = MAXR;

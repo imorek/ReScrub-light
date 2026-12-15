@@ -142,7 +142,8 @@
 - **S4.3.2 已完成**：超限 CSV 按 512 KiB 分块下沉 `/api/csv/summary`，估算阈值 >50 万格或 >16 MiB；摘要失败回退异步本地流式导入，服务端大小/行数上限与 Origin 防护已纳入测试。详见 `docs/summary-offload.md`。
 - **S4.3.3 显式模式已完成**：100 行 Block、IndexedDB 优先换出、视口 ±2 屏预加载、全量重算前换入、字符串表释放和完整快照保护已落地；当前不扩大 500 行容量，也不虚构 400 MB 自动水位。详见 `docs/block-overflow.md`。
 - **S4.3.3 双树互证已完成**：合并按需行扩容、内存诊断与主动回收；修复换出写入竞态、双存储陈旧覆盖、跨表异步、撤销部分修改、冷启动恢复和 FileReader 尾块重复。30 万行 × 4 列真实导入校验通过，详见 `docs/cross-review-s4-3-3.md`。
-- 后续待办：自动水位、全表操作异步化与冷块 manifest 恢复。
+- **S4.3.4 已完成**：冷块 manifest、精确 `snapshotId` 基线、非破坏性换入、半恢复防护与提交后清理已落地，见 `docs/block-manifest.md`。
+- 后续待办：自动水位、全表操作异步化与多标签页写入协调。
 
 - CSV/JSON 分块解析与 Blob.slice 文件读取已接入后端；
 - IndexedDB 优先、localStorage 回退的工作簿保存/恢复已接入数据增强对话框；

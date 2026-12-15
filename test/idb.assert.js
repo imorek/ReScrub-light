@@ -18,7 +18,8 @@ function fakeDB() {
   const data = {};
   const store = {
     put(record) { data[record.id] = record; },
-    get(id) { const req = {}; setTimeout(() => { req.result = data[id]; req.onsuccess && req.onsuccess(); }, 0); return req; }
+    get(id) { const req = {}; setTimeout(() => { req.result = data[id]; req.onsuccess && req.onsuccess(); }, 0); return req; },
+    delete(id) { delete data[id]; }
   };
   return {
     data,
@@ -26,7 +27,7 @@ function fakeDB() {
     createObjectStore() {},
     transaction() {
       const tx = { objectStore: () => store };
-      setTimeout(() => { tx.oncomplete && tx.oncomplete(); }, 0);
+      setTimeout(() => { tx.oncomplete && tx.oncomplete(); }, 5);
       return tx;
     }
   };
@@ -54,7 +55,7 @@ function openFake() {
   });
   const fake = openFake();
   const ls = {};
-  Object.defineProperty(w, 'localStorage', { value: { getItem: k => ls[k] || null, setItem: (k, v) => { ls[k] = String(v); } }, configurable: true });
+  Object.defineProperty(w, 'localStorage', { value: { getItem: k => ls[k] || null, setItem: (k, v) => { ls[k] = String(v); }, removeItem: k => { delete ls[k]; } }, configurable: true });
   w.indexedDB = fake;
   const r1 = await w.eval(`(async function(){
     sheets=[mkSheet('S')];curSheet=0;ensureCell(0,0).v='持久化';
@@ -81,7 +82,7 @@ function openFake() {
     virtualConsole: new VirtualConsole(),
   })).window;
   const ls2 = {};
-  Object.defineProperty(w2, 'localStorage', { value: { getItem: k => ls2[k] || null, setItem: (k, v) => { ls2[k] = String(v); } }, configurable: true });
+  Object.defineProperty(w2, 'localStorage', { value: { getItem: k => ls2[k] || null, setItem: (k, v) => { ls2[k] = String(v); }, removeItem: k => { delete ls2[k]; } }, configurable: true });
   await new Promise(resolve => setTimeout(resolve, 400));
   const r2 = await w2.eval(`(async function(){
     sheets=[mkSheet('S')];curSheet=0;ensureCell(0,0).v='回退';
@@ -100,13 +101,33 @@ function openFake() {
   await new Promise(resolve => setTimeout(resolve, 400));
   const broken = openFake();
   broken.db.transaction = function () { throw new Error('QuotaExceededError'); };
-  Object.defineProperty(w3, 'localStorage', { value: { getItem: () => null, setItem: () => {} }, configurable: true });
+  Object.defineProperty(w3, 'localStorage', { value: { getItem: () => null, setItem: () => {}, removeItem: () => {} }, configurable: true });
   w3.indexedDB = broken;
   const r3 = await w3.eval(`(async function(){
     sheets=[mkSheet('S')];curSheet=0;ensureCell(0,0).v='配额回退';
     return await saveWorkbookIDB();
   })()`);
   ok(r3 === 'localStorage', '配额或事务失败也回退 localStorage');
+
+  /* 基线保存后换出，再让新页面从同一快照 + manifest 恢复。 */
+  await w.eval(`(async function(){
+    blockOverflowSetAdapter(null);
+    ensureCell(400,0).v='崩溃冷块';CS()._store.compact();
+    await CS()._store.evictBlock(0,4,'S');await blockOverflowFlushManifest();
+  })()`);
+  const w4 = (await JSDOM.fromFile(path.join(ROOT, 'index.html'), {
+    runScripts: 'dangerously', resources: 'usable', pretendToBeVisual: true,
+    virtualConsole: new VirtualConsole(),
+  })).window;
+  await new Promise(resolve => setTimeout(resolve, 400));
+  Object.defineProperty(w4, 'localStorage', { value: { getItem: k => ls[k] || null, setItem: (k, v) => { ls[k] = String(v); }, removeItem: k => { delete ls[k]; } }, configurable: true });
+  w4.indexedDB = fake;
+  const reloadWhere = await w4.eval('loadWorkbookIDB()');
+  ok(reloadWhere === 'indexeddb' && w4.eval('CS()._store.coldCount()') === 1, '新页面按快照基线恢复 manifest 冷标记');
+  const coldValue = await w4.eval('getCellAsync(400,0).then(function(c){return c && c.v})');
+  ok(coldValue === '崩溃冷块', '新页面按需换入恢复最后换出的值');
+  await w4.eval('saveWorkbookIDB()');
+  ok(fake.db.data['manifest:current'].sheets.length === 0 && !fake.db.data['block:S:0:4'], '新完整快照使旧覆盖失效并清理旧记录');
   console.log('\n=== IndexedDB 断言汇总 ===');
   console.log('PASS ' + pass + ' / FAIL ' + fail);
   process.exit(fail ? 1 : 0);

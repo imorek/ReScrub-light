@@ -835,24 +835,36 @@ function structOfSheets() {
 /* 由「脏集 + 增量基线」算出本次操作的差分（history.js 的 settleTop 调用它）。
    keys：getCell / ensureCell 在「pushUndo 到结算」窗口内登记过的「工作表名\u0001单元格键」；
    byName：工作表名 → 工作表对象或 cells 视图。顺带把基线更新到本次操作之后，供下一次结算使用。 */
-function opsFromDirty(base, keys, byName) {
+function opsFromDirty(base, keys, byName, limit) {
+  function afterOf(k) {
+    const cut = k.indexOf('\u0001'), nm = k.slice(0, cut), key = k.slice(cut + 1);
+    const sc = byName[nm];
+    if (!sc) return null;
+    if (sc._store) return sc._store.readStruct(+key.slice(0, key.indexOf('_')), +key.slice(key.indexOf('_') + 1));
+    const cell = sc[key];
+    return cell ? cellStruct(cell) : null;
+  }
+  /* 键数超限先无分配地核对真实差异，避免把「改回原值/只读触碰」误判为超限。
+     只有实际变化也超限时才丢弃旧基线；下一次 pushUndo 再按当前状态重建。 */
+  if (limit != null && keys.size > limit) {
+    let changed = 0;
+    keys.forEach(function (k) {
+      if (changed > limit) return;
+      const before = base.get(k) || null, after = afterOf(k);
+      if ((before === null && after !== null) || (before !== null && after === null) ||
+          (before !== null && after !== null && !sameStruct(before, after))) changed++;
+    });
+    if (changed > limit) return { ops: [], degraded: true, discardBase: true };
+  }
   const ops = [];
   keys.forEach(function (k) {
-    const cut = k.indexOf('\u0001');
-    const nm = k.slice(0, cut), key = k.slice(cut + 1);
-    const before = base.get(k) || null;
-    const sc = byName[nm];
-    let after = null;
-    if (sc) {
-      if (sc._store) after = sc._store.readStruct(+key.slice(0, key.indexOf('_')), +key.slice(key.indexOf('_') + 1));
-      else { const cell = sc[key]; after = cell ? cellStruct(cell) : null; }
-    }
+    const before = base.get(k) || null, after = afterOf(k);
     if (before === null && after === null) return;
     if (before !== null && after !== null && sameStruct(before, after)) return;
     ops.push({ k: k, before: before ? copyStruct(before) : null, after: after ? copyStruct(after) : null });
     if (after !== null) base.set(k, cellStruct(after)); else base.delete(k);
   });
-  return ops;
+  return limit == null ? ops : { ops: ops, degraded: false };
 }
 /* 复合撤销必须先预检所有目标块，避免热格已改、冷格抛错形成部分操作。 */
 function assertCellOpsLoaded(ops) {

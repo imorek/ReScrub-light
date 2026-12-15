@@ -10,6 +10,8 @@
 | `guard.assert.js` | 加载期防护断言：故障注入后必须出现可见错误卡片 | jsdom |
 | `server.assert.py` | 可选后端接口断言：版本、Origin 拦截、413 上限 | python3 |
 | `history.assert.js` | 撤销/重做 21 条：差分与整簿恢复等价、结构变化、样式与容量 | jsdom |
+| `undo-gate.assert.js` | 超限真实差异计数、基线丢弃与后续撤销 9 条 | 无 |
+| `undo-gate.bench.js` | 10 万变化格新旧差分内存/耗时对照 | 无 |
 | `scale.assert.js` | 视口/layout/40 步整簿撤销链 13 条 | jsdom |
 | `incremental.assert.js` | 依赖图、错误恢复与易失缓存 17 条，含 2 万公式格性能探针 | 无 |
 | `calc.assert.js` | 缓存/依赖图/撤销自愈 14 条 | jsdom |
@@ -50,6 +52,9 @@ node test/smoke.js                        # 有 jsdom 走真机，没有自动�
 node test/formula.assert.js               # 178 条断言
 node test/security.assert.js
 node test/history.assert.js               # 21 条撤销/重做断言
+node test/undo-gate.assert.js             # 9 条超限与基线恢复断言
+node --expose-gc test/undo-gate.bench.js old  # 旧差分实现基准
+node --expose-gc test/undo-gate.bench.js new  # 超限短路实现基准
 node test/scale.assert.js                 # 13 条视口/layout/40 步撤销链
 node test/incremental.assert.js           # 17 条依赖图、增量与易失缓存断言
 node test/calc.assert.js                  # 14 条缓存、依赖图与撤销自愈断言

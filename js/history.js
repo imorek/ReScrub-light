@@ -122,9 +122,11 @@ function settleTop() {
          它们的 after 为 null，撤销时会连同工作表一起写回。成本 O(全表)，但只在结构变更时发生。 */
       baseStruct.forEach(function (v, k) { if (!(k.slice(0, k.indexOf('\u0001')) in byName)) keys.add(k); });
     }
-    const ops = opsFromDirty(baseStruct, keys, byName);
-    if (ops.length > UNDO_OPS_MAX) { L.ops = []; L.degraded = true; }
-    else L.ops = ops;
+    const result = opsFromDirty(baseStruct, keys, byName, UNDO_OPS_MAX);
+    if (result.degraded) {
+      L.ops = []; L.degraded = true;
+      if (result.discardBase) { baseStruct = null; baseSheets = ''; }
+    } else L.ops = result.ops;
     L.mode = 'diff';
     baseSheets = curNames;
   }

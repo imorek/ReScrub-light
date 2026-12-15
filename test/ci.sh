@@ -101,6 +101,12 @@ else
   else
     echo "  x 撤销超限基准执行失败"; tail -5 /tmp/rs-undo-gate-old.log /tmp/rs-undo-gate-new.log | sed 's/^/    /'; mark_fail "undo-gate-bench"
   fi
+  if node test/manifest.bench.js >/tmp/rs-manifest-bench.log 2>&1; then
+    echo "  manifest 恢复基准已采集"
+    grep -E 'manifestMs|unlistedMs|sample' /tmp/rs-manifest-bench.log | sed 's/^/    /' || true
+  else
+    echo "  x manifest 恢复基准执行失败"; tail -5 /tmp/rs-manifest-bench.log | sed 's/^/    /'; mark_fail "manifest-bench"
+  fi
   if node --expose-gc test/block-overflow.bench.js >/tmp/rs-block-bench.log 2>&1; then
     echo "  Block 溢出基准已采集"
     grep -E 'heapReleasedMB|arrayBufferReleasedMB|coldReadProtected|restored' /tmp/rs-block-bench.log | sed 's/^/    /' || true

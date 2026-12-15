@@ -89,6 +89,50 @@ const run = (c, code) => vm.runInContext(code, c);
   const partial = await cf.blockOverflowRecoverWorkbook();
   ok(partial.status === 'invalid' && cf.CS()._store.coldCount() === 0, 'manifest 预检失败时不产生半恢复');
 
+  /* 清单缺失：只按带相同快照 ID 的块记录恢复。 */
+  const g = make(), cg = g.c;
+  cg.blockOverflowSetSnapshotState('g1', true);
+  run(cg, "sheets=[mkSheet('S')];curSheet=0;CS()._store.writeV(100,0,'unlisted');CS()._store.compact();");
+  await cg.CS()._store.evictBlock(0, 1, 'S'); await cg.blockOverflowFlushManifest();
+  g.memory.data.delete('manifest:current');
+  run(cg, "sheets=[mkSheet('S')];curSheet=0;"); cg.blockOverflowSetSnapshotState('g1', true);
+  const unlisted = await cg.blockOverflowRecoverWorkbook();
+  ok(unlisted.status === 'recovered' && unlisted.cold === 1, '清单缺失时按相同 snapshotId 的块记录兜底恢复');
+  await cg.CS()._store.loadBlock(0, 1);
+  ok(cg.CS()._store.readV(100, 0) === 'unlisted', '兜底恢复记录可按需换入');
+
+  const l = make(), cl = l.c;
+  cl.blockOverflowSetSnapshotState('g1', true);
+  run(cl, "sheets=[mkSheet('S')];curSheet=0;");
+  const legacy = { id: 'block:S:0:2', version: 1, sheet: 'S', c: 0, b: 2, n: 100, rev: 1, at: 1,
+    cells: [[0, { v: 'legacy', f: '', s: null, cmt: '', err: null, link: '' }]] };
+  l.memory.data.set(legacy.id, legacy);
+  const legacyResult = await cl.blockOverflowRecoverUnlisted();
+  ok(legacyResult.status === 'empty' && cl.CS()._store.coldCount() === 0, '无基线 ID 的旧记录只隔离不猜测恢复');
+
+  /* 清单写失败不拖垮换出主链，记录仍可恢复。 */
+  const h = make(), ch = h.c;
+  const originalPut = h.memory.put;
+  h.memory.put = async function (record) {
+    if (record.id === 'manifest:current') throw new Error('manifest-quota');
+    return originalPut(record);
+  };
+  ch.blockOverflowSetSnapshotState('h1', true);
+  run(ch, "sheets=[mkSheet('S')];curSheet=0;CS()._store.writeV(400,0,'kept-without-manifest');CS()._store.compact();");
+  const failedManifest = await ch.blockOverflowEvictWorkbook();
+  ok(failedManifest.evicted === 1 && failedManifest.cold === 1 && failedManifest.manifestError === 'manifest-quota', '清单失败保留换出结果并返回明确警告');
+  run(ch, "sheets=[mkSheet('S')];curSheet=0;"); ch.blockOverflowSetSnapshotState('h1', true);
+  const recoveredFailure = await ch.blockOverflowRecoverWorkbook();
+  await ch.CS()._store.loadBlock(0, 4);
+  ok(recoveredFailure.status === 'recovered' && ch.CS()._store.readV(400, 0) === 'kept-without-manifest', '清单失败后仍可按记录恢复实际数据');
+
+  const noAll = make(), cn = noAll.c;
+  cn.blockOverflowSetSnapshotState('n1', true);
+  cn.blockOverflowSetAdapter({ get: async () => null, put: async () => 'noop', remove: async () => {} });
+  run(cn, "sheets=[mkSheet('S')];curSheet=0;");
+  const unavailable = await cn.blockOverflowRecoverWorkbook();
+  ok(unavailable.status === 'unavailable' && cn.CS()._store.coldCount() === 0, '适配器不能枚举时明确报告而不误判为空');
+
   console.log('\n=== Block manifest 恢复断言汇总 ===');
   console.log('PASS ' + pass + ' / FAIL 0');
 })().catch(e => { console.error(e && e.stack ? e.stack : e); process.exit(1); });

@@ -37,18 +37,37 @@ function blockOverflowNoteBlock(sheetName, record) {
   const at = entry.blocks.findIndex(function (m) { return m.id === record.id; });
   if (at >= 0) entry.blocks[at] = meta; else entry.blocks.push(meta);
 }
-function blockOverflowCompleteSnapshot(id) {
-  const previous = blockOverflowCoverage;
+function blockOverflowCaptureSnapshot() {
+  return { epoch: blockOverflowManifestEpoch,
+    coverage: { baseSnapshotId: blockOverflowCoverage.baseSnapshotId,
+      baseLoaded: blockOverflowCoverage.baseLoaded, sheets: blockOverflowCopySheets(blockOverflowCoverage.sheets) } };
+}
+function blockOverflowCompleteSnapshot(id, token) {
+  token = token || blockOverflowCaptureSnapshot();
+  const previous = token.coverage;
+  const oldById = new Map();
+  previous.sheets.forEach(function (sheet) {
+    sheet.blocks.forEach(function (meta) { oldById.set(meta.id, meta); });
+  });
+  const remaining = [];
+  blockOverflowCoverage.sheets.forEach(function (sheet) {
+    const blocks = sheet.blocks.filter(function (meta) {
+      const old = oldById.get(meta.id);
+      return !old || !blockOverflowSameRecord(old, meta);
+    }).map(function (meta) { return Object.assign({}, meta); });
+    if (blocks.length) remaining.push({ name: sheet.name, blocks: blocks });
+  });
   blockOverflowManifestEpoch++;
   blockOverflowSetSnapshotState(id, true);
-  blockOverflowCoverage = { baseSnapshotId: blockOverflowSnapshotId, baseLoaded: true, sheets: [] };
+  blockOverflowCoverage = { baseSnapshotId: blockOverflowSnapshotId, baseLoaded: true, sheets: remaining };
   return blockOverflowFlushManifest(true).then(function () {
     const jobs = [];
     previous.sheets.forEach(function (sheet) {
       sheet.blocks.forEach(function (meta) { jobs.push(blockOverflowGetAdapter().remove(meta.id, meta)); });
     });
     return Promise.all(jobs);
-  }).then(function () { return { cold: 0 }; });
+  }).then(function () { return { cold: remaining.reduce(function (n, s) { return n + s.blocks.length; }, 0) };
+  });
 }
 
 function blockOverflowId(sheetName, c, b) {
@@ -65,7 +84,8 @@ function blockOverflowMemoryAdapter() {
     get: async function (id) { return data.get(id) || null; },
     remove: async function (id, expected) {
       if (!expected || blockOverflowSameRecord(data.get(id), expected)) data.delete(id);
-    }
+    },
+    all: async function () { return Array.from(data.values()); }
   };
 }
 function blockOverflowOpenDB() {
@@ -93,6 +113,20 @@ function blockOverflowNewest(a, b) {
   if (at !== bt) return bt > at ? b : a;
   const ar = Number(a.rev || 0), br = Number(b.rev || 0);
   return br > ar ? b : a;
+}
+function blockOverflowLocalAll() {
+  if (typeof localStorage === 'undefined' || typeof localStorage.key !== 'function' ||
+      typeof localStorage.length !== 'number') return null;
+  const out = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || key.slice(0, BLOCK_OVERFLOW_LS.length) !== BLOCK_OVERFLOW_LS) continue;
+      const record = blockOverflowLocalGet(key.slice(BLOCK_OVERFLOW_LS.length));
+      if (record) out.push(record);
+    }
+    return out;
+  } catch (e) { return null; }
 }
 function blockOverflowDefaultAdapter() {
   let dbPromise = null;
@@ -127,6 +161,24 @@ function blockOverflowDefaultAdapter() {
       /* 双存储可能因上次删除失败或回退写入而同时有记录：不能盲目让旧 IDB 覆盖新 LS。 */
       return Promise.all([fromIDB, Promise.resolve(blockOverflowLocalGet(id))])
         .then(function (records) { return blockOverflowNewest(records[0], records[1]); });
+    },
+    all: function () {
+      const fromIDB = open().then(function (db) {
+        return new Promise(function (resolve, reject) {
+          const tx = db.transaction(BLOCK_OVERFLOW_STORE, 'readonly');
+          const req = tx.objectStore(BLOCK_OVERFLOW_STORE).getAll();
+          req.onsuccess = function () { resolve(req.result || []); };
+          req.onerror = function () { reject(req.error || new Error('Block 枚举失败')); };
+        });
+      }).catch(function () { return null; });
+      return Promise.all([fromIDB, Promise.resolve(blockOverflowLocalAll())]).then(function (lists) {
+        if (lists[0] === null && lists[1] === null) return null;
+        const byId = new Map();
+        (lists[0] || []).concat(lists[1] || []).forEach(function (record) {
+          if (record && record.id) byId.set(record.id, blockOverflowNewest(byId.get(record.id), record));
+        });
+        return Array.from(byId.values());
+      });
     },
     remove: function (id, expected) {
       try {
@@ -167,6 +219,7 @@ SheetStore.prototype.blockRecord = function (c, b, sheetName) {
     if (blkOcc(blk, i)) cells.push([i, cellStruct(this.unpack(blk, i))]);
   }
   return { id: blockOverflowId(sheetName, c, b), version: 1, rev: ++blockOverflowSeq, at: Date.now(),
+    sheet: sheetName, baseSnapshotId: blockOverflowSnapshotId, baseLoaded: blockOverflowSnapshotLoaded,
     c: c, b: b, n: blk.n, cells: cells };
 };
 SheetStore.prototype.installBlockRecord = function (record) {
@@ -296,45 +349,66 @@ function blockOverflowFlushManifest(force) {
   }
   return blockOverflowManifestQueue;
 }
+function blockOverflowApplyManifest(manifest) {
+  if (manifest.version !== 2 || !Array.isArray(manifest.sheets)) return { status: 'invalid', cold: 0 };
+  if (!blockOverflowSnapshotLoaded) return { status: 'no-snapshot', cold: 0 };
+  if (!manifest.baseLoaded || manifest.baseSnapshotId !== blockOverflowSnapshotId) return { status: 'stale', cold: 0 };
+  /* 两阶段恢复：先验证全部目标，再修改任何运行时状态。 */
+  const plans = [];
+  for (let i = 0; i < manifest.sheets.length; i++) {
+    const saved = manifest.sheets[i], sheet = sheets.find(function (s) { return s.name === saved.name; });
+    if (!sheet || sheet._store.live.size || !Array.isArray(saved.blocks)) return { status: 'stale', cold: 0 };
+    const st = sheet._store;
+    for (let j = 0; j < saved.blocks.length; j++) {
+      const meta = saved.blocks[j], c = meta.c, b = meta.b;
+      if (!Number.isInteger(c) || !Number.isInteger(b) || c < 0 || c >= st.maxc || b < 0 || b >= st.nblk ||
+          !Number.isInteger(meta.n) || meta.n < 1 || meta.n > STORE_BLK || meta.id !== blockOverflowId(saved.name, c, b)) {
+        return { status: 'invalid', cold: 0 };
+      }
+      plans.push({ store: st, meta: meta });
+    }
+  }
+  let cold = 0;
+  plans.forEach(function (plan) {
+    const st = plan.store, meta = plan.meta, key = st.coldKey(meta.c, meta.b), current = st.cold.get(key);
+    if (current && blockOverflowNewest(current, meta) === current) return;
+    st.cols[meta.c][meta.b] = null;
+    st.cold.set(key, meta);
+    cold++;
+  });
+  blockOverflowCoverage = { baseSnapshotId: manifest.baseSnapshotId, baseLoaded: manifest.baseLoaded,
+    sheets: blockOverflowCopySheets(manifest.sheets) };
+  if (cold) {
+    if (typeof baseStruct !== 'undefined') { baseStruct = null; baseSheets = ''; dirtyKeys = null; }
+    if (typeof invalidateGraph === 'function') invalidateGraph();
+    if (typeof layout === 'function') layout();
+    if (typeof renderGrid === 'function') renderGrid();
+    if (typeof renderSheetTabs === 'function') renderSheetTabs();
+  }
+  return { status: cold ? 'recovered' : 'empty', cold: cold };
+}
+function blockOverflowRecoverUnlisted() {
+  if (!blockOverflowSnapshotLoaded) return Promise.resolve({ status: 'no-snapshot', cold: 0 });
+  const ad = blockOverflowGetAdapter();
+  if (typeof ad.all !== 'function') return Promise.resolve({ status: 'unavailable', cold: 0 });
+  return ad.all().then(function (records) {
+    if (records === null) return { status: 'unavailable', cold: 0 };
+    const grouped = new Map();
+    (records || []).forEach(function (record) {
+      if (!record || record.version !== 1 || !record.baseLoaded ||
+          record.baseSnapshotId !== blockOverflowSnapshotId || typeof record.sheet !== 'string') return;
+      let entry = grouped.get(record.sheet);
+      if (!entry) { entry = { name: record.sheet, blocks: [] }; grouped.set(record.sheet, entry); }
+      entry.blocks.push({ id: record.id, c: record.c, b: record.b, n: record.n,
+        count: record.cells.length, at: record.at, rev: record.rev, where: record.where });
+    });
+    return blockOverflowApplyManifest({ version: 2, baseSnapshotId: blockOverflowSnapshotId,
+      baseLoaded: true, sheets: Array.from(grouped.values()) });
+  });
+}
 function blockOverflowRecoverWorkbook() {
   return blockOverflowGetAdapter().get(BLOCK_OVERFLOW_MANIFEST).then(function (manifest) {
-    if (!manifest) return { status: 'empty', cold: 0 };
-    if (manifest.version !== 2 || !Array.isArray(manifest.sheets)) return { status: 'invalid', cold: 0 };
-    if (!blockOverflowSnapshotLoaded) return { status: 'no-snapshot', cold: 0 };
-    if (!manifest.baseLoaded || manifest.baseSnapshotId !== blockOverflowSnapshotId) return { status: 'stale', cold: 0 };
-    /* 两阶段恢复：先验证全部目标，再修改任何运行时状态。 */
-    const plans = [];
-    for (let i = 0; i < manifest.sheets.length; i++) {
-      const saved = manifest.sheets[i], sheet = sheets.find(function (s) { return s.name === saved.name; });
-      if (!sheet || sheet._store.live.size || !Array.isArray(saved.blocks)) return { status: 'stale', cold: 0 };
-      const st = sheet._store;
-      for (let j = 0; j < saved.blocks.length; j++) {
-        const meta = saved.blocks[j], c = meta.c, b = meta.b;
-        if (!Number.isInteger(c) || !Number.isInteger(b) || c < 0 || c >= st.maxc || b < 0 || b >= st.nblk ||
-            !Number.isInteger(meta.n) || meta.n < 1 || meta.n > STORE_BLK || meta.id !== blockOverflowId(saved.name, c, b)) {
-          return { status: 'invalid', cold: 0 };
-        }
-        plans.push({ store: st, meta: meta });
-      }
-    }
-    let cold = 0;
-    plans.forEach(function (plan) {
-      const st = plan.store, meta = plan.meta, key = st.coldKey(meta.c, meta.b), current = st.cold.get(key);
-      if (current && blockOverflowNewest(current, meta) === current) return;
-      st.cols[meta.c][meta.b] = null;
-      st.cold.set(key, meta);
-      cold++;
-    });
-    blockOverflowCoverage = { baseSnapshotId: manifest.baseSnapshotId, baseLoaded: manifest.baseLoaded,
-      sheets: blockOverflowCopySheets(manifest.sheets) };
-    if (cold) {
-      if (typeof baseStruct !== 'undefined') { baseStruct = null; baseSheets = ''; dirtyKeys = null; }
-      if (typeof invalidateGraph === 'function') invalidateGraph();
-      if (typeof layout === 'function') layout();
-      if (typeof renderGrid === 'function') renderGrid();
-      if (typeof renderSheetTabs === 'function') renderSheetTabs();
-    }
-    return { status: cold ? 'recovered' : 'empty', cold: cold };
+    return manifest ? blockOverflowApplyManifest(manifest) : blockOverflowRecoverUnlisted();
   });
 }
 
@@ -364,10 +438,10 @@ function blockOverflowEvictSheet(sheet, hot) {
 function blockOverflowEvictWorkbook() {
   const jobs = sheets.map(sheet => blockOverflowEvictSheet(sheet, sheet === CS() ? blockOverflowHotRange(sheet) : null));
   return Promise.all(jobs).then(function (counts) {
-    return blockOverflowFlushManifest().then(function () {
-      return { evicted: counts.reduce((a, b) => a + b, 0),
-        cold: sheets.reduce((n, s) => n + s._store.coldCount(), 0) };
-    });
+    const stat = { evicted: counts.reduce((a, b) => a + b, 0),
+      cold: sheets.reduce((n, s) => n + s._store.coldCount(), 0) };
+    return blockOverflowFlushManifest().then(function (w) { stat.manifest = w; return stat; })
+      .catch(function (e) { stat.manifestError = e && e.message ? e.message : String(e); return stat; });
   });
 }
 function blockOverflowLoadRange(sheet, r0, r1, c0, c1) {

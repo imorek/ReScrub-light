@@ -161,6 +161,7 @@ function saveWorkbookIDB() {
   /* 整簿 JSON 是完整外部契约：序列化前必须把冷块全部换入，不能只保存热区。 */
   const ready = typeof blockOverflowLoadAll === 'function' ? blockOverflowLoadAll() : Promise.resolve();
   return ready.then(function () {
+    const token = blockOverflowCaptureSnapshot();
     const json = snapshot(), at = Date.now(), snapshotId = blockOverflowNewSnapshotId();
     return beOpenSnapshotDB().then(function (db) {
       return new Promise(function (resolve, reject) {
@@ -171,10 +172,10 @@ function saveWorkbookIDB() {
         tx.onabort = function () { reject(tx.error || new Error('IndexedDB 写入中止')); };
       });
     }).then(function (id) {
-      return blockOverflowCompleteSnapshot(id).then(function () { return 'indexeddb'; });
+      return blockOverflowCompleteSnapshot(id, token).then(function () { return 'indexeddb'; });
     }).catch(function () {
       if (beSaveLocalFallback(json, at, snapshotId)) {
-        return blockOverflowCompleteSnapshot(snapshotId).then(function () { return 'localStorage'; });
+        return blockOverflowCompleteSnapshot(snapshotId, token).then(function () { return 'localStorage'; });
       }
       return 'memory';
     });
@@ -185,11 +186,15 @@ function beRestoreSnapshot(json, snapshotId, where) {
   blockOverflowSetSnapshotState(snapshotId, true);
   return blockOverflowRecoverWorkbook().then(function () { return where; });
 }
-function beFallbackSnapshot() {
+function beLocalSnapshotRecord() {
   const json = localStorage.getItem(BE_SNAPSHOT_LS);
-  if (!json) return Promise.resolve('empty');
-  const snapshotId = localStorage.getItem(BE_SNAPSHOT_LS_ID) || '';
-  return beRestoreSnapshot(json, snapshotId, 'localStorage');
+  if (!json) return null;
+  return { json: json, at: Number(localStorage.getItem(BE_SNAPSHOT_LS_AT)) || 0,
+    snapshotId: localStorage.getItem(BE_SNAPSHOT_LS_ID) || '' };
+}
+function beFallbackSnapshot() {
+  const record = beLocalSnapshotRecord();
+  return record ? beRestoreSnapshot(record.json, record.snapshotId, 'localStorage') : Promise.resolve('empty');
 }
 function loadWorkbookIDB() {
   return beOpenSnapshotDB().then(function (db) {
@@ -199,6 +204,11 @@ function loadWorkbookIDB() {
       req.onerror = function () { reject(req.error || new Error('IndexedDB 读取失败')); };
     });
   }).then(function (record) {
+    const local = beLocalSnapshotRecord();
+    /* 双存储可能因后续回退保存而不同步，不能盲选较旧的 IDB 快照。 */
+    if (record && local && Number(local.at) > Number(record.at || 0)) {
+      return beRestoreSnapshot(local.json, local.snapshotId, 'localStorage');
+    }
     if (record) return beRestoreSnapshot(record.json, record.snapshotId || '', 'indexeddb');
     return beFallbackSnapshot();
   }).catch(function () { return beFallbackSnapshot(); });
@@ -272,7 +282,9 @@ function beRun(cmd, dlg) {
     beShowText(dlg, '正在将非视口 Block 写入外部存储…');
     blockOverflowEvictWorkbook().then(function (stat) {
       renderGrid();
-      beShowText(dlg, '已换出 ' + stat.evicted + ' 个 Block，当前冷块 ' + stat.cold + ' 个。滚动时按需换入；全表操作前请加载全部冷块。');
+      beShowText(dlg, stat.manifestError
+        ? '已换出 ' + stat.evicted + ' 个 Block，但清单写入失败：' + stat.manifestError + '。块记录已保留，恢复时会按快照 ID 尝试逐条核对。'
+        : '已换出 ' + stat.evicted + ' 个 Block，当前冷块 ' + stat.cold + ' 个。滚动时按需换入；全表操作前请加载全部冷块。');
     }).catch(function (e) { beShowText(dlg, 'Block 换出失败：' + e.message); });
     return;
   }

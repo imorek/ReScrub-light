@@ -19,7 +19,8 @@ function fakeDB() {
   const store = {
     put(record) { data[record.id] = record; },
     get(id) { const req = {}; setTimeout(() => { req.result = data[id]; req.onsuccess && req.onsuccess(); }, 0); return req; },
-    delete(id) { delete data[id]; }
+    delete(id) { delete data[id]; },
+    getAll() { const req = {}; setTimeout(() => { req.result = Object.values(data); req.onsuccess && req.onsuccess(); }, 0); return req; }
   };
   return {
     data,
@@ -122,12 +123,21 @@ function openFake() {
   await new Promise(resolve => setTimeout(resolve, 400));
   Object.defineProperty(w4, 'localStorage', { value: { getItem: k => ls[k] || null, setItem: (k, v) => { ls[k] = String(v); }, removeItem: k => { delete ls[k]; } }, configurable: true });
   w4.indexedDB = fake;
+  delete fake.db.data['manifest:current'];       // 强制走无清单的 getAll 兜底
   const reloadWhere = await w4.eval('loadWorkbookIDB()');
-  ok(reloadWhere === 'indexeddb' && w4.eval('CS()._store.coldCount()') === 1, '新页面按快照基线恢复 manifest 冷标记');
+  ok(reloadWhere === 'indexeddb' && w4.eval('CS()._store.coldCount()') === 1, '清单缺失时新页面按 IndexedDB 记录恢复冷标记');
   const coldValue = await w4.eval('getCellAsync(400,0).then(function(c){return c && c.v})');
   ok(coldValue === '崩溃冷块', '新页面按需换入恢复最后换出的值');
   await w4.eval('saveWorkbookIDB()');
   ok(fake.db.data['manifest:current'].sheets.length === 0 && !fake.db.data['block:S:0:4'], '新完整快照使旧覆盖失效并清理旧记录');
+
+  const oldSnapshot = fake.db.data.current.json;
+  const newerLocal = w4.eval(`(function(){ensureCell(400,0).v='local-new';return snapshot();})()`);
+  fake.db.data.current = { id: 'current', json: oldSnapshot, at: 1, snapshotId: 'old' };
+  ls['__rescrub_snapshot__'] = newerLocal;
+  ls['__rescrub_snapshot_at__'] = '2'; ls['__rescrub_snapshot_id__'] = 'new-local';
+  const newerWhere = await w4.eval('loadWorkbookIDB()');
+  ok(newerWhere === 'localStorage' && w4.eval('getCell(400,0).v') === 'local-new', '双存储快照选择较新 localStorage 而非旧 IndexedDB');
   console.log('\n=== IndexedDB 断言汇总 ===');
   console.log('PASS ' + pass + ' / FAIL ' + fail);
   process.exit(fail ? 1 : 0);

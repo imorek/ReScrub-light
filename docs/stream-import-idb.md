@@ -45,8 +45,8 @@ S4.3.3 另增 `rescrub-light-blocks` / `blocks` 按块缓存，支持显式非�
 ## 3. 验证
 
 - `test/stream-import.assert.js`：119 条，覆盖 chunkSize=1/2/3/7/64/1024、异步分块、Unicode、嵌套元数据和 1200 格；
-- `test/idb.assert.js`：9 条，覆盖优先保存、恢复、冷块保存、无 IndexedDB 回退、事务/配额失败回退；
-- `test/block-overflow.assert.js`：34 条，`test/block-race.assert.js`：9 条，`test/block-view.assert.js`：3 条；容量扩容 27 条、扩容导入 9 条；
+- `test/idb.assert.js`：13 条，覆盖优先保存、恢复、冷块保存、无清单恢复、双存储回退与新旧仲裁；
+- `test/block-overflow.assert.js`：34 条，`test/block-race.assert.js`：11 条，`test/block-view.assert.js`：3 条；容量扩容 27 条、扩容导入 9 条；
 - `test/stream-backend.assert.js`：5 条，覆盖 Blob.slice 顺序、异步 CSV 和跨块 UTF-8；
 - 全部已加入 `test/ci.sh` 第 6 步，完整 CI 通过。
 

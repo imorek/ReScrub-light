@@ -80,11 +80,11 @@ blockOverflowSetAdapter(adapter);
 ## 验证
 
 - `test/block-overflow.assert.js`：34 条；
-- `test/block-race.assert.js`：9 条竞态与原子性断言，含同块换出去重和条件清理；旧提交 `3af401c` 跑同一脚本会在首项失败；
+- `test/block-race.assert.js`：11 条竞态与原子性断言，含同块换出去重、条件清理和提交覆盖竞态；旧提交 `3af401c` 跑同一脚本会在首项失败；
 - `test/block-view.assert.js`：3 条真实 jsdom 视口/公式栏断言；
 - `test/gridgrow.assert.js`：27 条，含冷启动恢复与扩容故障注入；
 - `test/gridgrow-io.assert.js`：9 条，含 10 万行多 MiB 尾块防重复；
-- `test/idb.assert.js`：新增冷块保存 2 条，合计 9 条；
+- `test/idb.assert.js`：合计 13 条；
 - `test/block-overflow.bench.js`：独立内存与恢复基准；
 - 全部纳入 `bash test/ci.sh`（完整档同时采集 Block 基准）。
 

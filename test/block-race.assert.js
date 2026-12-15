@@ -110,6 +110,20 @@ function fakeIDB() {
     ok(run(c, 'sheets[0]._store.readV(0,0)') === 7, '返回原工作表后自动补跑待重算');
   }
 
+  /* 6. 快照提交期间重新换出的块不属于旧覆盖清理集。 */
+  {
+    const c = makeContext(); c.blockOverflowSetSnapshotState('old', true);
+    run(c, "sheets=[mkSheet('S')];curSheet=0;CS()._store.writeV(100,0,'new-cold');CS()._store.compact();");
+    const memory = c.blockOverflowMemoryAdapter(); c.blockOverflowSetAdapter(memory);
+    const token = c.blockOverflowCaptureSnapshot();       // 相当于 JSON 已生成、提交尚未完成
+    const st = c.CS()._store;
+    await st.evictBlock(0, 1, 'S');
+    await c.blockOverflowCompleteSnapshot('new', token);
+    ok(st.coldCount() === 1 && memory.data.has('block:S:0:1'), '提交期间新增冷块不会被旧覆盖清理删除');
+    await st.loadBlock(0, 1);
+    ok(st.readV(100, 0) === 'new-cold', '提交竞态后仍能换入新增冷块值');
+  }
+
   console.log('\n=== Block 竞态与原子性断言汇总 ===');
   console.log('PASS ' + pass + ' / FAIL 0');
 })().catch(e => { console.error(e && e.stack ? e.stack : e); process.exit(1); });

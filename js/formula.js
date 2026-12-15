@@ -591,13 +591,20 @@ function recalcAllLegacy() {
     });
   } finally { legacyMode = false; s._hasCycle = false; }
 }
+function recalcPendingIfNeeded() {
+  const s = CS();
+  if (s._recalcPending) { s._recalcPending = false; return recalcAll(); }
+  return null;
+}
 function recalcAll() {
   const s = CS();
+  s._recalcPending = false;
   if (s._store.hasCold()) {
     if (!s._recalcLoading) {
       s._recalcLoading = s._store.loadAll().then(function () {
         s._recalcLoading = null;
         if (CS() === s) recalcAll();
+        else s._recalcPending = true;
       }).catch(function (e) {
         s._recalcLoading = null;
         if (typeof window !== 'undefined' && window.RSLog) window.RSLog.error('Block 存储', e.message || e);

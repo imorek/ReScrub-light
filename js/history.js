@@ -38,6 +38,20 @@ function snapshot() {
 /* 整簿字符串恢复（外部低频调用）。注意：恢复后差分基线作废，下一次 pushUndo 会自动重建。 */
 function restore(str) {
   const o = JSON.parse(str), arr = [];
+  /* 大容量快照在全新页面恢复时 MAXR 仍是默认 500：先按最高有效行推断容量，
+     否则 putObj 会在不存在的块/负槽数上失败。空尾行容量不必持久化，按需再扩即可。 */
+  let needRows = MAXR;
+  for (let i = 0; i < o.sheets.length; i++) {
+    const cs = o.sheets[i].cells || {};
+    for (const k in cs) {
+      const u = k.indexOf('_');
+      if (u < 0) continue;
+      const r = +k.slice(0, u);
+      if (Number.isInteger(r) && r >= 0) needRows = Math.max(needRows, r + 1);
+    }
+  }
+  if (needRows > GRID_ROW_HARD) throw new RangeError('快照行数超过网格硬顶');
+  if (needRows > MAXR) setGridRows(needRows);
   for (let i = 0; i < o.sheets.length; i++) {
     const raw = o.sheets[i], cs = raw.cells || {};
     const sh = mkSheet(raw.name);
@@ -144,6 +158,7 @@ function undo() {
   settleTop();
   const L = undoStack.pop();
   if (L.degraded) { baseStruct = null; baseSheets = ''; dirtyKeys = null; updateUndoBtns(); toast('这一步改动过大，已无法回退'); return; }
+  assertCellOpsLoaded(L.ops);
   restoreMeta(L.beforeMeta);
   applyCellOps(L.ops, -1);
   rollBase(L.ops, -1);
@@ -157,6 +172,7 @@ function redo() {
   settleTop();
   const L = redoStack.pop();
   if (L.degraded) { baseStruct = null; baseSheets = ''; dirtyKeys = null; updateUndoBtns(); toast('这一步改动过大，已无法恢复'); return; }
+  assertCellOpsLoaded(L.ops);
   restoreMeta(L.afterMeta);
   applyCellOps(L.ops, 1);
   rollBase(L.ops, 1);

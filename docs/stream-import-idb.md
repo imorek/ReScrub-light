@@ -46,7 +46,7 @@ S4.3.3 另增 `rescrub-light-blocks` / `blocks` 按块缓存，支持显式非�
 
 - `test/stream-import.assert.js`：119 条，覆盖 chunkSize=1/2/3/7/64/1024、异步分块、Unicode、嵌套元数据和 1200 格；
 - `test/idb.assert.js`：9 条，覆盖优先保存、恢复、冷块保存、无 IndexedDB 回退、事务/配额失败回退；
-- `test/block-overflow.assert.js`：30 条，`test/block-view.assert.js`：2 条；
+- `test/block-overflow.assert.js`：34 条，`test/block-race.assert.js`：9 条，`test/block-view.assert.js`：3 条；容量扩容 27 条、扩容导入 9 条；
 - `test/stream-backend.assert.js`：5 条，覆盖 Blob.slice 顺序、异步 CSV 和跨块 UTF-8；
 - 全部已加入 `test/ci.sh` 第 6 步，完整 CI 通过。
 
@@ -68,4 +68,4 @@ S4.3.3 另增 `rescrub-light-blocks` / `blocks` 按块缓存，支持显式非�
 - 当前输入接口为字符串、 `{chunks:[...]}` 或异步分块源；后端已接入 `Blob.slice()` 分块文件读取，尚未直接接入网络 `ReadableStream`。
 - JSON 为避免整簿物化按工作表处理，但回调时仍保留该表的 cells 数组；后续可继续按行块分批交付。
 - 异步回调会被等待，但解析阶段没有逐单元格背压暂停。
-- 后续可进一步实现分块快照导出、容量扩容后的自动 Block 水位和崩溃后的冷块 manifest 恢复。
+- 容量按需扩容已落地；后续可进一步实现分块快照导出、自动 Block 水位和崩溃后的冷块 manifest 恢复。

@@ -31,7 +31,7 @@ const ctx = vm.createContext({
 const ROOT = path.resolve(__dirname, '..');
 for (const f of ['model.js', 'formula.js']) {
   let source = fs.readFileSync(path.join(ROOT, 'js', f), 'utf8');
-  if (f === 'model.js') source = source.replace('const MAXR = 500,', 'const MAXR = ' + Math.max(500, ROWS + 1) + ',');
+  if (f === 'model.js') source = source.replace('let MAXR = 500;', 'let MAXR = ' + Math.max(500, ROWS + 1) + ';');
   vm.runInContext(source, ctx, { filename: f });
 }
 const inVm = src => vm.runInContext(src, ctx, { filename: 'snapshot.peak.js(vm)' });

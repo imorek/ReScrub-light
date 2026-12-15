@@ -32,7 +32,7 @@ const ctx = vm.createContext({
   RegExp, Error, TypeError, isNaN, parseInt, parseFloat
 });
 const model = fs.readFileSync(path.join(ROOT, 'js', 'model.js'), 'utf8')
-  .replace('const MAXR = 500,', 'const MAXR = ' + Math.max(500, ROWS + 2) + ',');
+  .replace('let MAXR = 500;', 'let MAXR = ' + Math.max(500, ROWS + 2) + ';');
 vm.runInContext(model, ctx, { filename: 'model.js' });
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', 'formula.js'), 'utf8'), ctx, { filename: 'formula.js' });
 const inVm = src => vm.runInContext(src, ctx, { filename: 'bench(vm)' });

@@ -379,16 +379,29 @@ function importCsvFile(file) {
   const sc = csvScanner(null);
   const canStream = typeof file.stream === 'function' && typeof TextDecoder === 'function';
   const decoder = canStream ? new TextDecoder('utf-8') : null;
-  let r0 = 0, bytes = 0, truncated = false, stopped = false;
+  let r0 = 0, bytes = 0, truncated = false, stopped = false, hitCapacity = false, grownFrom = 0;
 
   function writeChunk(rows) {
     if (!rows.length) return;
-    r0 += storeWriteRows(CS()._store, r0, 0, rows, { dirty: true, sheetName: CS().name });
+    /* 流式路径不再为探规模预读整份文件：每次拿到完整行块后，按实际需要只增行容量。
+       必须在 storeWriteRows 前扩容，旧尾块才能先重建到足够槽数。 */
+    const need = r0 + rows.length;
+    let cols = 0;
+    for (let i = 0; i < rows.length; i++) cols = Math.max(cols, rows[i].length);
+    if (need > MAXR && cols <= MAXC && need <= GRID_ROW_HARD && need * cols <= GRID_CELL_HARD) {
+      const old = setGridRows(need);
+      if (!grownFrom) grownFrom = old;
+    }
+    const written = storeWriteRows(CS()._store, r0, 0, rows, { dirty: true, sheetName: CS().name });
+    r0 += written;
+    if (written < rows.length) hitCapacity = true;
   }
   function resultMsg() {
-    return truncated
+    let m = truncated
       ? '已导入 ' + r0 + ' 行（超出表格 ' + MAXR + ' 行上限，已截断）'
       : '已导入 ' + r0 + ' 行';
+    if (grownFrom && grownFrom < MAXR) m += '，表格已扩容到 ' + MAXR.toLocaleString() + ' 行';
+    return m;
   }
   /* 统一收尾：导入期间不逐格重算，末尾一次性 recalcAll，避免几十万次增量求值 */
   function finish(msg) {
@@ -422,7 +435,7 @@ function importCsvFile(file) {
         bytes += res.value.length;
         writeChunk(sc.feed(decoder.decode(res.value, { stream: true })));
         impProgress(ov, bytes, file.size, r0);
-        if (r0 >= MAXR) { truncated = true; try { reader.cancel(); } catch (e) { } finish(resultMsg()); return; }
+        if (hitCapacity) { truncated = true; try { reader.cancel(); } catch (e) { } finish(resultMsg()); return; }
         setTimeout(pump, 0);                                            /* 交还事件循环：首屏先绘制 */
       }, function () { finish(resultMsg()); });
     })();
@@ -434,12 +447,12 @@ function importCsvFile(file) {
       (function pump2() {
         if (impCancel) { cancel(); return; }
         if (stopped) return;
-        const end = Math.min(bytes + IMP_CHUNK, txt.length);
+        const start = bytes, end = Math.min(start + IMP_CHUNK, txt.length);
         bytes = end;
-        writeChunk(sc.feed(txt.slice(Math.max(0, end - IMP_CHUNK), end)));
+        writeChunk(sc.feed(txt.slice(start, end)));
         impProgress(ov, bytes, txt.length, r0);
         if (end >= txt.length) { writeChunk(sc.end()); finish(resultMsg()); return; }
-        if (r0 >= MAXR) { truncated = true; finish(resultMsg()); return; }
+        if (hitCapacity) { truncated = true; finish(resultMsg()); return; }
         setTimeout(pump2, 0);
       })();
     };
@@ -447,6 +460,64 @@ function importCsvFile(file) {
     fr.readAsText(file, 'utf-8');
   }
 }
+/* 内存水位诊断与主动 compact：估算只覆盖常驻结构，不把外部冷块记录算成内存占用。 */
+const MEM_WATER = 400 * 1024 * 1024;
+function fmtBytes(n) {
+  if (n < 1024) return n + ' B';
+  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+  if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+  return (n / 1073741824).toFixed(2) + ' GB';
+}
+function memDiagDlg() {
+  const mask = el('div', 'mask'), dlg = el('div', 'dlg');
+  dlg.style.width = '680px';
+  const TH = 'border:1px solid #e5e7eb;background:#f6f8fa;padding:4px 8px;text-align:left;white-space:nowrap';
+  const TL = 'border:1px solid #e5e7eb;padding:4px 8px;white-space:nowrap;text-align:left';
+  const TR = 'border:1px solid #e5e7eb;padding:4px 8px;white-space:nowrap;text-align:right';
+  function body() {
+    const total = memEstimate(), pct = Math.min(100, Math.round(total / MEM_WATER * 100));
+    const rows = sheets.map(function (s) {
+      const st = s._store;
+      return '<tr><td style="' + TL + '">' + esc(s.name) + '</td>' +
+        '<td style="' + TR + '">' + usedCellsOf(st).toLocaleString() + '</td>' +
+        '<td style="' + TR + '">' + fmtBytes(sheetMemBytes(st)) + '</td>' +
+        '<td style="' + TR + '">' + st.live.size.toLocaleString() + '</td>' +
+        '<td style="' + TR + '">' + st.cold.size.toLocaleString() + '</td></tr>';
+    }).join('');
+    return '<div class="dlg-h">内存诊断<button class="x">' + ico('close', 14) + '</button></div>' +
+      '<div class="dlg-b">' +
+      '<div style="display:flex;gap:18px;flex-wrap:wrap;font-size:12px;margin-bottom:8px">' +
+      '<span>合计估算 <b>' + fmtBytes(total) + '</b></span><span>参考水位 <b>' + fmtBytes(MEM_WATER) + '</b>（占 ' + pct + '%）</span></div>' +
+      '<div style="height:8px;border-radius:6px;background:#eef1f5;overflow:hidden;margin-bottom:12px">' +
+      '<div style="height:100%;width:' + pct + '%;background:' + (pct >= 80 ? '#d9534f' : '#2f6fed') + '"></div></div>' +
+      '<div style="display:flex;gap:18px;flex-wrap:wrap;font-size:12px;margin-bottom:12px">' +
+      '<span>当前容量 <b>' + MAXR.toLocaleString() + ' 行 × ' + MAXC + ' 列</b></span>' +
+      '<span>行硬顶 <b>' + GRID_ROW_HARD.toLocaleString() + '</b></span>' +
+      '<span>格数硬顶 <b>' + GRID_CELL_HARD.toLocaleString() + '</b></span></div>' +
+      '<div style="max-height:220px;overflow:auto;border:1px solid #e5e7eb;border-radius:6px"><table style="border-collapse:collapse;font-size:12px;width:100%">' +
+      '<thead><tr><th style="' + TH + '">工作表</th><th style="' + TH + '">已用格</th><th style="' + TH + '">常驻估算</th>' +
+      '<th style="' + TH + '">活跃对象</th><th style="' + TH + '">冷块</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<div style="font-size:11.5px;color:#6b7280;line-height:1.7;margin-top:12px">' +
+      '估算仅覆盖常驻 Block、字符串、live 与冷块元数据，不是进程 RSS。主动回收只执行 compact，不改变单元格内容；' +
+      '非视口 Block 可在「数据增强」中显式换出，当前容量不会因达到参考水位而自动换出。</div>' +
+      '<div style="text-align:right;margin-top:14px"><button class="btn" id="memReclaimBtn">立即回收内存</button> ' +
+      '<button class="btn" id="memCloseBtn">关闭</button></div></div>';
+  }
+  mask.appendChild(dlg); document.body.appendChild(mask);
+  function close() { mask.remove(); }
+  function refresh() {
+    dlg.innerHTML = body();
+    dlg.querySelector('.x').onclick = close;
+    dlg.querySelector('#memCloseBtn').onclick = close;
+    dlg.querySelector('#memReclaimBtn').onclick = function () {
+      const n = memReclaim(); renderGrid();
+      toast(n ? '已回收 ' + n + ' 个活跃对象' : '暂无可回收的活跃对象');
+      refresh();
+    };
+  }
+  refresh();
+}
+
 function fileOpen() {
   if (impBusy) { toast('正在导入，请稍候'); return; }
   const inp = document.createElement('input');
@@ -469,6 +540,7 @@ Object.assign(ACTIONS, {
   fileNewTemplate: () => toast('已打开模板库（演示环境）'),
   fileOpen: fileOpen,
   dataImport: fileOpen,                 /* 数据选项卡「导入数据」与文件菜单「打开文件…」同一入口 */
+  memDiag: memDiagDlg,                  /* 数据选项卡「内存诊断」 */
   fileExportCsv2: function () { runAction('fileExportCsv'); },
   fileRecent: () => toast('最近使用：工作簿1、销售统计表、季度报表'),
   fileSave: function () { toast('工作簿已保存'); autoSaveHint(); },

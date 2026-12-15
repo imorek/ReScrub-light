@@ -18,8 +18,11 @@
 | `recalc.assert.js` | 块内窗口、数字依赖键、eachFormula 与易失依赖 16 条 | 无 |
 | `stream-import.assert.js` | CSV/JSON 分块导入、Unicode、嵌套元数据与 1200 格 115 条 | 无 |
 | `idb.assert.js` | IndexedDB 保存恢复、冷块保存与 localStorage 回退 9 条 | jsdom |
-| `block-overflow.assert.js` | S4.3.3 冷块换出/换入、范围加载、字符串表、失败与适配器 30 条 | 无 |
-| `block-view.assert.js` | 真实 jsdom 视口冷块预加载与重绘 2 条 | jsdom |
+| `block-overflow.assert.js` | S4.3.3 冷块换出/换入、范围加载、扩容、字符串表与适配器 34 条 | 无 |
+| `block-race.assert.js` | 换出写入/去重、双存储条件清理、跨表、撤销原子性与待重算竞态 9 条 | 无 |
+| `block-view.assert.js` | 真实 jsdom 视口冷块预加载、公式栏与重绘 3 条 | jsdom |
+| `gridgrow.assert.js` | 容量扩容、冷启动恢复、内存诊断与故障注入 27 条 | jsdom |
+| `gridgrow-io.assert.js` | 3000 行扩容及 10 万行尾块防重复端到端 9 条 | jsdom |
 | `block-overflow.bench.js` | 文件适配器下 5 万格堆/ArrayBuffer 释放与恢复基准 | 无 |
 | `stream-backend.assert.js` | Blob.slice 与工作表恢复 5 条 | 无 |
 | `import.assert.js` | csvScanner、分块写入、清空与整体撤销 33 条 | 无 |
@@ -54,8 +57,11 @@ node test/snapshot.assert.js              # 20 条流式快照断言
 node test/recalc.assert.js                # 16 条公式热数据视图断言
 node test/stream-import.assert.js         # 115 条流式导入断言
 node test/idb.assert.js                   # 9 条 IndexedDB 断言
-node test/block-overflow.assert.js        # 30 条冷块断言
-node test/block-view.assert.js            # 2 条视口预加载断言
+node test/block-overflow.assert.js        # 34 条冷块断言
+node test/block-race.assert.js            # 9 条竞态与原子性断言
+node test/block-view.assert.js            # 3 条视口预加载断言
+node test/gridgrow.assert.js              # 27 条扩容/恢复/诊断断言
+node test/gridgrow-io.assert.js           # 9 条扩容导入与尾块断言
 node --expose-gc test/block-overflow.bench.js  # 独立 Block 内存基准
 node test/stream-backend.assert.js        # 5 条导入后端断言
 node test/import.assert.js                # 33 条流式 CSV 导入断言
@@ -71,7 +77,7 @@ BENCH_ROWS=100000 BENCH_COLS=8 node test/bench.js
 
 ## 当前状态
 
-全部 9 个门禁步骤通过：加载冒烟（真机 + vm 双路径）、公式断言 178/178、安全断言 5/5、加载期防护 8/8、撤销断言 21/21、缓存依赖断言 14/14、增量断言 17/17、样式池断言 9/9、流式快照断言 20/20、热数据视图断言 16/16、流式导入断言 119/119、IndexedDB 断言 9/9、Block 冷块断言 30/30、Block 视口断言 2/2、导入后端断言 5/5、超限摘要客户端 5/5、流式 CSV 导入断言 33/33、规模断言 13/13、后端接口 18/18、Python 编译通过、规模基准可采集。
+全部 9 个门禁步骤通过：加载冒烟（真机 + vm 双路径）、公式断言 178/178、安全断言 5/5、加载期防护 8/8、撤销断言 21/21、缓存依赖断言 14/14、增量断言 17/17、样式池断言 9/9、流式快照断言 20/20、热数据视图断言 16/16、流式导入断言 119/119、IndexedDB 断言 9/9、Block 冷块断言 34/34、Block 竞态断言 9/9、Block 视口断言 3/3、容量扩容断言 27/27、扩容导入断言 9/9、导入后端断言 5/5、超限摘要客户端 5/5、流式 CSV 导入断言 33/33、规模断言 13/13、后端接口 18/18、Python 编译通过、规模基准可采集。
 
 **规模基准里有 ⚠ 标记是预期的**——它标出的是「已超过 `docs/optimization-plan.md` 第 9 节目标值」的项，正是待优化项（编辑 1 格重算 ~5.5 s vs 目标 16 ms（有效 30 万行引用）、撤销 ~1.4 s vs 目标 50 ms）。用 `--baseline` 建立基线后，这些数字的任何劣化都会被拦住。
 

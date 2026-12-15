@@ -9,7 +9,8 @@
 - 非视口块通过 **IndexedDB 优先、localStorage 回退** 写入外部存储。
 - 支持按块、按视口范围和整簿换入；同一块的并发换入只发起一次 IO。
 - 默认不自动换出；数据增强面板的「大数据模式：换出非视口 Block」显式触发，热区保留视口行列各 ±2 屏。
-- 默认产品容量仍为 `MAXR=500`，没有把 30 万行可编辑容量或 400 MB 自动触发写成已完成。
+- 默认仍为 `MAXR=500`；互证合并后支持 `setGridRows()` 只增扩容、行数/实际格数硬顶、内存诊断和主动 compact。
+- 30 万行 × 4 列已做真实导入验证；仍没有把 400 MB 自动触发写成已完成。
 
 ## 同步读取的安全边界
 
@@ -31,9 +32,11 @@ IndexedDB 是异步 API，而现有 `getCell/readV/recalcAll` 大部分是同步
 block:<encodeURIComponent(sheetName)>:<column>:<blockIndex>
 ```
 
-记录包含 `version/c/b/n/cells`，只保存占用单元格的 `v/f/s/cmt/err/link`；`winW/winD` 等求值临时状态不写入。
+记录包含 `version/rev/at/c/b/n/cells`，只保存占用单元格的 `v/f/s/cmt/err/link`；`winW/winD` 等求值临时状态不写入。
 
-写入成功后才断开内存块；写入失败保留原块。记录安装前完整校验，损坏记录不会造成半安装。换入成功后删除旧外部记录，避免后续换出前读到陈旧副本。
+写入成功后才断开内存块；写入失败保留原块。`StoreBlock.rev` 会检测 put 等待期间的写入或新增 live，使旧序列化失效并取消换出。IDB 与 localStorage 同时有记录时按 `at/rev` 选择较新副本，避免旧 IDB 覆盖新回退记录。记录安装前完整校验，损坏记录不会造成半安装。
+
+异步单格 API 绑定调用时的原工作表；重算等待期间切表会登记 `_recalcPending`，返回原表时补算。复合撤销在改任何格或元数据前预检所有冷目标，避免部分修改。
 
 字符串去重表是表级资源，不能随 `cols[c][b]=null` 自动释放。换出批次结束后 `pruneStrings()` 重建字符串表，仅保留常驻块和 live 对象仍引用的字符串；冷块文本由外部记录自持，换入时重新入表。样式仍使用既有全局样式池。
 
@@ -65,23 +68,28 @@ blockOverflowSetAdapter(adapter);
 | 换出 Block | 500 |
 | 换出前 heap | 7.4 MB |
 | 换出后 heap | 3.2 MB |
-| heap 释放 | **约 4.2 MB** |
+| heap 释放 | **约 4.0–4.2 MB（多次运行）** |
 | ArrayBuffer 释放 | **0.6 MB** |
 | 冷读保护 | 通过 |
 | 全部换入恢复 | 通过 |
 
-这是当前容量、单机和单次运行的实测，不外推为 30 万行或 400 MB 水位收益。
+这是默认容量、单机和单次运行的实测，不外推为 400 MB 水位收益。
+
+互证后另以 jsdom/FileReader 回退路径实测 **300,000 行 × 4 列**：1,200,000 格全部写入、最后值 `1199999`，耗时 **2935 ms**。该运行 before/after heap 为 85.0 → 392.6 MB、RSS 为 233.5 → 979.4 MB，包含测试文件、JSDOM、撤销基线及运行时开销，**不把这次结果宣称为 ≤300 MB 内存达标**。
 
 ## 验证
 
-- `test/block-overflow.assert.js`：30 条；
-- `test/block-view.assert.js`：2 条真实 jsdom 视口断言；
+- `test/block-overflow.assert.js`：34 条；
+- `test/block-race.assert.js`：9 条竞态与原子性断言，含同块换出去重和条件清理；旧提交 `3af401c` 跑同一脚本会在首项失败；
+- `test/block-view.assert.js`：3 条真实 jsdom 视口/公式栏断言；
+- `test/gridgrow.assert.js`：27 条，含冷启动恢复与扩容故障注入；
+- `test/gridgrow-io.assert.js`：9 条，含 10 万行多 MiB 尾块防重复；
 - `test/idb.assert.js`：新增冷块保存 2 条，合计 9 条；
 - `test/block-overflow.bench.js`：独立内存与恢复基准；
 - 全部纳入 `bash test/ci.sh`（完整档同时采集 Block 基准）。
 
 ## 尚未扩展的边界
 
-- 当前没有根据堆水位自动触发换出；需要先做容量扩容和跨操作异步调度，不能把 500 行产品直接宣称为 30 万行大数据工作簿。
+- 当前没有根据堆水位自动触发换出；容量按需扩容已落地，但自动水位和全操作异步调度仍未完成。
 - 全表排序、结构搬移、撤销基线等同步操作仍需先加载全部冷块；本阶段选择明确保护，不引入全表异步代理。
 - 跨 sheet 公式依赖、按 Block 的撤销增量持久化和崩溃后的冷块 manifest 恢复不在本次切片内。

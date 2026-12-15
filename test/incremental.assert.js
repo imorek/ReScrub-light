@@ -4,7 +4,7 @@ const fs = require('fs'), vm = require('vm'), assert = require('assert'), path =
 const ROOT = path.resolve(__dirname, '..');
 function context(maxR, dateObj) {
   const c = vm.createContext(dateObj ? { console, Date: dateObj } : { console });
-  const model = fs.readFileSync(path.join(ROOT, 'js/model.js'), 'utf8').replace('const MAXR = 500,', 'const MAXR = ' + (maxR || 500) + ',');
+  const model = fs.readFileSync(path.join(ROOT, 'js/model.js'), 'utf8').replace('let MAXR = 500;', 'let MAXR = ' + (maxR || 500) + ';');
   vm.runInContext(model, c);
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/formula.js'), 'utf8'), c);
   vm.runInContext('sheets=[mkSheet("S")];curSheet=0;', c);

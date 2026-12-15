@@ -19,7 +19,10 @@
  *   改走 store 的直读 / 直写 API，避免为整表物化出几十万个临时对象。
  *   外部契约（cells 的值形状 { v, f, s, cmt, err, link }）与快照 JSON 完全不变。
  * =========================================================================== */
-const MAXR = 500, MAXC = 100, ROW_H = 22, COL_W = 72, HEAD_W = 46, HEAD_H = 23;
+let MAXR = 500;                        /* 默认 500 行；setGridRows() 只增不减 */
+const MAXC = 100, ROW_H = 22, COL_W = 72, HEAD_W = 46, HEAD_H = 23;
+const GRID_ROW_HARD = 1048576;          /* 行数硬顶 */
+const GRID_CELL_HARD = 2000000;         /* 导入实际格数硬顶，不等于 MAXR×MAXC 预留容量 */
 let viewScale = 1;
 let sheets = [], curSheet = 0;
 /* =======================================================================
@@ -62,6 +65,7 @@ function cloneStyle(s) { return s ? Object.assign({}, s) : null; }
 const STORE_BLK = 100;                  /* 分块粒度：100 行一块；500 行容量也能形成真实冷块 */
 function StoreBlock(n) {
   this.n = n;
+  this.rev = 0;                       /* 逻辑写版本：换出期间写入必须使旧序列化失效 */
   this.tag = new Uint8Array(n);         /* 0 空 1 数值 2 文本 */
   this.num = new Float64Array(n);       /* tag=1 的数值 */
   this.vstr = new Int32Array(n);        /* tag=2 的字符串表下标，-1 无 */
@@ -86,6 +90,7 @@ function SheetStore(maxr, maxc) {
   this.live = new Map();                /* idx → 活对象（交互 / 命令路径的权威副本） */
   this.cold = new Map();                /* c_b → 已写入外部 Block 存储的元数据 */
   this.loading = new Map();             /* c_b → 进行中的异步换入 Promise */
+  this.evicting = new Map();            /* c_b → 进行中的异步换出 Promise，防止同块重入 */
 }
 SheetStore.prototype.coldKey = function (c, b) { return c + '_' + b; };
 SheetStore.prototype.hasCold = function () { return this.cold.size > 0; };
@@ -111,6 +116,40 @@ SheetStore.prototype.blk = function (c, b, create) {
   if (!x && this.coldAt(c, b)) this.readBlock(c, b);
   if (!x && create) { x = new StoreBlock(Math.min(STORE_BLK, this.maxr - b * STORE_BLK)); this.cols[c][b] = x; }
   return x;
+};
+/* 扩容时重建旧块：旧尾块可能只有 maxr 当时的槽数，直接补 nblk 会让后续
+   类型化数组越界写被静默丢弃。winW/winD 也按原值搬运，live 的 idx 不受行数变化影响。 */
+function blkResize(blk, want) {
+  if (blk.n === want) return blk;
+  const nb = new StoreBlock(want), n = Math.min(blk.n, want);
+  nb.rev = blk.rev;
+  nb.tag.set(blk.tag.subarray(0, n)); nb.num.set(blk.num.subarray(0, n)); nb.vstr.set(blk.vstr.subarray(0, n));
+  if (blk.f) { nb.f = new Int32Array(want).fill(-1); nb.f.set(blk.f.subarray(0, n)); }
+  if (blk.s) { nb.s = new Int32Array(want); nb.s.set(blk.s.subarray(0, n)); }
+  if (blk.cmt) { nb.cmt = new Int32Array(want).fill(-1); nb.cmt.set(blk.cmt.subarray(0, n)); }
+  if (blk.err) { nb.err = new Int32Array(want).fill(-1); nb.err.set(blk.err.subarray(0, n)); }
+  if (blk.link) { nb.link = new Int32Array(want).fill(-1); nb.link.set(blk.link.subarray(0, n)); }
+  if (blk.winW) { nb.winW = new Uint32Array(want); nb.winW.set(blk.winW.subarray(0, n)); }
+  if (blk.winD) { nb.winD = new Uint32Array(want); nb.winD.set(blk.winD.subarray(0, n)); }
+  return nb;
+}
+SheetStore.prototype.growRows = function (newMaxr) {
+  if (!(newMaxr > this.maxr)) return false;
+  const nblk = Math.ceil(newMaxr / STORE_BLK);
+  for (let c = 0; c < this.maxc; c++) {
+    const col = this.cols[c];
+    for (let b = 0; b < col.length; b++) {
+      const blk = col[b];
+      if (!blk) continue;
+      const want = Math.min(STORE_BLK, newMaxr - b * STORE_BLK);
+      if (blk.n !== want) col[b] = blkResize(blk, want);
+    }
+    while (col.length < nblk) col.push(null);
+  }
+  /* 冷块记录仍是旧槽数，但 installBlockRecord 会按当前容量分配新块并补空槽。 */
+  this.cold.forEach(function (meta) { meta.n = Math.min(STORE_BLK, newMaxr - meta.b * STORE_BLK); });
+  this.maxr = newMaxr; this.nblk = nblk;
+  return true;
 };
 SheetStore.prototype.addStr = function (s) {
   let id = this.strMap.get(s);
@@ -168,6 +207,7 @@ SheetStore.prototype.remove = function (idx) {
   const r = (idx / this.maxc) | 0, c = idx - r * this.maxc;
   const b = (r / STORE_BLK) | 0, blk = this.readBlock(c, b);
   if (!blk) return;
+  blk.rev++;
   const i = r - b * STORE_BLK;
   blk.tag[i] = 0; blk.num[i] = 0; blk.vstr[i] = -1;
   if (blk.f) blk.f[i] = -1; if (blk.s) blk.s[i] = 0;
@@ -194,6 +234,7 @@ SheetStore.prototype.putObj = function (r, c, o) {
   else if (blk.err) blk.err[i] = -1;
   if (o.link) { if (!blk.link) blk.link = new Int32Array(blk.n).fill(-1); blk.link[i] = this.addStr(o.link); }
   else if (blk.link) blk.link[i] = -1;
+  blk.rev++;
   this.live.set(idx, o);
 };
 /* 遍历所有非空格：cb(r, c, obj)；先活对象、后缓冲区，避免重复。 */
@@ -460,6 +501,7 @@ SheetStore.prototype.writeV = function (r, c, v) {
   if (v === '' || v === null || v === undefined) { blk.tag[i] = 0; blk.num[i] = 0; blk.vstr[i] = -1; }
   else if (typeof v === 'number') { blk.tag[i] = 1; blk.num[i] = v; blk.vstr[i] = -1; }
   else { blk.tag[i] = 2; blk.vstr[i] = this.addStr(v); blk.num[i] = 0; }
+  blk.rev++;
 };
 SheetStore.prototype.writeF = function (r, c, f) {
   const idx = r * this.maxc + c;
@@ -467,6 +509,7 @@ SheetStore.prototype.writeF = function (r, c, f) {
   const b = (r / STORE_BLK) | 0, blk = this.blk(c, b, true), i = r - b * STORE_BLK;
   if (f) { if (!blk.f) blk.f = new Int32Array(blk.n).fill(-1); blk.f[i] = this.addStr(f); }
   else if (blk.f) blk.f[i] = -1;
+  blk.rev++;
 };
 SheetStore.prototype.writeErr = function (r, c, e) {
   const idx = r * this.maxc + c;
@@ -474,6 +517,7 @@ SheetStore.prototype.writeErr = function (r, c, e) {
   const b = (r / STORE_BLK) | 0, blk = this.blk(c, b, true), i = r - b * STORE_BLK;
   if (e) { if (!blk.err) blk.err = new Int32Array(blk.n).fill(-1); blk.err[i] = this.addStr(e); }
   else if (blk.err) blk.err[i] = -1;
+  blk.rev++;
 };
 SheetStore.prototype.writeS = function (r, c, s) {
   const idx = r * this.maxc + c;
@@ -481,6 +525,7 @@ SheetStore.prototype.writeS = function (r, c, s) {
   const b = (r / STORE_BLK) | 0, blk = this.blk(c, b, true), i = r - b * STORE_BLK;
   if (s) { if (!blk.s) blk.s = new Int32Array(blk.n); blk.s[i] = styleIdOf(s); }
   else if (blk.s) blk.s[i] = 0;
+  blk.rev++;
 };
 /* 求值窗口状态（S3 的 _win/_done）
    -----------------------------------------------------------------------
@@ -656,6 +701,69 @@ function layout() {
   s._layoutRh = Object.assign({}, s.rh);
   s._layoutScale = viewScale;
 }
+/* 只增行容量、不缩容；列数不变，因此 live/依赖图使用的 idx 不需要重映射。 */
+function setGridRows(n) {
+  n = Math.floor(Number(n));
+  if (!isFinite(n)) throw new TypeError('行容量必须是有限数值');
+  n = Math.max(500, Math.min(GRID_ROW_HARD, n));
+  if (n <= MAXR) return MAXR;
+  const old = MAXR;
+  MAXR = n;
+  for (let i = 0; i < sheets.length; i++) {
+    const s = sheets[i];
+    if (s._store) s._store.growRows(n);
+    s._cx = null; s._ry = null;
+  }
+  return old;
+}
+/* 已用格与常驻内存估算：只用于诊断，不把估算值冒充 process.memoryUsage 实测。 */
+function usedCellsOf(st) {
+  const seen = new Set();
+  let n = 0;
+  st.cold.forEach(function (meta) { n += meta.count || 0; });
+  st.live.forEach(function (o, idx) { seen.add(idx); n++; });
+  for (let c = 0; c < st.maxc; c++) for (let b = 0; b < st.nblk; b++) {
+    const blk = st.cols[c][b];
+    if (!blk) continue;
+    const base = b * STORE_BLK;
+    for (let i = 0; i < blk.n; i++) {
+      if (!blkOcc(blk, i)) continue;
+      const idx = (base + i) * st.maxc + c;
+      if (!seen.has(idx)) n++;
+    }
+  }
+  return n;
+}
+function sheetMemBytes(st) {
+  let bytes = st.cold.size * 96 + st.loading.size * 96;
+  for (let c = 0; c < st.maxc; c++) for (let b = 0; b < st.nblk; b++) {
+    const blk = st.cols[c][b];
+    if (!blk) continue;
+    bytes += blk.tag.byteLength + blk.num.byteLength + blk.vstr.byteLength;
+    if (blk.f) bytes += blk.f.byteLength; if (blk.s) bytes += blk.s.byteLength;
+    if (blk.cmt) bytes += blk.cmt.byteLength; if (blk.err) bytes += blk.err.byteLength;
+    if (blk.link) bytes += blk.link.byteLength;
+    if (blk.winW) bytes += blk.winW.byteLength; if (blk.winD) bytes += blk.winD.byteLength;
+  }
+  let chars = 0;
+  for (let i = 0; i < st.strTab.length; i++) chars += st.strTab[i].length;
+  return bytes + chars * 2 + st.strTab.length * 16 + st.live.size * 72;
+}
+function memEstimate() {
+  let bytes = 0;
+  for (let i = 0; i < sheets.length; i++) bytes += sheetMemBytes(sheets[i]._store);
+  return bytes;
+}
+function memReclaim() {
+  let count = 0;
+  for (let i = 0; i < sheets.length; i++) {
+    const st = sheets[i]._store;
+    count += st.live.size;
+    st.compact();
+  }
+  return count;
+}
+
 /* 视口二分索引（S1 止血）
  * layout() 生成的 _cx / _ry 是单调递增的前缀和数组，因此「找第一个右边界越过滚动位置的行/列」
  * 完全可以用 O(log N) 二分完成，无需从 0 线性扫到命中（30 万行时线性扫约 29 ms、二分约 0.2 ms）。
@@ -746,8 +854,23 @@ function opsFromDirty(base, keys, byName) {
   });
   return ops;
 }
+/* 复合撤销必须先预检所有目标块，避免热格已改、冷格抛错形成部分操作。 */
+function assertCellOpsLoaded(ops) {
+  for (let i = 0; i < ops.length; i++) {
+    const op = ops[i], cut = op.k.indexOf('\u0001'), nm = op.k.slice(0, cut), key = op.k.slice(cut + 1);
+    const u = key.indexOf('_'), r = +key.slice(0, u), c = +key.slice(u + 1);
+    for (let j = 0; j < sheets.length; j++) {
+      const st = sheets[j]._store;
+      if (sheets[j].name === nm && st.coldAt(c, (r / STORE_BLK) | 0)) {
+        const e = new Error('撤销目标包含未加载冷块，请先执行 blockOverflowLoadAll()');
+        e.coldBlock = true; throw e;
+      }
+    }
+  }
+}
 /* 按差分撤销（dir=-1，取 before）或重做（dir=1，取 after）：撤销与重做共用一条实现 */
 function applyCellOps(ops, dir) {
+  assertCellOpsLoaded(ops);
   for (let i = 0; i < ops.length; i++) {
     const op = ops[i], cut = op.k.indexOf('\u0001');
     const nm = op.k.slice(0, cut), key = op.k.slice(cut + 1);

@@ -83,7 +83,9 @@ function cellCSS(st) {
   return css;
 }
 function renderGrid() {
-  const s = CS(), g = gscroll, cv = $id('gcanvas');
+  const s = CS();
+  if (typeof recalcPendingIfNeeded === 'function') recalcPendingIfNeeded();
+  const g = gscroll, cv = $id('gcanvas');
   if (!s._cx) layout();
   cv.style.width = s._tw + 'px';
   cv.style.height = s._th + 'px';
@@ -253,6 +255,13 @@ function syncFxBar(force) {
     const inCell = !!(typeof editing !== 'undefined' && editing && ae === editing.box);
     const dirtyBar = (typeof fxBarDirty !== 'undefined' && fxBarDirty);
     if (inCell || (typeof fxEditingBar === 'function' && fxEditingBar() && dirtyBar)) return;
+  }
+  const st = s._store, ab = (s.active.r / STORE_BLK) | 0;
+  if (st.coldAt(s.active.c, ab)) {
+    st.loadBlock(s.active.c, ab).then(function () {
+      if (CS() === s) syncFxBar();
+    }).catch(function (e) { if (window.RSLog) window.RSLog.error('Block 存储', e.message || e); });
+    return;                             /* 保留当前公式栏，加载完成后同步，不制造 coldBlock 异常 */
   }
   const ct = getCell(s.active.r, s.active.c);
   $id('fxInput').value = ct ? (ct.f || (ct.v === '' ? '' : String(ct.v))) : '';

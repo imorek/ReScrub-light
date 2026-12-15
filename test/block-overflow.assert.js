@@ -36,7 +36,7 @@ function fakeIDB() {
   };
   const db = {
     objectStoreNames: { contains: () => true }, createObjectStore() {},
-    transaction() { const tx = { objectStore: () => store }; setTimeout(() => tx.oncomplete && tx.oncomplete(), 0); return tx; }
+    transaction() { const tx = { objectStore: () => store }; setTimeout(() => tx.oncomplete && tx.oncomplete(), 5); return tx; }
   };
   return { records, open() { const req = {}; setTimeout(() => req.onsuccess && req.onsuccess({ target: { result: db } }), 0); return req; } };
 }
@@ -113,6 +113,18 @@ function fakeIDB() {
   ok(pruneStore.coldCount() > 0 && pruneStore.strTab.length === 0, '全部文本块换出后释放表级字符串表');
   await pruneStore.loadAll();
   ok(pruneStore.jsonCells() === pruneBaseline, '字符串表重建后仍能完整恢复文本与公式');
+
+  vm.runInContext('MAXR=550', ctx); reset(); const growStore = ctx.CS()._store;
+  growStore.writeV(549, 0, '旧尾块'); growStore.compact();
+  await growStore.evictBlock(0, 5, 'S');
+  ok(growStore.cold.get('0_5').n === 50, '非整块容量的冷尾块记录为 50 槽');
+  ctx.setGridRows(600);
+  ok(growStore.cold.get('0_5').n === 100, '扩容同步更新冷块覆盖范围');
+  const grownCell = await ctx.ensureCellAsync(550, 0); grownCell.v = '扩容后写入';
+  ok(growStore.cols[0][5].n === 100 && growStore.readV(549, 0) === '旧尾块' && growStore.readV(550, 0) === '扩容后写入', '旧冷尾块换入后补足槽位且不丢新旧数据');
+  const liveBeforeGrow = ctx.getCell(550, 0); ctx.setGridRows(700);
+  ok(ctx.getCell(550, 0) === liveBeforeGrow && liveBeforeGrow.v === '扩容后写入', '扩容不改变 live 对象 idx 与身份');
+  vm.runInContext('MAXR=500', ctx);
 
   reset(); const formulaStore = ctx.CS()._store;
   formulaStore.writeV(400, 0, 7); formulaStore.writeF(0, 0, '=A401'); formulaStore.compact();

@@ -150,17 +150,21 @@ function beOpenSnapshotDB() {
 function beSnapshotTx(db, mode) { return db.transaction(BE_SNAPSHOT_STORE, mode).objectStore(BE_SNAPSHOT_STORE); }
 function beSaveLocalFallback(json) { try { localStorage.setItem(BE_SNAPSHOT_LS, json); return true; } catch (e) { return false; } }
 function saveWorkbookIDB() {
-  const json = snapshot();
-  return beOpenSnapshotDB().then(function (db) {
-    return new Promise(function (resolve, reject) {
-      const tx = db.transaction(BE_SNAPSHOT_STORE, 'readwrite'), store = tx.objectStore(BE_SNAPSHOT_STORE);
-      store.put({ id: 'current', json: json, at: Date.now() });
-      tx.oncomplete = function () { resolve('indexeddb'); };
-      tx.onerror = function () { reject(tx.error || new Error('IndexedDB 写入失败')); };
-      tx.onabort = function () { reject(tx.error || new Error('IndexedDB 写入中止')); };
+  /* 整簿 JSON 是完整外部契约：序列化前必须把冷块全部换入，不能只保存热区。 */
+  const ready = typeof blockOverflowLoadAll === 'function' ? blockOverflowLoadAll() : Promise.resolve();
+  return ready.then(function () {
+    const json = snapshot();
+    return beOpenSnapshotDB().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        const tx = db.transaction(BE_SNAPSHOT_STORE, 'readwrite'), store = tx.objectStore(BE_SNAPSHOT_STORE);
+        store.put({ id: 'current', json: json, at: Date.now() });
+        tx.oncomplete = function () { resolve('indexeddb'); };
+        tx.onerror = function () { reject(tx.error || new Error('IndexedDB 写入失败')); };
+        tx.onabort = function () { reject(tx.error || new Error('IndexedDB 写入中止')); };
+      });
+    }).catch(function () {
+      return beSaveLocalFallback(json) ? 'localStorage' : 'memory';
     });
-  }).catch(function () {
-    return beSaveLocalFallback(json) ? 'localStorage' : 'memory';
   });
 }
 function loadWorkbookIDB() {
@@ -244,6 +248,22 @@ function beRun(cmd, dlg) {
       if (where === 'empty') { beShowText(dlg, '没有可恢复的工作簿快照。'); return; }
       beShowText(dlg, '已从 ' + where + ' 恢复工作簿。');
     });
+    return;
+  }
+  if (cmd === 'overflow') {
+    beShowText(dlg, '正在将非视口 Block 写入外部存储…');
+    blockOverflowEvictWorkbook().then(function (stat) {
+      renderGrid();
+      beShowText(dlg, '已换出 ' + stat.evicted + ' 个 Block，当前冷块 ' + stat.cold + ' 个。滚动时按需换入；全表操作前请加载全部冷块。');
+    }).catch(function (e) { beShowText(dlg, 'Block 换出失败：' + e.message); });
+    return;
+  }
+  if (cmd === 'loadBlocks') {
+    beShowText(dlg, '正在加载全部冷 Block…');
+    blockOverflowLoadAll().then(function () {
+      recalcAll(); renderGrid();
+      beShowText(dlg, '全部冷 Block 已换入，可以执行全表同步操作。');
+    }).catch(function (e) { beShowText(dlg, 'Block 加载失败：' + e.message); });
     return;
   }
   if (cmd === 'export') {
@@ -383,6 +403,8 @@ function openDataBoostDlg() {
     ['loadLocal', '从 IndexedDB 恢复'],
     ['import', '导入 CSV 到表格'],
     ['export', '导出当前工作表 CSV'],
+    ['overflow', '大数据模式：换出非视口 Block'],
+    ['loadBlocks', '加载全部冷 Block'],
     ['stats', '选区描述统计（后端）'],
     ['pivot', '选区透视汇总（后端）'],
     ['sort', '选区按首列排序（后端）'],

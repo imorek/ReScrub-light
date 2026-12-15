@@ -40,11 +40,14 @@
 
 这不是内存映射数据库：JSON 仍是整簿快照格式，主要价值是利用 IndexedDB 的容量和持久化能力，而不是消除快照本身的生成成本。
 
+S4.3.3 另增 `rescrub-light-blocks` / `blocks` 按块缓存，支持显式非视口换出和按需换入；它与 `current` 整簿快照分离。保存整簿快照前会先换入所有冷块，详见 `docs/block-overflow.md`。
+
 ## 3. 验证
 
-- `test/stream-import.assert.js`：115 条，覆盖 chunkSize=1/2/3/7/64/1024、Unicode、嵌套元数据和 1200 格；
-- `test/idb.assert.js`：7 条，覆盖优先保存、恢复、无 IndexedDB 回退、事务/配额失败回退；
-- `test/stream-backend.assert.js`：2 条，覆盖 Blob.slice 顺序和 JSON 工作表恢复；
+- `test/stream-import.assert.js`：119 条，覆盖 chunkSize=1/2/3/7/64/1024、异步分块、Unicode、嵌套元数据和 1200 格；
+- `test/idb.assert.js`：9 条，覆盖优先保存、恢复、冷块保存、无 IndexedDB 回退、事务/配额失败回退；
+- `test/block-overflow.assert.js`：30 条，`test/block-view.assert.js`：2 条；
+- `test/stream-backend.assert.js`：5 条，覆盖 Blob.slice 顺序、异步 CSV 和跨块 UTF-8；
 - 全部已加入 `test/ci.sh` 第 6 步，完整 CI 通过。
 
 ## 4. 独立导入基准（双树合并后）
@@ -62,7 +65,7 @@
 
 ## 5. 限制与后续
 
-- 当前输入接口为字符串或 `{chunks:[...]}`；后端已接入 `Blob.slice()` 分块文件读取，尚未直接接入网络 `ReadableStream`。
+- 当前输入接口为字符串、 `{chunks:[...]}` 或异步分块源；后端已接入 `Blob.slice()` 分块文件读取，尚未直接接入网络 `ReadableStream`。
 - JSON 为避免整簿物化按工作表处理，但回调时仍保留该表的 cells 数组；后续可继续按行块分批交付。
 - 异步回调会被等待，但解析阶段没有逐单元格背压暂停。
-- 后续可进一步实现分块快照导出、IndexedDB 按 Block 存储和按需加载。
+- 后续可进一步实现分块快照导出、容量扩容后的自动 Block 水位和崩溃后的冷块 manifest 恢复。

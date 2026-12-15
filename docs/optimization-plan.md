@@ -140,7 +140,8 @@
 - 独立 `import.bench.js` 30 万行实测 1332ms、首块 29ms、峰值 RSS 增量 76.5MB，全部达标；
 - `test/import.assert.js` 33 条与 `test/import.bench.js` 已纳入门禁；
 - **S4.3.2 已完成**：超限 CSV 按 512 KiB 分块下沉 `/api/csv/summary`，估算阈值 >50 万格或 >16 MiB；摘要失败回退异步本地流式导入，服务端大小/行数上限与 Origin 防护已纳入测试。详见 `docs/summary-offload.md`。
-- 后续待办：S4.3.3 按 Block 换出与按需加载。
+- **S4.3.3 显式模式已完成**：100 行 Block、IndexedDB 优先换出、视口 ±2 屏预加载、全量重算前换入、字符串表释放和完整快照保护已落地；当前不扩大 500 行容量，也不虚构 400 MB 自动水位。详见 `docs/block-overflow.md`。
+- 后续待办：容量扩容、自动水位与全表操作异步化。
 
 - CSV/JSON 分块解析与 Blob.slice 文件读取已接入后端；
 - IndexedDB 优先、localStorage 回退的工作簿保存/恢复已接入数据增强对话框；

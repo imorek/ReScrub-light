@@ -54,12 +54,12 @@ function cloneStyle(s) { return s ? Object.assign({}, s) : null; }
 /* =======================================================================
    分块列式类型化存储（P3-S2.2）
    -----------------------------------------------------------------------
-   每列按 1000 行一块；块内用定长类型化数组存值，字符串（文本 / 公式 / 批注 / 错误 /
+   每列按 100 行一块（S4.3.3 使冷块在 500 行容量下也真实存在）；块内用定长类型化数组存值，字符串（文本 / 公式 / 批注 / 错误 /
    链接）统一进列级去重表，样式存全局池 id。数值走 Float64Array 直存，文本走 Int32Array
    指向字符串表。空块 / 空字段数组惰性分配，因此稀疏表不会为没数据的列付出代价。
    对外仍通过 cells 的对象语义读写；store 自己只在「直读 / 直写 / 遍历」时被直接调用。
    ----------------------------------------------------------------------- */
-const STORE_BLK = 1000;                 /* 分块粒度：1000 行一块 */
+const STORE_BLK = 100;                  /* 分块粒度：100 行一块；500 行容量也能形成真实冷块 */
 function StoreBlock(n) {
   this.n = n;
   this.tag = new Uint8Array(n);         /* 0 空 1 数值 2 文本 */
@@ -84,9 +84,31 @@ function SheetStore(maxr, maxc) {
   this.strTab = [];                     /* 列级字符串去重表 */
   this.strMap = new Map();
   this.live = new Map();                /* idx → 活对象（交互 / 命令路径的权威副本） */
+  this.cold = new Map();                /* c_b → 已写入外部 Block 存储的元数据 */
+  this.loading = new Map();             /* c_b → 进行中的异步换入 Promise */
 }
+SheetStore.prototype.coldKey = function (c, b) { return c + '_' + b; };
+SheetStore.prototype.hasCold = function () { return this.cold.size > 0; };
+SheetStore.prototype.coldAt = function (c, b) { return this.cold.has(this.coldKey(c, b)); };
+SheetStore.prototype.readBlock = function (c, b) {
+  const blk = this.cols[c][b];
+  if (!blk && this.coldAt(c, b)) {
+    const e = new Error('数据块尚未加载（列 ' + c + '，块 ' + b + '），请先等待 Block 预加载完成');
+    e.coldBlock = true; e.col = c; e.block = b;
+    throw e;
+  }
+  return blk;
+};
+SheetStore.prototype.assertHot = function () {
+  if (this.cold.size) {
+    const e = new Error('工作表含有未加载的冷数据块，请先执行 blockOverflowLoadAll()');
+    e.coldBlock = true;
+    throw e;
+  }
+};
 SheetStore.prototype.blk = function (c, b, create) {
   let x = this.cols[c][b];
+  if (!x && this.coldAt(c, b)) this.readBlock(c, b);
   if (!x && create) { x = new StoreBlock(Math.min(STORE_BLK, this.maxr - b * STORE_BLK)); this.cols[c][b] = x; }
   return x;
 };
@@ -105,9 +127,12 @@ SheetStore.prototype.keyToIdx = function (k) {
 };
 /* 该格是否「存在」（活对象或缓冲区任一非空字段） */
 SheetStore.prototype.exists = function (idx) {
+  if (idx < 0 || idx >= this.maxr * this.maxc) return false;
   if (this.live.has(idx)) return true;
   const r = (idx / this.maxc) | 0, c = idx - r * this.maxc;
-  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  const b = (r / STORE_BLK) | 0;
+  if (this.coldAt(c, b)) return true;
+  const blk = this.readBlock(c, b);
   return !!blk && blkOcc(blk, r - b * STORE_BLK);
 };
 SheetStore.prototype.existsRC = function (r, c) { return this.exists(r * this.maxc + c); };
@@ -131,7 +156,7 @@ SheetStore.prototype.obj = function (idx) {
   let o = this.live.get(idx);
   if (o !== undefined) return o;
   const r = (idx / this.maxc) | 0, c = idx - r * this.maxc;
-  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  const b = (r / STORE_BLK) | 0, blk = this.readBlock(c, b);
   o = blk ? this.unpack(blk, r - b * STORE_BLK) : { v: '', f: '', s: null, cmt: '', err: null, link: '' };
   this.live.set(idx, o);
   return o;
@@ -141,7 +166,7 @@ SheetStore.prototype.objRC = function (r, c) { return this.obj(r * this.maxc + c
 SheetStore.prototype.remove = function (idx) {
   this.live.delete(idx);
   const r = (idx / this.maxc) | 0, c = idx - r * this.maxc;
-  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  const b = (r / STORE_BLK) | 0, blk = this.readBlock(c, b);
   if (!blk) return;
   const i = r - b * STORE_BLK;
   blk.tag[i] = 0; blk.num[i] = 0; blk.vstr[i] = -1;
@@ -173,6 +198,7 @@ SheetStore.prototype.putObj = function (r, c, o) {
 };
 /* 遍历所有非空格：cb(r, c, obj)；先活对象、后缓冲区，避免重复。 */
 SheetStore.prototype.each = function (cb) {
+  this.assertHot();
   const seen = new Set();
   this.live.forEach(function (o, idx) {
     seen.add(idx);
@@ -200,6 +226,7 @@ SheetStore.prototype.each = function (cb) {
    blk.f === null 的列块整块跳过，真稀疏时几乎不做事；live 里的格子已在上面 forEach 处理过，
    块侧用 live.has 做针对性去重（只对真有公式/错误的位调用）。 */
 SheetStore.prototype.eachFormula = function (cb, includeErr) {
+  this.assertHot();
   const maxc = this.maxc;
   this.live.forEach(function (o, idx) {
     if (o.f || (includeErr && o.err)) cb((idx / maxc) | 0, idx - ((idx / maxc) | 0) * maxc, idx);
@@ -274,6 +301,7 @@ function jsonTextOf(s) {
  *   池内冻结样式对象，不会是 undefined，故每个字段都能按 JSON.stringify 的语义安全序列化。
  */
 SheetStore.prototype.jsonCellsInto = function (parts, styleCache) {
+  this.assertHot();
   const maxc = this.maxc, maxr = this.maxr, nblk = this.nblk;
   const scratch = { v: '', f: '', s: null, cmt: '', err: null, link: '' };
   let liveIdx = null, li = 0;
@@ -368,7 +396,7 @@ SheetStore.prototype.readStruct = function (r, c) {
     const empty = (o.v === '' || o.v === null || o.v === undefined) && !o.f && !o.s && !o.cmt && !o.err && !o.link;
     return empty ? null : cellStruct(o);
   }
-  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  const b = (r / STORE_BLK) | 0, blk = this.readBlock(c, b);
   if (!blk) return null;
   const i = r - b * STORE_BLK;
   if (!blkOcc(blk, i)) return null;
@@ -378,7 +406,7 @@ SheetStore.prototype.readStruct = function (r, c) {
 SheetStore.prototype.readV = function (r, c) {
   const idx = r * this.maxc + c;
   if (this.live.size) { const o = this.live.get(idx); if (o !== undefined) return o.v; }
-  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  const b = (r / STORE_BLK) | 0, blk = this.readBlock(c, b);
   if (!blk) return '';
   const i = r - b * STORE_BLK;
   if (blk.tag[i] === 1) return blk.num[i];
@@ -388,7 +416,7 @@ SheetStore.prototype.readV = function (r, c) {
 SheetStore.prototype.readF = function (r, c) {
   const idx = r * this.maxc + c;
   if (this.live.size) { const o = this.live.get(idx); if (o !== undefined) return o.f; }
-  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  const b = (r / STORE_BLK) | 0, blk = this.readBlock(c, b);
   if (!blk || blk.f === null) return '';
   const v = blk.f[r - b * STORE_BLK];
   return v >= 0 ? this.strTab[v] : '';
@@ -396,7 +424,7 @@ SheetStore.prototype.readF = function (r, c) {
 SheetStore.prototype.readErr = function (r, c) {
   const idx = r * this.maxc + c;
   if (this.live.size) { const o = this.live.get(idx); if (o !== undefined) return o.err; }
-  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  const b = (r / STORE_BLK) | 0, blk = this.readBlock(c, b);
   if (!blk || blk.err === null) return null;
   const v = blk.err[r - b * STORE_BLK];
   return v >= 0 ? this.strTab[v] : null;
@@ -404,14 +432,14 @@ SheetStore.prototype.readErr = function (r, c) {
 SheetStore.prototype.readS = function (r, c) {
   const idx = r * this.maxc + c;
   if (this.live.size) { const o = this.live.get(idx); if (o !== undefined) return o.s; }
-  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  const b = (r / STORE_BLK) | 0, blk = this.readBlock(c, b);
   if (!blk || blk.s === null) return null;
   return styleAtId(blk.s[r - b * STORE_BLK]);
 };
 SheetStore.prototype.readCmt = function (r, c) {
   const idx = r * this.maxc + c;
   if (this.live.size) { const o = this.live.get(idx); if (o !== undefined) return o.cmt; }
-  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  const b = (r / STORE_BLK) | 0, blk = this.readBlock(c, b);
   if (!blk || blk.cmt === null) return '';
   const v = blk.cmt[r - b * STORE_BLK];
   return v >= 0 ? this.strTab[v] : '';
@@ -419,7 +447,7 @@ SheetStore.prototype.readCmt = function (r, c) {
 SheetStore.prototype.readLink = function (r, c) {
   const idx = r * this.maxc + c;
   if (this.live.size) { const o = this.live.get(idx); if (o !== undefined) return o.link; }
-  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  const b = (r / STORE_BLK) | 0, blk = this.readBlock(c, b);
   if (!blk || blk.link === null) return '';
   const v = blk.link[r - b * STORE_BLK];
   return v >= 0 ? this.strTab[v] : '';
@@ -468,12 +496,12 @@ SheetStore.prototype.writeS = function (r, c, s) {
        且下划线风格的生命周期与快照解耦（这两个数组不参与任何序列化）。 */
 SheetStore.prototype.winOf = function (idx) {
   const r = (idx / this.maxc) | 0, c = idx - r * this.maxc;
-  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  const b = (r / STORE_BLK) | 0, blk = this.readBlock(c, b);
   return blk && blk.winW !== null ? blk.winW[r - b * STORE_BLK] : 0;
 };
 SheetStore.prototype.doneOf = function (idx) {
   const r = (idx / this.maxc) | 0, c = idx - r * this.maxc;
-  const b = (r / STORE_BLK) | 0, blk = this.cols[c][b];
+  const b = (r / STORE_BLK) | 0, blk = this.readBlock(c, b);
   return blk && blk.winD !== null ? blk.winD[r - b * STORE_BLK] : 0;
 };
 SheetStore.prototype.setWin = function (idx, v) {
@@ -497,6 +525,34 @@ SheetStore.prototype.compact = function () {
     self.putObj(r, c, o);
   });
   this.live.clear();
+};
+/* 冷块换出后重建字符串表：strTab/strMap 是表级资源，若不清理由已换出块
+   独占的字符串，文本工作簿即使脱离类型化块也不会真正释放内存。 */
+SheetStore.prototype.pruneStrings = function () {
+  const old = this.strTab, next = [], map = new Map();
+  function useString(s) {
+    let id = map.get(s);
+    if (id === undefined) { id = next.length; next.push(s); map.set(s, id); }
+    return id;
+  }
+  function useId(id) { return id >= 0 && id < old.length ? useString(old[id]) : -1; }
+  for (let c = 0; c < this.maxc; c++) for (let b = 0; b < this.nblk; b++) {
+    const blk = this.cols[c][b];
+    if (!blk) continue;
+    for (let i = 0; i < blk.n; i++) {
+      if (blk.tag[i] === 2) blk.vstr[i] = useId(blk.vstr[i]);
+      if (blk.f && blk.f[i] >= 0) blk.f[i] = useId(blk.f[i]);
+      if (blk.cmt && blk.cmt[i] >= 0) blk.cmt[i] = useId(blk.cmt[i]);
+      if (blk.err && blk.err[i] >= 0) blk.err[i] = useId(blk.err[i]);
+      if (blk.link && blk.link[i] >= 0) blk.link[i] = useId(blk.link[i]);
+    }
+  }
+  this.live.forEach(function (o) {
+    if (typeof o.v === 'string' && o.v) useString(o.v);
+    if (o.f) useString(o.f); if (o.cmt) useString(o.cmt);
+    if (o.err) useString(o.err); if (o.link) useString(o.link);
+  });
+  this.strTab = next; this.strMap = map;
 };
 
 /* cells 的对象视图：把「行_列」键的对象访问转发给 store，保留原语义 */

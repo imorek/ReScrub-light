@@ -65,6 +65,16 @@ function openFake() {
   ok(fake.db.data.current.json.includes('持久化'), '快照实际写入 IndexedDB');
   await w.eval(`(async function(){ensureCell(0,0).v='已修改';return await loadWorkbookIDB();})()`);
   ok(w.eval('getCell(0,0).v') === '持久化', '从 IndexedDB 恢复快照');
+  const coldSave = await w.eval(`(async function(){
+    sheets=[mkSheet('S')];curSheet=0;ensureCell(400,0).v='冷块保存';
+    const mem=blockOverflowMemoryAdapter();blockOverflowSetAdapter(mem);
+    CS()._store.compact();await CS()._store.evictBlock(0,4,'S');
+    const before=CS()._store.coldCount();
+    const where=await saveWorkbookIDB();
+    return {where,before,after:CS()._store.coldCount()};
+  })()`);
+  ok(coldSave.before === 1 && coldSave.after === 0 && coldSave.where === 'indexeddb', '保存整簿前自动换入冷块');
+  ok(fake.db.data.current.json.includes('冷块保存'), '冷块数据实际进入完整持久化快照');
 
   const w2 = (await JSDOM.fromFile(path.join(ROOT, 'index.html'), {
     runScripts: 'dangerously', resources: 'usable', pretendToBeVisual: true,

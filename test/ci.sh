@@ -64,7 +64,7 @@ run_node "3/9 公式引擎断言"     test/formula.assert.js
 run_node "4/9 安全断言"        test/security.assert.js
 run_node "5/9 加载期防护断言"   test/guard.assert.js
 step "6/9 撤销、增量、规模、样式池、流式快照与热数据视图断言"
-if node test/history.assert.js 2>&1 | tail -8 && node test/calc.assert.js 2>&1 | tail -5 && node test/incremental.assert.js 2>&1 | tail -6 && node test/scale.assert.js 2>&1 | tail -12 && node test/stylepool.assert.js 2>&1 | tail -12 && node test/snapshot.assert.js 2>&1 | tail -12 && node test/recalc.assert.js 2>&1 | tail -6 && node test/stream-import.assert.js 2>&1 | tail -4 && node test/import.assert.js 2>&1 | tail -6 && node test/idb.assert.js 2>&1 | tail -8 && node test/stream-backend.assert.js 2>&1 | tail -5 && node test/summary-client.assert.js 2>&1 | tail -8; then :; else mark_fail "history-calc-incremental-scale-stylepool-snapshot-recalc"; fi
+if node test/history.assert.js 2>&1 | tail -8 && node test/calc.assert.js 2>&1 | tail -5 && node test/incremental.assert.js 2>&1 | tail -6 && node test/scale.assert.js 2>&1 | tail -12 && node test/stylepool.assert.js 2>&1 | tail -12 && node test/snapshot.assert.js 2>&1 | tail -12 && node test/recalc.assert.js 2>&1 | tail -6 && node test/stream-import.assert.js 2>&1 | tail -4 && node test/import.assert.js 2>&1 | tail -6 && node test/idb.assert.js 2>&1 | tail -10 && node test/stream-backend.assert.js 2>&1 | tail -5 && node test/summary-client.assert.js 2>&1 | tail -8 && node test/block-overflow.assert.js 2>&1 | tail -8 && node test/block-view.assert.js 2>&1 | tail -5; then :; else mark_fail "history-calc-incremental-scale-stylepool-snapshot-recalc"; fi
 
 # ---- 7. 后端语法 ----------------------------------------------------------
 step "7/9 python -m py_compile server/server.py"
@@ -94,6 +94,12 @@ else
     grep -E '首块处理完|合计|峰值 rss' /tmp/rs-import-bench.log | sed 's/^/    /' || true
   else
     echo "  x 流式导入基准执行失败"; tail -5 /tmp/rs-import-bench.log | sed 's/^/    /'; mark_fail "import-bench"
+  fi
+  if node --expose-gc test/block-overflow.bench.js >/tmp/rs-block-bench.log 2>&1; then
+    echo "  Block 溢出基准已采集"
+    grep -E 'heapReleasedMB|arrayBufferReleasedMB|coldReadProtected|restored' /tmp/rs-block-bench.log | sed 's/^/    /' || true
+  else
+    echo "  x Block 溢出基准执行失败"; tail -5 /tmp/rs-block-bench.log | sed 's/^/    /'; mark_fail "block-overflow-bench"
   fi
 fi
 

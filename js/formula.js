@@ -370,6 +370,7 @@ function evalWindow(idx, st) {
 /* 从一组起始键做增量重算（编辑路径用）。图失效时退化为一次全量自愈。 */
 function recalcFrom(startKeys) {
   const s = CS();
+  if (s._store.hasCold()) { recalcAll(); return; }
   if (!s._ref || !s._dep) { recalcAll(); return; }
   const starts = startKeys.slice();
   if (s._volatile) s._volatile.forEach(k => starts.push(k));
@@ -591,8 +592,22 @@ function recalcAllLegacy() {
   } finally { legacyMode = false; s._hasCycle = false; }
 }
 function recalcAll() {
+  const s = CS();
+  if (s._store.hasCold()) {
+    if (!s._recalcLoading) {
+      s._recalcLoading = s._store.loadAll().then(function () {
+        s._recalcLoading = null;
+        if (CS() === s) recalcAll();
+      }).catch(function (e) {
+        s._recalcLoading = null;
+        if (typeof window !== 'undefined' && window.RSLog) window.RSLog.error('Block 存储', e.message || e);
+        throw e;
+      });
+    }
+    return s._recalcLoading;
+  }
   recalcGraphAll();
-  if (CS()._hasCycle) recalcAllLegacy();
+  if (s._hasCycle) recalcAllLegacy();
 }
 /* 写入原始输入：以 = 开头视为公式。写入后立即增量重算「该格 + 依赖它的闭包」，
    不再要求调用方额外 recalcAll —— 这是单格编辑 ≤16ms 的关键。 */

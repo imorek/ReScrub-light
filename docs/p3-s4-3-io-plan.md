@@ -96,20 +96,13 @@ A 路径单它自己就要 300 MB 以上的堆。若把这段塞进 `test/bench.
 
 **可用的现成件**：后端已有 `POST /api/csv/parse`（整串解析返回二维数组）、`/api/csv/build`、`/api/describe`，以及 413 上限与 Origin 校验。超限下沉需要新增一个「流式读取只回摘要」的接口（例如 `/api/csv/summary`，返回 `{rows, cols, totalRows, preview, encoding, delimiter}`），复用现有加固与日志。
 
-## 5. 尚未落地：S4.3.3 IndexedDB 溢出
+## 5. S4.3.3 已落地：显式 Block 溢出
 
-**目标**：堆水位超过阈值时，把**非视口的行块**序列化换出到 IndexedDB，`getCell` 命中时再换回。
+已新增 `js/block-overflow.js` 与 `docs/block-overflow.md`：块大小调整为 100 行，支持 IndexedDB 优先、localStorage 回退的按块换出/换入、视口 ±2 屏热区、并发换入去重和字符串表释放。
 
-**为什么本阶段没有直接实现**（诚实交代，不是漏掉）：
+由于当前 `MAXR × MAXC = 500 × 100`，400 MB 水位仍不可达，因此采用**显式大数据模式按钮**触发，而不是写一个默认永远跑不到的自动水位。视口和全量重算会先异步预加载；其它同步全表操作遇到冷块会明确保护，不能把冷数据当空白。
 
-`MAXR × MAXC = 500 × 100 = 50000` 格，`optimization-plan.md` 里这类规模的常驻内存按 S2 实测约在**十几 MB** 量级，距离方案设定的换出水位（400 MB）**差一个数量级以上**——也就是说，在当前的容量上限下，换出逻辑**永远不会被触发**，接进去就是一段跑不到的死代码。
-
-项目在 P0-1 里已经有过一次教训：宁可不做，也不留「看着完整、实际永远走不到」的功能。因此本项的正解是**先定容量上限**，再定换出：
-
-- 方案甲：保持 `MAXR = 500`（现状、`project.md` 与 `README.md` 的产品口径），S4.3.3 **不做**，在方案里明确记为「以当前容量上限为前提，本项不适用」。
-- 方案乙：把网格容量做成可扩（导入时按需抬 `MAXR`），使 30 万行导入与 400 MB 水位都真实可达，再实现换出。这会改动 `project.md` 记录的产品规格，属**另一个阶段**的量级（`_ry` / `_cx` 前缀和数组、`SheetStore` 的 `maxr`、各处 `MAXR` 循环都要一起动）。
-
-本次交付按**方案甲**处理，并把「网格容量扩容」登记为 S4.3.2/S4.3.3 的前置项。
+当前交付不扩大 500 行产品容量，也不宣称崩溃后的冷块 manifest 恢复或全表操作已全面异步化。容量扩容、自动水位和跨操作调度仍是后续工作。
 
 ## 6. 与容量上限的冲突（必须记在明处）
 
@@ -130,21 +123,21 @@ A 路径单它自己就要 300 MB 以上的堆。若把这段塞进 `test/bench.
 
 实测对照：同一条命令加 `--max-old-space-size=2200` 后完整跑完，退出码 0；`--expose-gc` 与否都一样。历史文档里出现过 `--max-old-space-size=8192`（`docs/p3-s4-2-recalc.md`）与不加参数直接跑（S1 期 `ci-full.log`），说明这是**运行环境内存变化**带来的差异，不是代码回归。修法：门禁与文档统一给 `--max-old-space-size=2200`，并在 README 与 `docs/project.md` 写明原因。
 
-### 7.2 `exists()` 缺边界检查（本次未动）
+### 7.2 `exists()` 缺边界检查（S4.3.3 已修）
 
 `SheetStore.prototype.exists(idx)` 对 `idx ≥ maxr` **不做边界检查**：它用 `idx / maxc` 反推行号后直接读块内类型化数组，越界读 `undefined`，而 `blkOcc()` 里 `undefined !== 0` 成立，于是**同一块内有数据的越界格会被判为「存在」**。
 
 复现：`var W = new SheetStore(2,2); storeWriteRows(W,0,0,[["a","b"],["c","d"]],null); W.existsRC(2,0)` → `true`（应为 `false`）。
 
-影响面：产品里 `existsRC` 的调用点都在 `MAXR`/`MAXC` 边界内，`keyToIdx` 自带边界检查，本次新增的 `storeWriteRows` 也自带 `r >= maxr` 截断，所以**当前不触发**。但它是潜伏问题，建议后续单独一条改动修（在 `exists` 里补一次范围判断），本次未动以避免与 S4.3 混在一起、影响回退粒度。
+S4.3.3 已在 `exists()` 入口补上容量范围检查，避免越界下标被误判为存在；样式池测试同步改为 500 行 × 2 列的真实 1000 格负载。
 
 ## 8. 分段与回退
 
 | 子项 | 状态 | 改动文件 | 独立回退 |
 |---|---|---|---|
 | S4.3.1 流式导入 | **已完成** | `js/model.js`、`js/bootstrap.js`、`js/ribbon.js`、`test/import.assert.js`、`test/import.bench.js`、`test/ci.sh` | 单次 `git revert` |
-| S4.3.2 超限下沉 | 待实施（阈值与块大小需先定档） | 新增后端接口、`js/model.js`、`js/bootstrap.js` | 阈值可调；`BE.on` 为假时自动走本地路径 |
-| S4.3.3 IndexedDB 溢出 | 待定，取决于容量上限决策 | — | — |
+| S4.3.2 超限下沉 | **已完成** | `server/server.py`、`js/backend.js`、摘要与回退测试 | 阈值可调；失败自动走本地流式路径 |
+| S4.3.3 IndexedDB 溢出 | **显式模式已完成** | `js/block-overflow.js`、`js/model.js`、Block/视口测试 | 单次 `git revert`；默认不自动换出 |
 
 ## 9. 验证记录
 

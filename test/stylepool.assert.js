@@ -97,10 +97,10 @@ JSDOM.fromFile(path.join(ROOT, 'index.html'), {
       /* 8. 1000 格同款样式只占 1 个池条目 */
       sheets = [mkSheet('S1')]; curSheet = 0; layout();
       const pb = STYLE_POOL.size;
-      for (let i = 0; i < 1000; i++) ensureCell(i, 0).s = internStyle({ fmt: '0.00' });
+      for (let i = 0; i < 1000; i++) ensureCell(i % MAXR, (i / MAXR) | 0).s = internStyle({ fmt: '0.00' });
       let allSame = true;
       const ref = getCell(0, 0).s;
-      for (let i = 1; i < 1000; i++) if (getCell(i, 0).s !== ref) { allSame = false; break; }
+      for (let i = 1; i < 1000; i++) if (getCell(i % MAXR, (i / MAXR) | 0).s !== ref) { allSame = false; break; }
       res.poolSmall = STYLE_POOL.size === pb + 1 && allSame;
 
       /* 9. cloneStyle 返回可改副本，隔离池内对象 */

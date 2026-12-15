@@ -88,6 +88,25 @@ function renderGrid() {
   cv.style.width = s._tw + 'px';
   cv.style.height = s._th + 'px';
   const [c0, c1] = visCols(), [r0, r1] = visRows();
+  if (typeof blockOverflowHasColdRange === 'function') {
+    const a = s.active || { r: r0, c: c0 };
+    const ranges = [[r0, r1, c0, c1], [a.r, a.r, a.c, a.c]];
+    (s.conds || []).forEach(function (rule) { ranges.push([rule.r1, rule.r2, rule.c1, rule.c2]); });
+    const cold = ranges.some(function (q) { return blockOverflowHasColdRange(s, q[0], q[1], q[2], q[3]); });
+    if (cold) {
+      if (!s._blockViewLoading) {
+        s._blockViewLoading = true;
+        Promise.all(ranges.map(function (q) { return blockOverflowLoadRange(s, q[0], q[1], q[2], q[3]); })).then(function () {
+          s._blockViewLoading = false;
+          if (CS() === s) renderGrid();
+        }).catch(function (e) {
+          s._blockViewLoading = false;
+          if (window.RSLog) window.RSLog.error('Block 存储', e.message || e);
+        });
+      }
+      return;                         /* 保留上一帧，绝不把未加载值画成空白 */
+    }
+  }
   let ht = '';
   for (let r = r0; r <= r1; r++) {
     for (let c = c0; c <= c1; c++) {
@@ -206,6 +225,11 @@ function colTexts(ns) {
 }
 function updateStatusStat() {
   const ns = normSel(), st = $id('statInfo');
+  if (typeof blockOverflowHasColdRange === 'function' &&
+      blockOverflowHasColdRange(CS(), ns.r1, ns.r2, ns.c1, ns.c2)) {
+    st.innerHTML = '<span>选区包含未加载 Block</span>';
+    return;
+  }
   const nums = colValues(ns), cnt = colTexts(ns);
   if (cnt <= 1) { st.innerHTML = '<span>就绪</span>'; return; }
   let s = '<span>平均值: <b>' + (nums.length ? (nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(2) : '0') + '</b></span>' +

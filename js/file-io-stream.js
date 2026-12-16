@@ -36,7 +36,9 @@ async function xlsxIndexEntries(source) {
   }
   const size = xlsxSourceSize(source);
   if (size < 22) throw new Error('不是有效的 .xlsx 文件（ZIP 过短）');
-  if (size > XLSX_MAX_FILE_BYTES) throw new Error('.xlsx 文件超过 64 MiB 安全上限，请拆分或改用 CSV');
+  if (size > XLSX_MAX_FILE_BYTES) {
+    throw new Error('.xlsx 文件超过 ' + (XLSX_MAX_FILE_BYTES / 1048576).toFixed(0) + ' MiB 安全上限，请拆分或改用 CSV');
+  }
   const tailStart = Math.max(0, size - 66022);
   const tail = await xlsxSlice(source, tailStart, size);
   const dv = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);

@@ -128,6 +128,30 @@ const plain = x => JSON.parse(JSON.stringify(x));
   await c.xlsxReadSheets(blobSource, { onRows: function (r, i) { (blobBook[i] = blobBook[i] || []).push.apply(blobBook[i], r); } });
   ok(JSON.stringify(blobBook) === JSON.stringify(streamBook.rows), 'Blob 分段源与 Uint8Array 源结果一致');
 
+  console.log('\n[A9] 流式只做区间读取，不做整文件访问');
+  const guardBytes = read('real.xlsx');
+  const maxSpan = { span: 0, calls: 0 };
+  const guarded = {
+    size: guardBytes.length,
+    slice: function (a, b) {
+      maxSpan.calls++;
+      maxSpan.span = Math.max(maxSpan.span, b - a);
+      if (b - a > 1024 * 1024) throw new Error('流式路径不应一次性读取超过 1 MiB 的区间');
+      const s = guardBytes.subarray(a, b);
+      return { arrayBuffer: function () { return Promise.resolve(s.buffer.slice(s.byteOffset, s.byteOffset + s.byteLength)); } };
+    }
+  };
+  await c.xlsxReadSheets(guarded, { onRows: function () {} });
+  ok(maxSpan.calls > 3 && maxSpan.span <= 1024 * 1024, '流式路径全部通过分区 slice 读取且单次不超过 1 MiB',
+    { calls: maxSpan.calls, span: maxSpan.span });
+  const hugeStream = { size: 513 * 1024 * 1024, slice: function () { throw new Error('不应读取任何区间'); } };
+  let streamCapMsg = '';
+  try { await c.xlsxReadSheets(hugeStream, {}); } catch (e) { streamCapMsg = e.message || ''; }
+  ok(/512 MiB/.test(streamCapMsg), '流式路径按 512 MiB 文件口径拒绝，且拒绝前不读数据', streamCapMsg);
+  let bufferCapMsg = '';
+  try { await c.xlsxReadWorkbook(new Uint8Array(65 * 1024 * 1024)); } catch (e) { bufferCapMsg = e.message || ''; }
+  ok(/64 MiB/.test(bufferCapMsg), '整读路径仍按 64 MiB 内存口径拒绝', bufferCapMsg);
+
   console.log('\n[A9] 增量行扫描保留行号与列宽');
   const jumpXml = '<row r="1"><c r="A1" t="inlineStr"><is><t>一</t></is></c></row>' +
     '<row r="5"><c r="A5" t="inlineStr"><is><t>五</t></is></c></row>';

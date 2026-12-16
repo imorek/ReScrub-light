@@ -10,7 +10,8 @@ const TEXT_ENC_LABEL = {
   'utf-8': 'UTF-8', 'gb18030': 'GB18030', 'gbk': 'GBK',
   'big5': 'Big5（繁体）', 'utf-16le': 'UTF-16LE', 'utf-16be': 'UTF-16BE'
 };
-const XLSX_MAX_FILE_BYTES = 64 * 1024 * 1024;
+const XLSX_MAX_BUFFER_BYTES = 64 * 1024 * 1024;   /* 整读路径：需要把文件完整放进内存 */
+const XLSX_MAX_FILE_BYTES = 512 * 1024 * 1024;    /* 流式路径：只按区间读取，上限是产品口径而非内存需求 */
 const XLSX_MAX_ENTRY_BYTES = 64 * 1024 * 1024;
 const XLSX_MAX_TOTAL_BYTES = 256 * 1024 * 1024;
 const XLSX_MAX_ENTRIES = 10000;
@@ -252,7 +253,9 @@ async function xlsxReadWorkbook(bytes) {
     throw new Error('当前环境不支持直接打开 .xlsx（缺少解压能力），请另存为 CSV 后再试');
   }
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-  if (b.length > XLSX_MAX_FILE_BYTES) throw new Error('.xlsx 文件超过 64 MiB 安全上限，请拆分或改用 CSV');
+  if (b.length > XLSX_MAX_BUFFER_BYTES) {
+    throw new Error('.xlsx 文件超过 ' + (XLSX_MAX_BUFFER_BYTES / 1048576).toFixed(0) + ' MiB 安全上限，请改用支持大文件的打开方式或拆分为 CSV');
+  }
   const files = await xlsxUnzip(b, xlsxKeepEntry);
   const shared = xlsxShared(files['xl/sharedStrings.xml']);
   let list = xlsxSheetList(files);

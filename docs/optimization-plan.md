@@ -146,6 +146,7 @@
 - **S4.4.1 已完成**：撤销超限先核对真实差异，超限零 ops 分配并丢弃不可恢复基线；30 万行导入实测 2935 → 1708 ms、最终 heap 392.6 → 181.1 MB，详见 `docs/undo-memory.md`。
 - **S4.3.4 双树互证已完成**：保留精确快照基线，修复提交覆盖竞态和回退选旧快照，新增同 ID 无清单枚举恢复与失败报告，见 `docs/cross-review-s4-3-4.md`。
 - **S4.5.1 已完成**：CSV 编码探测与人工覆盖、纯前端 .xlsx 多表导入、逐表公式重算、取消与容量显式拒绝、ZIP 资源边界已落地，见 `docs/open-file-io.md`；双树互证见 `docs/cross-review-s4-5-1.md`。
+- **门禁缺陷已修**：`test/ci.sh` 增加 `set -o pipefail`，此前测试失败会被管道尾部 `tail` 的退出码掩盖（双树互证发现，见 `docs/cross-review-tabletools.md`）。
 - 后续待办：自动水位、全表操作异步化与多标签页写入协调。
 
 - CSV/JSON 分块解析与 Blob.slice 文件读取已接入后端；

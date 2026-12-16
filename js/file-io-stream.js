@@ -14,6 +14,7 @@
 const XLSX_STREAM_CHUNK = 256 * 1024;      /* 单次从 Blob 读入的压缩字节数 */
 const XLSX_MAX_CD_BYTES = 8 * 1024 * 1024; /* 中央目录区间上限 */
 const XLSX_MAX_ROW_BUF = 64 * 1024 * 1024; /* 行扫描缓冲上限：异常文件不会无限堆积 */
+const XLSX_MAX_ELEM_BYTES = 16 * 1024 * 1024; /* 单个 <row> 上限：畸形膨胀行不会吃掉整份预算 */
 
 function xlsxSourceSize(source) {
   if (source instanceof Uint8Array) return source.length;
@@ -213,6 +214,7 @@ function xlsxRowSink(shared) {
         const close = selfClose ? -1 : buf.indexOf('</row>', gt);
         if (!selfClose && close < 0) break;
         const rowEnd = selfClose ? gt + 1 : close + 6;
+        if (rowEnd - start > XLSX_MAX_ELEM_BYTES) throw new Error('.xlsx 单个 <row> 超过安全上限');
         const parsed = xlsxParseRowXml(buf.slice(start, rowEnd), shared);
         buf = buf.slice(rowEnd);
         if (!parsed || !parsed.arr.length) { continue; }

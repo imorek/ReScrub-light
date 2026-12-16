@@ -31,7 +31,7 @@
 | `stream-backend.assert.js` | Blob.slice 与工作表恢复 5 条 | 无 |
 | `import.assert.js` | csvScanner、分块写入、清空与整体撤销 33 条 | 无 |
 | `import.bench.js` | 30 万行独立导入基准（首屏、合计、峰值 RSS） | 无 |
-| `fileio.assert.js` | 编码探测、ZIP/xlsx 解析、多表公式、容量、取消与区间读取 62 条 | jsdom；部分 xlsx 需 DecompressionStream |
+| `fileio.assert.js` | 编码探测、ZIP/xlsx 解析、多表公式、容量、取消、区间读取与单行上限 63 条 | jsdom；部分 xlsx 需 DecompressionStream |
 | `tabletools.assert.js` | 表格拆分与合并：表头检测、两种拆分/合并、预览、zip 导出与撤销 96 条 | jsdom |
 | `recorder-truncate.assert.js` | 记录面板删除步骤截断与误删撤回 32 条 | jsdom |
 | `singlefile-sync.assert.js` | 单文件版与工程版逐段一致（未构建时跳过） | 无 |
@@ -79,7 +79,7 @@ node test/gridgrow-io.assert.js           # 9 条扩容导入与尾块断言
 node --expose-gc test/block-overflow.bench.js  # 独立 Block 内存基准
 node test/stream-backend.assert.js        # 5 条导入后端断言
 node test/import.assert.js                # 33 条流式 CSV 导入断言
-node test/fileio.assert.js                # 62 条编码与 xlsx 断言
+node test/fileio.assert.js                # 63 条编码与 xlsx 断言
 node test/tabletools.assert.js            # 96 条拆分/合并断言
 node test/recorder-truncate.assert.js     # 32 条记录器断言
 node test/singlefile-sync.assert.js       # 单文件版一致性（缺文件跳过）
@@ -96,7 +96,7 @@ BENCH_ROWS=100000 BENCH_COLS=8 node test/bench.js
 
 ## 当前状态
 
-全部 9 个门禁步骤通过：加载冒烟（真机 + vm 双路径）、公式断言 178/178、安全断言 5/5、加载期防护 8/8、撤销断言 21/21、缓存依赖断言 14/14、增量断言 17/17、样式池断言 9/9、流式快照断言 20/20、热数据视图断言 16/16、流式导入断言 119/119、文件 I/O 断言 62/62、IndexedDB 断言 13/13、manifest 恢复断言 19/19、Block 冷块断言 34/34、Block 竞态断言 11/11、Block 视口断言 3/3、容量扩容断言 27/27、扩容导入断言 9/9、导入后端断言 5/5、超限摘要客户端 5/5、流式 CSV 导入断言 33/33、文件 I/O 断言 62/62、表格工具 96/96、记录器 32/32、规模断言 13/13、后端接口 18/18、Python 编译通过、规模基准可采集。
+全部 9 个门禁步骤通过：加载冒烟（真机 + vm 双路径）、公式断言 178/178、安全断言 5/5、加载期防护 8/8、撤销断言 21/21、缓存依赖断言 14/14、增量断言 17/17、样式池断言 9/9、流式快照断言 20/20、热数据视图断言 16/16、流式导入断言 119/119、文件 I/O 断言 63/63、IndexedDB 断言 13/13、manifest 恢复断言 19/19、Block 冷块断言 34/34、Block 竞态断言 11/11、Block 视口断言 3/3、容量扩容断言 27/27、扩容导入断言 9/9、导入后端断言 5/5、超限摘要客户端 5/5、流式 CSV 导入断言 33/33、文件 I/O 断言 62/62、表格工具 96/96、记录器 32/32、规模断言 13/13、后端接口 18/18、Python 编译通过、规模基准可采集。
 
 **规模基准里有 ⚠ 标记是预期的**——它标出的是「已超过 `docs/optimization-plan.md` 第 9 节目标值」的项，正是待优化项（编辑 1 格重算 ~5.5 s vs 目标 16 ms（有效 30 万行引用）、撤销 ~1.4 s vs 目标 50 ms）。用 `--baseline` 建立基线后，这些数字的任何劣化都会被拦住。
 

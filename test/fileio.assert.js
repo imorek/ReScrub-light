@@ -174,6 +174,12 @@ const plain = x => JSON.parse(JSON.stringify(x));
   }
   ok(width.length === 1 && width[0].length === 3 && width[0][1] === '' && width[0][2] === '丙',
     '稀疏列补齐空串且落在正确列号', width[0]);
+  let elemMsg = '';
+  try {
+    const sink = c.xlsxRowSink([]);
+    sink.feed('<row>' + '<c r="A1" t="inlineStr"><is><t>' + 'x'.repeat(17 * 1024 * 1024) + '</t></is></c></row>');
+  } catch (e) { elemMsg = e.message || ''; }
+  ok(/单个 <row> 超过安全上限/.test(elemMsg), '单个 <row> 超过 16 MiB 时明确拒绝', elemMsg);
 
   console.log('\n[A6] 坏文件的报错');
   let errMsg = '';

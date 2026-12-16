@@ -366,7 +366,29 @@ function impProgress(ov, got, total, rows) {
 }
 function impHide() { if (impMask && impMask.parentNode) impMask.parentNode.removeChild(impMask); impMask = null; }
 
-function importCsvFile(file) {
+/* 编码探测只读头部样本，任何异常都回退 UTF-8；手动 encoding 可覆盖自动结果。 */
+function probeFileEncoding(file) {
+  return new Promise(function (resolve) {
+    if (typeof file.slice !== 'function') { resolve('utf-8'); return; }
+    let part;
+    try { part = file.slice(0, Math.min(file.size, TEXT_PROBE_BYTES)); }
+    catch (e) { resolve('utf-8'); return; }
+    if (!part || typeof part.arrayBuffer !== 'function') { resolve('utf-8'); return; }
+    part.arrayBuffer().then(function (ab) { resolve(detectTextEncoding(new Uint8Array(ab))); },
+      function () { resolve('utf-8'); });
+  });
+}
+function importCsvFile(file, opts) {
+  if (impBusy) { toast('正在导入，请稍候'); return; }
+  const want = opts && opts.encoding ? String(opts.encoding) : '';
+  if (want && want !== 'auto') { importCsvRun(file, want); return; }
+  impBusy = true;
+  probeFileEncoding(file).then(function (enc) {
+    impBusy = false;
+    importCsvRun(file, enc);
+  });
+}
+function importCsvRun(file, enc) {
   if (impBusy) { toast('正在导入，请稍候'); return; }
   impBusy = true;
   const t0 = Date.now();
@@ -377,8 +399,9 @@ function importCsvFile(file) {
   resetSheetCells(CS());
   invalidateGraph();
   const sc = csvScanner(null);
-  const canStream = typeof file.stream === 'function' && typeof TextDecoder === 'function';
-  const decoder = canStream ? new TextDecoder('utf-8') : null;
+  const usedEnc = enc || 'utf-8';
+  const decoder = typeof TextDecoder === 'function' ? makeTextDecoder(usedEnc) : null;
+  const canStream = typeof file.stream === 'function' && !!decoder;
   let r0 = 0, bytes = 0, truncated = false, stopped = false, hitCapacity = false, grownFrom = 0;
 
   function writeChunk(rows) {
@@ -392,9 +415,9 @@ function importCsvFile(file) {
       const old = setGridRows(need);
       if (!grownFrom) grownFrom = old;
     }
-    const written = storeWriteRows(CS()._store, r0, 0, rows, { dirty: true, sheetName: CS().name });
-    r0 += written;
-    if (written < rows.length) hitCapacity = true;
+    const out = storeWriteRows(CS()._store, r0, 0, rows, { dirty: true, sheetName: CS().name, detail: true });
+    r0 += out.written;
+    if (out.truncated) { truncated = true; hitCapacity = true; }
   }
   function resultMsg() {
     let m = truncated
@@ -410,7 +433,7 @@ function importCsvFile(file) {
     impHide(); impBusy = false;
     if (!r0) { undoStack.pop(); dirtyKeys = null; updateUndoBtns(); }   /* 一个字都没写进：不留空层 */
     else settleTop();
-    toast(msg + '（用时 ' + (Date.now() - t0) + ' ms）');
+    toast(msg + '（' + textEncLabel(usedEnc) + '，用时 ' + (Date.now() - t0) + ' ms）');
   }
   function cancel() {
     if (stopped) return; stopped = true;
@@ -440,10 +463,10 @@ function importCsvFile(file) {
       }, function () { finish(resultMsg()); });
     })();
   } else {
-    /* 路径二：退回 FileReader 整串读取，切片喂给同一个流式解析器 */
+    /* 路径二：FileReader 读字节，按探测编码一次性解码后再切片解析。 */
     const fr = new FileReader();
     fr.onload = function () {
-      const txt = String(fr.result);
+      const txt = makeTextDecoder(usedEnc).decode(new Uint8Array(fr.result));
       (function pump2() {
         if (impCancel) { cancel(); return; }
         if (stopped) return;
@@ -457,7 +480,7 @@ function importCsvFile(file) {
       })();
     };
     fr.onerror = function () { if (!stopped) { stopped = true; settleTop(); impHide(); impBusy = false; toast('读取文件失败'); } };
-    fr.readAsText(file, 'utf-8');
+    fr.readAsArrayBuffer(file);
   }
 }
 /* 内存水位诊断与主动 compact：估算只覆盖常驻结构，不把外部冷块记录算成内存占用。 */
@@ -518,19 +541,151 @@ function memDiagDlg() {
   refresh();
 }
 
+/* 「打开文件…」/「导入数据」同一入口：xlsx 与文本分流。 */
 function fileOpen() {
   if (impBusy) { toast('正在导入，请稍候'); return; }
   const inp = document.createElement('input');
   inp.type = 'file';
-  inp.accept = '.csv,.tsv,.txt,text/csv';
+  inp.accept = '.csv,.tsv,.txt,.xlsx,text/csv';
   inp.style.display = 'none';
   document.body.appendChild(inp);
   inp.onchange = function () {
     const f = inp.files && inp.files[0];
     inp.remove();
-    if (f) importCsvFile(f);
+    if (!f) return;
+    const name = f.name || '';
+    if (/\.xlsx$/i.test(name)) { importXlsxFile(f); return; }
+    if (/\.xls$/i.test(name)) { toast('暂不支持旧版 .xls 二进制格式，请另存为 .xlsx 或 CSV 后再打开'); return; }
+    openTextImportDlg(f);
   };
   inp.click();
+}
+function sheetHasCells(s) {
+  let n = 0;
+  s._store.each(function () { n++; });
+  return n > 0;
+}
+/* 文本导入前确认编码，默认使用探测结果，允许手动覆盖。 */
+function openTextImportDlg(file) {
+  probeFileEncoding(file).then(function (detected) {
+    const mask = el('div', 'mask'), dlg = el('div', 'dlg');
+    dlg.style.width = '520px';
+    const opts = ['auto'].concat(TEXT_ENCODINGS);
+    const label = function (v) {
+      if (v === 'auto') return '自动探测（' + textEncLabel(detected) + '）';
+      return textEncLabel(v) + (v === detected ? '　← 探测结果' : '');
+    };
+    dlg.innerHTML =
+      '<div class="dlg-h">打开文本文件<button class="x">' + ico('close', 14) + '</button></div>' +
+      '<div class="dlg-b"><div style="font-size:12.5px;color:#4b5563;line-height:1.9">' +
+      '文件：<b>' + esc(file.name) + '</b><br>探测到的编码：<b>' + textEncLabel(detected) + '</b></div>' +
+      '<div style="margin:12px 0 6px;font-size:12.5px;color:#374151">按此编码导入：</div>' +
+      '<select id="impEncSel" style="width:100%;height:30px;border:1px solid #d0d5dd;border-radius:6px;padding:0 8px">' +
+      opts.map(function (v) { return '<option value="' + v + '">' + esc(label(v)) + '</option>'; }).join('') + '</select>' +
+      '<div style="font-size:11.5px;color:#6b7280;line-height:1.8;margin-top:10px">' +
+      '中文 CSV 常见 GBK / GB18030，按 UTF-8 打开会乱码；若结果不正确，可换一个编码重试。</div>' +
+      '<div style="text-align:right;margin-top:14px"><button class="btn" id="impEncOk">导入</button> ' +
+      '<button class="btn" id="impEncCancel">取消</button></div></div>';
+    mask.appendChild(dlg); document.body.appendChild(mask);
+    function close() { mask.remove(); }
+    function go() { const v = dlg.querySelector('#impEncSel').value; close(); importCsvFile(file, { encoding: v }); }
+    dlg.querySelector('.x').onclick = close;
+    dlg.querySelector('#impEncCancel').onclick = close;
+    dlg.querySelector('#impEncOk').onclick = go;
+    mask.addEventListener('mousedown', function (e) { if (e.target === mask) close(); });
+    const sel = dlg.querySelector('#impEncSel');
+    if (sel && sel.focus) sel.focus();
+    dlg.addEventListener('keydown', function (e) { if (e.key === 'Enter') go(); });
+  });
+}
+/* 每张 xlsx 工作表各建一个；整次打开只产生一个可撤销操作。 */
+function importWriteBook(book, ov) {
+  let maxRows = 0, totalCells = 0;
+  for (let i = 0; i < book.length; i++) {
+    const rows = book[i].rows;
+    if (rows.length > maxRows) maxRows = rows.length;
+    if (rows.length > GRID_ROW_HARD) throw new Error('工作表行数超过安全上限');
+    let cols = 0, cells = 0;
+    for (let k = 0; k < rows.length; k++) {
+      cols = Math.max(cols, rows[k].length);
+      for (let j = 0; j < rows[k].length; j++) if (rows[k][j] !== '') cells++;
+    }
+    if (cols > MAXC) throw new Error('工作表列数超过 ' + MAXC + ' 列上限');
+    totalCells += cells;
+  }
+  if (totalCells > GRID_CELL_HARD) throw new Error('工作簿非空单元格总数超过安全上限');
+  pushUndo();
+  if (maxRows > MAXR && maxRows <= GRID_ROW_HARD) setGridRows(maxRows);
+  const blank = sheets.length === 1 && !sheetHasCells(CS()), used = Object.create(null);
+  sheets.forEach(function (s) { used[s.name] = true; });
+  function uniqueName(base) {
+    const nm = String(base || '').trim() || 'Sheet';
+    if (!used[nm]) { used[nm] = true; return nm; }
+    let n = 2;
+    while (used[nm + ' (' + n + ')']) n++;
+    const out = nm + ' (' + n + ')'; used[out] = true; return out;
+  }
+  let written = 0, firstAt = -1, truncated = false;
+  for (let i = 0; i < book.length; i++) {
+    if (impCancel) throw new Error('已取消打开');
+    const rows = book[i].rows;
+    let target;
+    if (i === 0 && blank) {
+      target = CS(); delete used[target.name]; target.name = uniqueName(book[i].name);
+    } else {
+      target = mkSheet(uniqueName(book[i].name)); sheets.push(target);
+    }
+    if (firstAt < 0) firstAt = sheets.indexOf(target);
+    resetSheetCells(target);
+    if (rows.length) {
+      for (let k = 0; k < rows.length; k++) {
+        const out = storeWriteRows(target._store, k, 0, [rows[k]], { dirty: true, sheetName: target.name, detail: true });
+        written += out.written;
+        if (out.truncated) truncated = true;
+      }
+    }
+    if (ov) impProgress(ov, i + 1, book.length, written);
+  }
+  if (firstAt >= 0) curSheet = firstAt;
+  if (!written) { undoStack.pop(); dirtyKeys = null; updateUndoBtns(); }
+  return { written: written, truncated: truncated };
+}
+function importXlsxFile(file) {
+  if (impBusy) { toast('正在导入，请稍候'); return; }
+  if (typeof DecompressionStream !== 'function') {
+    toast('当前浏览器不支持直接打开 .xlsx，请另存为 CSV 后再试'); return;
+  }
+  impBusy = true;
+  const t0 = Date.now(), ov = impShow(file.name), fr = new FileReader();
+  fr.onload = function () {
+    xlsxReadWorkbook(new Uint8Array(fr.result)).then(async function (book) {
+      try {
+        let live = 0;
+        for (let i = 0; i < book.length; i++) if (book[i].rows.length) live++;
+        if (!book.length || !live) {
+          impHide(); impBusy = false;
+          toast(book.length ? '这个 .xlsx 的工作表都是空的' : '这个 .xlsx 里没有找到工作表');
+          return;
+        }
+        if (impCancel) { impHide(); impBusy = false; toast('已取消打开'); return; }
+        const res = importWriteBook(book, ov);
+        await recalcWorkbookAll(); invalidateGraph();
+        layout(); renderSheetTabs(); renderGrid(); syncFxBar(); autoSaveHint();
+        settleTop(); impHide(); impBusy = false;
+        let msg = '已打开「' + file.name + '」：' + book.length + ' 张工作表 / 共 ' + res.written + ' 行';
+        if (res.truncated) msg += '（部分行或列超出容量上限，已截断）';
+        toast(msg + '（用时 ' + (Date.now() - t0) + ' ms）');
+      } catch (e) {
+        impHide(); impBusy = false;
+        toast('打开 .xlsx 失败：' + (e && e.message ? e.message : '写入错误'));
+      }
+    }, function (e) {
+      impHide(); impBusy = false;
+      toast('打开 .xlsx 失败：' + (e && e.message ? e.message : '解析错误'));
+    });
+  };
+  fr.onerror = function () { impHide(); impBusy = false; toast('读取文件失败，请重试'); };
+  fr.readAsArrayBuffer(file);
 }
 Object.assign(ACTIONS, {
   fileNew: function () {

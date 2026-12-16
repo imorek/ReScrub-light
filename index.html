@@ -19,6 +19,7 @@ window.addEventListener('error', function (e) {
        core        基础工具 + 图标库      （无依赖）
        ribbon      功能区数据与渲染      → 依赖 01
        model       表格数据模型          （纯数据）
+       file-io     文本编码与 xlsx 读取  → model
        block-overflow 按 Block 溢出/换入 → model
        render      网格渲染与视图同步    → model、block-overflow
        formula     公式引擎             → 03
@@ -263,6 +264,7 @@ window.addEventListener('error', function (e) {
 <script src="js/core.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
 <script src="js/ribbon.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
 <script src="js/model.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/file-io.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
 <script src="js/block-overflow.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
 <script src="js/render.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
 <script src="js/formula.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>

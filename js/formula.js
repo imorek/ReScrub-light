@@ -616,6 +616,21 @@ function recalcAll() {
   recalcGraphAll();
   if (s._hasCycle) recalcAllLegacy();
 }
+/* 多工作表导入后的统一重算：公式求值使用 buildingSheet/curRefs 等全局窗口状态，
+   必须顺序逐表执行，不能 Promise.all 并发污染。每个 recalcAll 也负责自身冷块预加载。 */
+async function recalcWorkbookAll() {
+  const original = curSheet;
+  try {
+    for (let i = 0; i < sheets.length; i++) {
+      curSheet = i;
+      const pending = recalcAll();
+      if (pending && typeof pending.then === 'function') await pending;
+      /* 若等待期间用户切表，仍把本表该次导入重算完成，不让它停在旧缓存。 */
+      if (curSheet !== i) { curSheet = i; recalcAll(); }
+    }
+  } finally { curSheet = original; }
+}
+
 /* 写入原始输入：以 = 开头视为公式。写入后立即增量重算「该格 + 依赖它的闭包」，
    不再要求调用方额外 recalcAll —— 这是单格编辑 ≤16ms 的关键。 */
 function setCellInput(r, c, text) {

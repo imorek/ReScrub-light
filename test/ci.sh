@@ -64,7 +64,7 @@ run_node "3/9 公式引擎断言"     test/formula.assert.js
 run_node "4/9 安全断言"        test/security.assert.js
 run_node "5/9 加载期防护断言"   test/guard.assert.js
 step "6/9 撤销、增量、样式、快照、导入、Block 与容量扩容断言"
-if node test/history.assert.js 2>&1 | tail -8 && node test/calc.assert.js 2>&1 | tail -5 && node test/incremental.assert.js 2>&1 | tail -6 && node test/scale.assert.js 2>&1 | tail -12 && node test/undo-gate.assert.js 2>&1 | tail -6 && node test/stylepool.assert.js 2>&1 | tail -12 && node test/snapshot.assert.js 2>&1 | tail -12 && node test/recalc.assert.js 2>&1 | tail -6 && node test/stream-import.assert.js 2>&1 | tail -4 && node test/import.assert.js 2>&1 | tail -6 && node test/idb.assert.js 2>&1 | tail -10 && node test/stream-backend.assert.js 2>&1 | tail -5 && node test/summary-client.assert.js 2>&1 | tail -8 && node test/block-overflow.assert.js 2>&1 | tail -8 && node test/block-race.assert.js 2>&1 | tail -6 && node test/block-manifest.assert.js 2>&1 | tail -6 && node test/block-view.assert.js 2>&1 | tail -6 && node test/gridgrow.assert.js 2>&1 | tail -6 && node test/gridgrow-io.assert.js 2>&1 | tail -8; then :; else mark_fail "history-calc-incremental-scale-stylepool-snapshot-recalc"; fi
+if node test/history.assert.js 2>&1 | tail -8 && node test/calc.assert.js 2>&1 | tail -5 && node test/incremental.assert.js 2>&1 | tail -6 && node test/scale.assert.js 2>&1 | tail -12 && node test/undo-gate.assert.js 2>&1 | tail -6 && node test/stylepool.assert.js 2>&1 | tail -12 && node test/snapshot.assert.js 2>&1 | tail -12 && node test/recalc.assert.js 2>&1 | tail -6 && node test/stream-import.assert.js 2>&1 | tail -4 && node test/import.assert.js 2>&1 | tail -6 && node test/idb.assert.js 2>&1 | tail -10 && node test/stream-backend.assert.js 2>&1 | tail -5 && node test/summary-client.assert.js 2>&1 | tail -8 && node test/block-overflow.assert.js 2>&1 | tail -8 && node test/block-race.assert.js 2>&1 | tail -6 && node test/block-manifest.assert.js 2>&1 | tail -6 && node test/block-view.assert.js 2>&1 | tail -6 && node test/gridgrow.assert.js 2>&1 | tail -6 && node test/gridgrow-io.assert.js 2>&1 | tail -8 && node test/fileio.assert.js 2>&1 | tail -8; then :; else mark_fail "history-calc-incremental-scale-stylepool-snapshot-recalc"; fi
 
 # ---- 7. 后端语法 ----------------------------------------------------------
 step "7/9 python -m py_compile server/server.py"
@@ -100,6 +100,12 @@ else
     grep -E 'resultOps|baseSize|elapsedMs|heapDeltaMB' /tmp/rs-undo-gate-old.log /tmp/rs-undo-gate-new.log | sed 's/^/    /' || true
   else
     echo "  x 撤销超限基准执行失败"; tail -5 /tmp/rs-undo-gate-old.log /tmp/rs-undo-gate-new.log | sed 's/^/    /'; mark_fail "undo-gate-bench"
+  fi
+  if [ -n "$PY" ] && $PY test/fixtures/make-io-bench.py >/dev/null 2>&1 && node --expose-gc test/fileio.bench.js new >/tmp/rs-fileio-bench.log 2>&1; then
+    echo "  文件 I/O 解析基准已采集"
+    grep -E 'timesMs|last' /tmp/rs-fileio-bench.log | sed 's/^/    /' || true
+  else
+    echo "  x 文件 I/O 基准执行失败"; tail -5 /tmp/rs-fileio-bench.log 2>/dev/null | sed 's/^/    /'; mark_fail "fileio-bench"
   fi
   if node test/manifest.bench.js >/tmp/rs-manifest-bench.log 2>&1; then
     echo "  manifest 恢复基准已采集"

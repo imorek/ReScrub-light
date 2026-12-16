@@ -987,17 +987,19 @@ function csvScanner(delim) {
 
 /* 把一批整行写进 store：从第 r0 行、第 c0 列起，越界即停。返回写入的行数。
    opts.dirty 为真时按 opts.sheetName 登记撤销脏键（差分撤销据此把本次导入整体回退）。
+   默认仍返回写入行数（保持既有导入测试/基准契约）；opts.detail 为真时返回
+   { written, truncated }，调用方据此判断是否被 MAXR/MAXC 截断。
    文本一律按原样字符串存（与现有导入一致），仅以 = 开头的写为公式。 */
 function storeWriteRows(store, r0, c0, rows, opts) {
   const sheetName = opts && opts.dirty ? opts.sheetName : null;
-  let written = 0;
+  let written = 0, truncated = false;
   for (let i = 0; i < rows.length; i++) {
     const r = r0 + i;
-    if (r >= store.maxr) break;
+    if (r >= store.maxr) { truncated = true; break; }
     const row = rows[i];
     for (let j = 0; j < row.length; j++) {
       const c = c0 + j;
-      if (c >= store.maxc) break;
+      if (c >= store.maxc) { truncated = true; break; }
       const t = row[j];
       if (t === '' || t === null || t === undefined) continue;
       if (t.charCodeAt(0) === 61) store.writeF(r, c, t);                /* '=' 开头视为公式 */
@@ -1006,7 +1008,7 @@ function storeWriteRows(store, r0, c0, rows, opts) {
     }
     written++;
   }
-  return written;
+  return opts && opts.detail ? { written: written, truncated: truncated } : written;
 }
 
 /* 清空一张工作表的全部单元格：直接换一个空 store（列宽 / 行高 / 合并等元数据保留）。

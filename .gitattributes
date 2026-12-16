@@ -25,3 +25,6 @@ vendors/*.min.js  -text -diff
 *.gif   binary
 *.webp  binary
 *.ico   binary
+
+# 测试样本：CSV 可能是 GBK 等非 UTF-8 编码，xlsx 是 ZIP；必须逐字节保真
+test/fixtures/io/*  -text -diff

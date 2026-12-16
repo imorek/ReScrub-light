@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 'use strict';
+/* 同负载对比：old = 对照树整读路径，new = 当前分段流式路径。
+   只测纯解析，不含 SheetStore 写入。*/
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -12,21 +14,43 @@ const ctx = vm.createContext({ console, Math, Number, String, Boolean, Date, JSO
   TextDecoder, TextEncoder, DecompressionStream, Blob, Response, Promise, setTimeout });
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/model.js'), 'utf8'), ctx, { filename: 'model.js' });
 if (mode === 'new') vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/file-io.js'), 'utf8'), ctx, { filename: 'file-io.js' });
+if (mode === 'new') vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/file-io-stream.js'), 'utf8'), ctx, { filename: 'file-io-stream.js' });
 const bytes = new Uint8Array(fs.readFileSync(FILE));
 function mb(n) { return Math.round(n / 1048576 * 10) / 10; }
 (async () => {
   const times = [];
-  let book;
+  let book = null, streamed = null, firstDelta = 0;
   for (let i = 0; i < 3; i++) {
     if (global.gc) global.gc();
     const before = process.memoryUsage().heapUsed, start = Date.now();
-    book = await ctx.xlsxReadWorkbook(bytes);
-    times.push(Date.now() - start);
-    if (i === 0) console.error(mode + ' 首次解析 heap 增量约 ' + mb(process.memoryUsage().heapUsed - before) + ' MB');
+    if (mode === 'old') {
+      book = await ctx.xlsxReadWorkbook(bytes);
+      times.push(Date.now() - start);
+    } else {
+      streamed = { sheets: 0, rows: 0, last: '' };
+      await ctx.xlsxReadSheets(bytes, {
+        onSheetStart: function () { streamed.sheets++; },
+        onRows: function (r) {
+          streamed.rows += r.length;
+          const tail = r[r.length - 1];
+          if (tail && tail.length) streamed.last = tail[tail.length - 1];
+        }
+      });
+      times.push(Date.now() - start);
+    }
+    if (i === 0) firstDelta = process.memoryUsage().heapUsed - before;
   }
-  if (book.length !== 1 || book[0].rows.length !== 5000 || book[0].rows[4999][9] !== 'v49999') {
-    throw new Error('性能样本内容校验失败');
+  const rows = Number(process.env.IO_BENCH_ROWS || 5000);
+  const expectLast = 'v' + (rows * 10 - 1);
+  if (mode === 'old') {
+    if (book.length !== 1 || book[0].rows.length !== rows || book[0].rows[rows - 1][9] !== expectLast) {
+      throw new Error('整读样本内容校验失败');
+    }
+  } else if (streamed.sheets !== 1 || streamed.rows !== rows || streamed.last !== expectLast) {
+    throw new Error('流式样本内容校验失败：' + JSON.stringify(streamed));
   }
-  console.log(JSON.stringify({ mode, rows: 5000, cols: 10, cells: 50000, timesMs: times,
-    last: book[0].rows[4999][9] }, null, 2));
+  console.log(JSON.stringify({
+    mode: mode, rows: rows, cols: 10, cells: rows * 10, timesMs: times,
+    firstHeapDeltaMB: mb(firstDelta), last: mode === 'old' ? book[0].rows[rows - 1][9] : streamed.last
+  }, null, 2));
 })().catch(e => { console.error(e && e.stack ? e.stack : e); process.exit(1); });

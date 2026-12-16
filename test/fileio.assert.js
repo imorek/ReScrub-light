@@ -56,6 +56,7 @@ function context() {
   });
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/model.js'), 'utf8'), c, { filename: 'model.js' });
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/file-io.js'), 'utf8'), c, { filename: 'file-io.js' });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/file-io-stream.js'), 'utf8'), c, { filename: 'file-io-stream.js' });
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/formula.js'), 'utf8'), c, { filename: 'formula.js' });
   vm.runInContext('sheets=[mkSheet("S")];curSheet=0;', c);
   return c;
@@ -111,6 +112,44 @@ const plain = x => JSON.parse(JSON.stringify(x));
   ok(real[0].rows[1][1] === '销售部' && real[0].rows[1][2] === '1200', '文本与数字取值正确', real[0].rows[1]);
   ok(real[0].rows[4][0] === '王五' && real[0].rows[4][2] === '1500', '第 5 行（中间有空行）取值正确', real[0].rows[4]);
   ok(real[2].rows.length === 0, '空工作表返回 0 行', real[2].rows.length);
+
+  console.log('\n[A8] 流式读取与整读一致');
+  const realBytes = read('real.xlsx');
+  const streamBook = { names: [], rows: [] };
+  await c.xlsxReadSheets(realBytes, {
+    onSheets: function (names) { streamBook.names = names; },
+    onRows: function (r, i) { (streamBook.rows[i] = streamBook.rows[i] || []).push.apply(streamBook.rows[i], r); }
+  });
+  ok(JSON.stringify(streamBook.names) === JSON.stringify(real.map(s => s.name)), '流式工作表名与整读一致', streamBook.names);
+  ok(streamBook.rows.every((r, i) => r && JSON.stringify(r) === JSON.stringify(real[i].rows)),
+    '流式每行内容与整读逐字节一致');
+  const blobSource = { size: realBytes.length, slice: function (a, b) { const s = realBytes.subarray(a, b); return { arrayBuffer: function () { return Promise.resolve(s.buffer.slice(s.byteOffset, s.byteOffset + s.byteLength)); } }; } };
+  const blobBook = [];
+  await c.xlsxReadSheets(blobSource, { onRows: function (r, i) { (blobBook[i] = blobBook[i] || []).push.apply(blobBook[i], r); } });
+  ok(JSON.stringify(blobBook) === JSON.stringify(streamBook.rows), 'Blob 分段源与 Uint8Array 源结果一致');
+
+  console.log('\n[A9] 增量行扫描保留行号与列宽');
+  const jumpXml = '<row r="1"><c r="A1" t="inlineStr"><is><t>一</t></is></c></row>' +
+    '<row r="5"><c r="A5" t="inlineStr"><is><t>五</t></is></c></row>';
+  const jumped = [];
+  {
+    const sink = c.xlsxRowSink([]);
+    const dec = new TextDecoder();
+    for (let i = 0; i < jumpXml.length; i += 5) sink.feed(jumpXml.slice(i, i + 5));
+    sink.feed('');
+    while (sink.pending()) jumped.push.apply(jumped, sink.rows());
+  }
+  ok(jumped.length === 5 && jumped[0][0] === '一' && jumped[4][0] === '五' && jumped[1].length === 0,
+    '跳行在 5 字节分块下仍按行号定位', jumped.map(r => r[0] || ''));
+  const width = [];
+  {
+    const sink = c.xlsxRowSink([]);
+    const xml = '<row><c r="A1" t="inlineStr"><is><t>甲</t></is></c><c r="C1" t="inlineStr"><is><t>丙</t></is></c></row>';
+    for (let i = 0; i < xml.length; i += 3) sink.feed(xml.slice(i, i + 3));
+    while (sink.pending()) width.push.apply(width, sink.rows());
+  }
+  ok(width.length === 1 && width[0].length === 3 && width[0][1] === '' && width[0][2] === '丙',
+    '稀疏列补齐空串且落在正确列号', width[0]);
 
   console.log('\n[A6] 坏文件的报错');
   let errMsg = '';

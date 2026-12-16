@@ -650,42 +650,125 @@ function importWriteBook(book, ov) {
   if (!written) { undoStack.pop(); dirtyKeys = null; updateUndoBtns(); }
   return { written: written, truncated: truncated };
 }
+/* S4.5.2：流式导入。分段解压 + 增量行解析，逐批写入；取消或失败按引用精确回滚。 */
+function importXlsxRollback(mark) {
+  const layer = undoStack[undoStack.length - 1];
+  if (layer && layer === mark.layer) undoStack.pop();
+  if (mark.reused) {
+    const s = mark.reused.sheet;
+    s._store = mark.reused.store;
+    s.cells = makeCellsView(mark.reused.store);
+    s.name = mark.reused.name;
+  }
+  for (let i = 0; i < mark.created.length; i++) {
+    const at = sheets.indexOf(mark.created[i]);
+    if (at >= 0) sheets.splice(at, 1);
+  }
+  if (curSheet >= sheets.length) curSheet = sheets.length - 1;
+  baseStruct = null; baseSheets = ''; dirtyKeys = null;
+  redoStack.length = 0;
+  invalidateGraph(); layout(); renderSheetTabs(); renderGrid();
+}
 function importXlsxFile(file) {
   if (impBusy) { toast('正在导入，请稍候'); return; }
   if (typeof DecompressionStream !== 'function') {
     toast('当前浏览器不支持直接打开 .xlsx，请另存为 CSV 后再试'); return;
   }
   impBusy = true;
-  const t0 = Date.now(), ov = impShow(file.name), fr = new FileReader();
-  fr.onload = function () {
-    xlsxReadWorkbook(new Uint8Array(fr.result)).then(async function (book) {
-      try {
-        let live = 0;
-        for (let i = 0; i < book.length; i++) if (book[i].rows.length) live++;
-        if (!book.length || !live) {
-          impHide(); impBusy = false;
-          toast(book.length ? '这个 .xlsx 的工作表都是空的' : '这个 .xlsx 里没有找到工作表');
-          return;
-        }
-        if (impCancel) { impHide(); impBusy = false; toast('已取消打开'); return; }
-        const res = importWriteBook(book, ov);
-        await recalcWorkbookAll(); invalidateGraph();
-        layout(); renderSheetTabs(); renderGrid(); syncFxBar(); autoSaveHint();
-        settleTop(); impHide(); impBusy = false;
-        let msg = '已打开「' + file.name + '」：' + book.length + ' 张工作表 / 共 ' + res.written + ' 行';
-        if (res.truncated) msg += '（部分行或列超出容量上限，已截断）';
-        toast(msg + '（用时 ' + (Date.now() - t0) + ' ms）');
-      } catch (e) {
-        impHide(); impBusy = false;
-        toast('打开 .xlsx 失败：' + (e && e.message ? e.message : '写入错误'));
+  const t0 = Date.now(), ov = impShow(file.name);
+  const blank = sheets.length === 1 && !sheetHasCells(CS());
+  const used = Object.create(null);
+  sheets.forEach(function (s) { used[s.name] = true; });
+  function uniqueName(base) {
+    const nm = String(base || '').trim() || 'Sheet';
+    if (!used[nm]) { used[nm] = true; return nm; }
+    let n = 2;
+    while (used[nm + ' (' + n + ')']) n++;
+    const out = nm + ' (' + n + ')'; used[out] = true; return out;
+  }
+  const mark = { reused: null, created: [], layer: null };
+  let target = null, r0 = 0, written = 0, truncated = false, cells = 0, firstAt = -1, sheetCount = 0, sheetIndex = -1;
+  pushUndo();                       /* 打开整体记为一步：差分基线取自写入前 */
+  mark.layer = undoStack[undoStack.length - 1];
+  function finish() {
+    settleTop();
+    if (target) curSheet = firstAt >= 0 ? firstAt : curSheet;
+    recalcWorkbookAll(); invalidateGraph();
+    layout(); renderSheetTabs(); renderGrid(); syncFxBar(); autoSaveHint();
+    impHide(); impBusy = false;
+    let msg = '已打开「' + file.name + '」：' + sheetCount + ' 张工作表 / 共 ' + written + ' 行';
+    if (truncated) msg += '（部分行或列超出容量上限，已截断）';
+    toast(msg + '（用时 ' + (Date.now() - t0) + ' ms）');
+  }
+  xlsxReadSheets(file, {
+    onSheetStart: function (name, i) {
+      sheetIndex = i; r0 = 0;
+      if (i === 0 && blank) {
+        target = CS();
+        mark.reused = { sheet: target, store: target._store, name: target.name };
+        delete used[target.name];
+        target.name = uniqueName(name);
+      } else {
+        target = mkSheet(uniqueName(name));
+        sheets.push(target);
+        mark.created.push(target);
       }
+      if (firstAt < 0) firstAt = sheets.indexOf(target);
+      resetSheetCells(target);
+      sheetCount++;
+      impProgress(ov, sheetIndex, 0, written);
+    },
+    onRows: async function (rows) {
+      if (impCancel) throw new Error('已取消打开');
+      let cols = 0;
+      for (let i = 0; i < rows.length; i++) cols = Math.max(cols, rows[i].length);
+      if (cols > MAXC) {                     /* 超列：截到列上限并标记，不静默丢弃 */
+        for (let i = 0; i < rows.length; i++) rows[i] = rows[i].slice(0, MAXC);
+        cols = MAXC; truncated = true;
+      }
+      const need = r0 + rows.length;
+      if (need > MAXR) {
+        if (cols <= MAXC && need <= GRID_ROW_HARD && need * cols <= GRID_CELL_HARD) setGridRows(need);
+        else truncated = true;
+      }
+      const out = storeWriteRows(target._store, r0, 0, rows, { dirty: true, sheetName: target.name, detail: true });
+      r0 += out.written; written += out.written;
+      if (out.truncated) truncated = true;
+      for (let i = 0; i < out.written; i++) {
+        const row = rows[i];
+        let n = 0;
+        for (let j = 0; j < row.length; j++) if (row[j] !== '') n++;
+        cells += n;
+      }
+      if (cells > GRID_CELL_HARD) throw new Error('工作簿非空单元格总数超过安全上限');
+      impProgress(ov, 0, 0, written);
+    }
+  }, { shouldStop: function () { return impCancel; }, batch: 500 })
+    .then(async function (state) {
+      if (state.stopped) {
+        importXlsxRollback(mark);
+        impHide(); impBusy = false;
+        toast('已取消打开，未写入任何内容');
+        return;
+      }
+      if (!sheetCount) {
+        impHide(); impBusy = false;
+        toast('这个 .xlsx 里没有找到工作表');
+        return;
+      }
+      if (!written) {
+        importXlsxRollback(mark);
+        impHide(); impBusy = false;
+        toast('这个 .xlsx 的工作表都是空的');
+        return;
+      }
+      finish();
     }, function (e) {
+      importXlsxRollback(mark);
       impHide(); impBusy = false;
+      if (impCancel) { toast('已取消打开，未写入任何内容'); return; }
       toast('打开 .xlsx 失败：' + (e && e.message ? e.message : '解析错误'));
     });
-  };
-  fr.onerror = function () { impHide(); impBusy = false; toast('读取文件失败，请重试'); };
-  fr.readAsArrayBuffer(file);
 }
 Object.assign(ACTIONS, {
   fileNew: function () {

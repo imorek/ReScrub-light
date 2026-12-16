@@ -1,0 +1,79 @@
+/* ===========================================================================
+ * tabletools.css —— 表格拆分 / 合并对话框
+ * ---------------------------------------------------------------------------
+ * 只加在通用对话框样式之上的少量补充：分节标题、单选行、工作表勾选列表、
+ * 预览区（份数汇总 + 紧凑表格）。所有类名以 tt- 前缀，避免与既有样式冲突。
+ * 依赖：overlays.css（.dlg / .frow / .inp / .sel / .btn / .hint）
+ * =========================================================================== */
+
+/* 分节标题：比 .frow 更明显的分组头 */
+.tt-sec {
+  margin: 4px 0 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px dashed var(--line-2);
+  font-size: 12px;
+  font-weight: 700;
+  color: #38424f;
+  letter-spacing: .2px;
+}
+
+/* 单选行：横向排列，允许换行 */
+.tt-radios { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.tt-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #3b4653;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tt-radio input { margin: 0; cursor: pointer; }
+
+/* 工作表勾选列表：固定高度滚动，避免工作表多时把对话框撑高 */
+.tt-list {
+  max-height: 132px;
+  overflow: auto;
+  border: 1px solid var(--line-3);
+  border-radius: 6px;
+  background: #fbfcfe;
+  padding: 4px 6px;
+  margin-bottom: 6px;
+}
+.tt-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.tt-item:hover { background: #eef4fb; }
+.tt-item input { margin: 0; cursor: pointer; }
+
+/* 预览区 */
+.tt-preview { margin-top: 4px; }
+.tt-pvsum { font-size: 12px; color: #2f3a47; margin-bottom: 6px; }
+.tt-pvsum b { color: var(--green-ink, #0ca76d); font-weight: 700; }
+.tt-pvwrap {
+  max-height: 168px;
+  overflow: auto;
+  border: 1px solid var(--line-3);
+  border-radius: 6px;
+}
+table.tt-pv { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+table.tt-pv th,
+table.tt-pv td {
+  padding: 4px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--line-2);
+  white-space: nowrap;
+}
+table.tt-pv th {
+  position: sticky;
+  top: 0;
+  background: #f2f6fb;
+  color: #3d4856;
+  font-weight: 600;
+}
+table.tt-pv td { color: #46515f; }
+table.tt-pv tr:last-child td { border-bottom: 0; }

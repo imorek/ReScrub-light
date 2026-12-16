@@ -201,6 +201,10 @@ const RIBBON = {
     ] }
   ],
   tool: [
+    { name: '表格拆分与合并', items: [
+      B('splitTable', 'splittable', '拆分表格', { menu: 'mSplitTable', arrow: true, w: 68 }),
+      B('mergeTable', 'mergetable', '合并表格', { menu: 'mMergeTable', arrow: true, w: 68 })
+    ] },
     { name: '效率工具', items: [
       B('dataRecovery', 'recovery', '数据恢复'), B('backupCenter', 'backup', '备份中心'),
       B('pdfTool', 'pdfTool', 'PDF 工具', AR), B('tableTool', 'tableTool', '表格工具', AR)

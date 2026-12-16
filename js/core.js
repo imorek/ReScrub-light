@@ -156,6 +156,9 @@ const I = {
   recovery:'<path d="M19.6 12a7.6 7.6 0 11-2.6-5.7"/><path d="M19.6 4.4v4.4h-4.4"/><path d="M12 9v3.6l2.6 1.6"/>',
   pdfTool:'<path d="M6.4 3.4h7.2l4.4 4.4v12.8H6.4z"/><path d="M13.6 3.4v4.4h4.4"/><path d="M9 13h6M9 16.4h4"/>',
   tableTool:'<rect x="3.4" y="5.4" width="17.2" height="13.2" rx="1.2"/><path d="M3.4 10h17.2M3.4 14.6h17.2M9 5.4v13.2M15 5.4v13.2"/><rect x="3.4" y="5.4" width="5.6" height="4.6"/>',
+  /* ---- 表格拆分 / 合并（tabletools.js） ---- */
+  splittable:'<rect x="3.4" y="4.4" width="17.2" height="15.2" rx="1.4"/><path d="M12 4.4v15.2" stroke-dasharray="3 2"/><path d="M6.2 9.4h3.2M6.2 13h3.2M14.6 9.4h3.2M14.6 13h3.2" opacity=".7"/>',
+  mergetable:'<rect x="3.2" y="4.4" width="7.4" height="15.2" rx="1.4"/><rect x="13.4" y="4.4" width="7.4" height="15.2" rx="1.4"/><path d="M11.4 12h1.2"/><path d="M7.4 8.8h4.2M12.4 8.8h4.2" opacity=".55"/>',
   backup:'<path d="M6.4 8.6a4.4 4.4 0 016.2-4.2 4 4 0 016.6 2.6 3.4 3.4 0 01-.8 6.8H8a3.4 3.4 0 01-1.6-5.2z"/><path d="M12 14v5.6M9.6 17.4L12 19.8l2.4-2.4"/>',
   plugin:'<path d="M9.4 4.4h5.2v3a1.6 1.6 0 003.2 0v-3h2.8v6h-3a1.6 1.6 0 000 3.2h3v5.2h-5.2v-3a1.6 1.6 0 00-3.2 0v3H6.4v-6h3a1.6 1.6 0 000-3.2h-3z"/>',
   refresh:'<path d="M19.6 12a7.6 7.6 0 11-2.2-5.4"/><path d="M19.6 4.4v4.6h-4.6"/>',

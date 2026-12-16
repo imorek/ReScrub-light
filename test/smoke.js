@@ -41,12 +41,16 @@ const REQUIRED = [
   'CS', 'getCell', 'ensureCell', 'layout', 'colName', 'refOf', 'normSel', // model
   'esc', 'renderGrid',                                         // render
   'tokenize', 'evalFormula', 'recalcAll', 'setCellInput',      // formula
-  'pushUndo',                                                  // history
+  'pushUndo', 'dirtyFromSnapshots',                            // history
   'DIALOGS', 'openDialog', 'infoDlg', 'closeDialog',           // dialogs
   'sysCfgBody', 'collectSysCfg', 'resetSysCfg',
   'ACTIONS',                                                   // charts
+  'detectTextEncoding', 'xlsxReadWorkbook', 'xlsxReadSheets',  // file-io / file-io-stream
+  'blockOverflowEvictWorkbook', 'blockOverflowRecoverWorkbook', 'blockOverflowStatus', // block-overflow
+  'Recorder',                                                  // sidepanel（操作记录器）
   'flowUpsert',                                                // flows
   'ncToFlow', 'ncSaveToLibrary',                               // nodecanvas
+  'ttSplitByColumn', 'ttMergeTables', 'ttDetectHeaderRows', 'ttRunSplit', // tabletools
   'boot',                                                      // bootstrap
   'RSLog', 'initErrorLog',                                     // errorlog
   '__rsReady',                                                 // 启动自检标记（加载期防护）

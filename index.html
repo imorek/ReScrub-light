@@ -39,6 +39,7 @@ window.addEventListener('error', function (e) {
        conditional 条件格式（突出显示/数据条/色阶/图标集）→ 04、09、11
        flows       流程库与流程管理（录制步骤导入导出/分享复现）→ 14
        nodecanvas  节点工作区（无限画布/预览窗口/节点编辑画布）→ 19
+       tabletools  表格拆分与合并（按列值/固定行数拆分、多表与多文件合并）→ 11、12
        bootstrap   初始化与全局事件       → 全部
        errorlog    全局错误捕获与运行日志中心 → 01、10（最后加载）
      详见 README.md 的模块说明。
@@ -55,6 +56,7 @@ window.addEventListener('error', function (e) {
 <link rel="stylesheet" href="css/flows.css">
 <link rel="stylesheet" href="css/nodecanvas.css">
 <link rel="stylesheet" href="css/errorlog.css">
+<link rel="stylesheet" href="css/tabletools.css">
 </head>
 <body>
 <div class="wps">
@@ -286,6 +288,7 @@ window.addEventListener('error', function (e) {
 <script src="js/conditional.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
 <script src="js/flows.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
 <script src="js/nodecanvas.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
+<script src="js/tabletools.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
 <script src="js/bootstrap.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
 <script src="js/errorlog.js" onerror="(window.__rsLoadErr=window.__rsLoadErr||[]).push(this.src)"></script>
 <script>

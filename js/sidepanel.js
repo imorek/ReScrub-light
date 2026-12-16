@@ -12,7 +12,8 @@
  *   - start()/stop()/toggle()/tick()  开关记录与计时
  *   - note(kind, text, extra)         追加一步记录并刷新列表（列表倒序显示，最新在最上）
  *   - remove(id)                      删除指定的一步，并连同它之后的所有步骤一并删除（截断）；
- *                                     表格同步回退到该步执行之前，被删步骤的效果全部消失
+ *                                     表格同步回退到该步执行之前，被删步骤的效果全部消失；
+ *                                     这次回退本身会登记为一步可撤销的改动（误删可按 Ctrl+Z 撤回）
  *   - clear()/copy()/exportFile()/text() 清空、复制、导出为 txt（导出同样为倒序）
  *   - 删除回退依赖：命令 / 输入 / 撤销 / 重做四类记录都附执行前的整簿快照 pre，
  *     删除时直接 restore 到该快照即可；标记类（开始 / 停止记录）没有 pre，
@@ -102,7 +103,22 @@ const Recorder = {
     const cut = this.items.length - idx;       /* 该步及其后所有步骤一起删除 */
     let pre = it.pre;
     if (!pre) for (let k = idx + 1; k < this.items.length; k++) if (this.items[k].pre) { pre = this.items[k].pre; break; }
-    if (pre) { pushUndo(); restore(pre); recalcAll(); renderGrid(); }   /* 回退到该步执行之前 */
+    if (pre) {
+      /* 回退到该步执行之前，并让这次回退本身成为一步可撤销的改动（误删可按 Ctrl+Z 撤回）：
+         · pushUndo() 先把差分基线与新层定在「删除前」状态；
+         · restore() 内部会作废差分基线，这里把它接回，并把「删除前 → 回退后」的差异补进脏集；
+         · 基线不可用时只回退表格，不强行留层。 */
+      const before = snapshot();
+      pushUndo();
+      const keepBase = baseStruct, keepSheets = baseSheets;
+      restore(pre);
+      if (keepBase !== null) {
+        baseStruct = keepBase; baseSheets = keepSheets;
+        dirtyKeys = new Set();
+        dirtyFromSnapshots(before, pre, dirtyKeys);
+      } else dirtyKeys = null;
+      recalcAll(); renderGrid();
+    }
     this.items.splice(idx, cut);
     renderRecordList(); updateRecordUI();
     if (cut > 1) toast('已删除第 ' + it.n + ' 步及其后 ' + (cut - 1) + ' 步，表格已同步回退');

@@ -102,6 +102,22 @@ function refreshView() { layout(); renderGrid(); renderSheetTabs(); updateUndoBt
 /* 结算「栈顶未封层」：只结算本次操作真正碰过的格子（脏集），不再整表比对。
    脏集由 getCell / ensureCell 在「pushUndo 到结算」这个窗口内登记，规模约等于本次操作
    涉及的范围，与全表大小无关。 */
+/* 记录面板删除步骤时用：把「删除前 → 回退后」两份整簿快照的差异登记进脏集。
+   起因：restore() 会把差分基线作废（baseStruct = null），于是紧跟其后的 pushUndo()
+   那一层在结算时会因为「键集与基线都取不到」而被降级成不可回退（degraded）。
+   调用方用本函数接回基线并补齐脏键后，这次回退就变成正常的一步差分，可被 Ctrl+Z 撤回。 */
+function dirtyFromSnapshots(aStr, bStr, out) {
+  const A = JSON.parse(aStr), B = JSON.parse(bStr);
+  const na = (A && A.sheets) || [], nb = (B && B.sheets) || [];
+  const byB = {};
+  for (let i = 0; i < nb.length; i++) byB[nb[i].name] = nb[i].cells || {};
+  for (let i = 0; i < na.length; i++) {
+    const nm = na[i].name, ca = na[i].cells || {}, cb = byB[nm] || {};
+    for (const k in ca) if (JSON.stringify(ca[k]) !== JSON.stringify(cb[k])) out.add(nm + '\u0001' + k);
+    for (const k in cb) if (!(k in ca)) out.add(nm + '\u0001' + k);
+  }
+  return out;
+}
 function settleTop() {
   const n = undoStack.length;
   if (!n) return;

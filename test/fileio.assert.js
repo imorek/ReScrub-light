@@ -180,6 +180,26 @@ const plain = x => JSON.parse(JSON.stringify(x));
     sink.feed('<row>' + '<c r="A1" t="inlineStr"><is><t>' + 'x'.repeat(17 * 1024 * 1024) + '</t></is></c></row>');
   } catch (e) { elemMsg = e.message || ''; }
   ok(/单个 <row> 超过安全上限/.test(elemMsg), '单个 <row> 超过 16 MiB 时明确拒绝', elemMsg);
+  /* 流式与整读的行号语义必须一致：近亲标签、空行占位、行号倒退 */
+  const rowCases = {
+    rowBreaks: '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>一</t></is></c></row>' +
+      '<rowBreaks count="1" manualBreakCount="1"><brk id="2" max="16383" man="1"/></rowBreaks>' +
+      '<row r="3"><c r="A3" t="inlineStr"><is><t>三</t></is></c></row></sheetData>',
+    tailEmpty: '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>一</t></is></c></row>' +
+      '<row r="10" s="5"/></sheetData>',
+    backRow: '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>一</t></is></c></row>' +
+      '<row r="3"><c r="A3" t="inlineStr"><is><t>三</t></is></c></row>' +
+      '<row r="1"><c r="A1" t="inlineStr"><is><t>又一</t></is></c></row></sheetData>'
+  };
+  for (const name of Object.keys(rowCases)) {
+    const mem = c.xlsxSheetRows(rowCases[name], []);
+    const sink = c.xlsxRowSink([]), streamed = [];
+    const xml = rowCases[name];
+    for (let i = 0; i < xml.length; i += 5) sink.feed(xml.slice(i, i + 5));
+    while (sink.pending()) streamed.push.apply(streamed, sink.rows());
+    ok(JSON.stringify(streamed) === JSON.stringify(mem), '流式与整读在「' + name + '」行号语义一致',
+      JSON.stringify(streamed.map(r => r[0] || '')));
+  }
 
   console.log('\n[A6] 坏文件的报错');
   let errMsg = '';
@@ -210,10 +230,16 @@ const plain = x => JSON.parse(JSON.stringify(x));
   try { await c.xlsxReadWorkbook(mismatch); } catch (e) { mismatchMsg = e.message; }
   ok(mismatchMsg.includes('实际大小与目录不一致'), '目录声明大小与实际解压大小不一致时拒绝', mismatchMsg);
   const tooLarge = read('real.xlsx'), m2 = centralFirst(tooLarge);
-  m2.dv.setUint32(m2.p + 24, 65 * 1024 * 1024, true);
+  m2.dv.setUint32(m2.p + 24, 513 * 1024 * 1024, true);
   let largeMsg = '';
   try { await c.xlsxReadWorkbook(tooLarge); } catch (e) { largeMsg = e.message; }
-  ok(largeMsg.includes('安全上限'), '声明解压大小超限时在解压前拒绝', largeMsg);
+  ok(largeMsg.includes('安全上限'), '声明解压大小超过 512 MiB 时在解压前拒绝', largeMsg);
+  /* 单个大工作表不再被旧的 64 MiB 条目上限误伤：目录声明 67 MiB 应通过索引门槛 */
+  const bigEntry = read('real.xlsx'), m2b = centralFirst(bigEntry);
+  m2b.dv.setUint32(m2b.p + 24, 67 * 1024 * 1024, true);
+  let bigIdx = null, bigErr = '';
+  try { bigIdx = await c.xlsxIndexEntries(bigEntry); } catch (e) { bigErr = e.message || ''; }
+  ok(!bigErr && bigIdx && bigIdx.byPath['xl/workbook.xml'], '单个条目 67 MiB 通过索引门槛', bigErr);
   const badOffset = read('real.xlsx'), m3 = centralFirst(badOffset);
   m3.dv.setUint32(m3.p + 42, badOffset.length + 100, true);
   let offsetMsg = '';

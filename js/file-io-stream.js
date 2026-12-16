@@ -71,7 +71,7 @@ async function xlsxIndexEntries(source) {
     if (byPath[name] !== undefined) continue;                 /* 重名取首条，不重复累计上限 */
     if (rawSize > XLSX_MAX_ENTRY_BYTES) throw new Error(name + ' 解压后超过安全上限');
     totalRaw += rawSize;
-    if (totalRaw > XLSX_MAX_TOTAL_BYTES) throw new Error('.xlsx 解压总量超过安全上限');
+    if (totalRaw > XLSX_STREAM_TOTAL_BYTES) throw new Error('.xlsx 解压总量超过安全上限');
     byPath[name] = { name: name, method: method, compSize: compSize, rawSize: rawSize, loOff: loOff };
   }
   return { size: size, byPath: byPath, totalRaw: totalRaw };
@@ -96,6 +96,7 @@ async function xlsxReadEntry(index, source, name) {
   const entry = index.byPath[name];
   if (!entry) return '';
   if (entry.method !== 0 && entry.method !== 8) throw new Error('暂不支持此 ZIP 压缩方式：' + entry.method);
+  if (entry.rawSize > XLSX_MAX_BUFFER_ENTRY) throw new Error(name + ' 整读后超过安全上限');
   const start = await xlsxEntryStart(source, index, entry);
   if (entry.method === 0) {
     return xlsxUtf8(await xlsxSlice(source, start, start + entry.compSize), 0, -1);
@@ -164,13 +165,13 @@ async function xlsxPumpEntry(source, index, name, onText, opts) {
   return 'ok';
 }
 
-/* 一条完整 <row> → { at, arr }；自闭合行与空行返回 null。取值口径同 xlsxSheetRows。 */
+/* 一条完整 <row> → { at, arr }；自闭合行返回空行（仍占其行号槽位），与 xlsxSheetRows 一致。 */
 function xlsxParseRowXml(rowXml, shared) {
-  if (rowXml.slice(-2) === '/>') return null;
   const gt = rowXml.indexOf('>');
   if (gt < 0) return null;
   const head = rowXml.slice(0, gt + 1), body = rowXml.slice(gt + 1);
   const rn = (head.match(/<row\b[^>]*\br="(\d+)"/) || [])[1];
+  if (rowXml.slice(-2) === '/>') return { at: rn ? (+rn - 1) : -1, arr: [] };
   const cells = {};
   let ci = 0;
   const cellRe = /<c\b[^>]*\/>|<c\b[^>]*>([\s\S]*?)<\/c>/g;
@@ -198,16 +199,24 @@ function xlsxParseRowXml(rowXml, shared) {
   return { at: rn ? (+rn - 1) : -1, arr: arr };
 }
 
-/* 增量行扫描：feed 只缓冲半行；rows() 取走已累积的行，交由调用方批量写入。 */
+/* 增量行扫描：feed 只缓冲半行；rows() 取走已累积的行，交由调用方批量写入。
+   行号语义与 xlsxSheetRows 对齐：按 <row r> 绝对定位、中间补空行、空行也占槽位、
+   未交付区间内的行号倒退按「后写覆盖」（与整读一致），已交付后的倒退只能追加（不丢数据）。
+   只把 `<row` 后紧跟 空白 / > / / 的当行元素——`<rowBreaks>` 等近亲标签必须跳过。 */
+const XLSX_MAX_ROW_GAP = 5000000;      /* 行号跳跃上限：畸形 r 值不会撑出巨型稀疏数组 */
 function xlsxRowSink(shared) {
-  let buf = '', next = 0, rows = [];
+  let buf = '', rows = [], base = 0, max = -1;   /* base = rows[0] 对应的绝对行号 */
   return {
     feed: function (text) {
       buf += text;
       if (buf.length > XLSX_MAX_ROW_BUF) throw new Error('.xlsx 工作表内容超过安全上限');
+      let pos = 0;
       for (;;) {
-        const start = buf.indexOf('<row');
+        const start = buf.indexOf('<row', pos);
         if (start < 0) break;
+        const tagChar = buf.charAt(start + 4);
+        if (tagChar !== ' ' && tagChar !== '\t' && tagChar !== '\n' && tagChar !== '\r' &&
+          tagChar !== '>' && tagChar !== '/') { pos = start + 4; continue; }
         const gt = buf.indexOf('>', start);
         if (gt < 0) break;
         const selfClose = buf.charAt(gt - 1) === '/';
@@ -217,16 +226,24 @@ function xlsxRowSink(shared) {
         if (rowEnd - start > XLSX_MAX_ELEM_BYTES) throw new Error('.xlsx 单个 <row> 超过安全上限');
         const parsed = xlsxParseRowXml(buf.slice(start, rowEnd), shared);
         buf = buf.slice(rowEnd);
-        if (!parsed || !parsed.arr.length) { continue; }
-        let at = parsed.at >= 0 ? parsed.at : next;
-        if (at < next) at = next;                    /* 行号倒退按顺序追加，不覆盖已交付行 */
-        while (next < at) { rows.push([]); next++; }
-        rows.push(parsed.arr);
-        next = at + 1;
+        pos = 0;
+        if (!parsed) continue;
+        let at = parsed.at >= 0 ? parsed.at : max + 1;
+        if (at < base) at = base + rows.length;     /* 已交付序号被改写：追加，避免丢数据 */
+        const rel = at - base;
+        if (rel > XLSX_MAX_ROW_GAP) throw new Error('.xlsx 行号跳跃超过安全上限');
+        while (rows.length < rel) rows.push(undefined);
+        rows[rel] = parsed.arr;
+        if (at > max) max = at;
       }
     },
-    rows: function () { const r = rows; rows = []; return r; },
-    pending: function () { return rows.length; }
+    rows: function () {
+      const out = [];
+      for (let i = 0; i <= max - base; i++) out.push(rows[i] !== undefined ? rows[i] : []);
+      base = max + 1; rows = []; max = -1;
+      return out;
+    },
+    pending: function () { return Math.max(0, max - base + 1); }
   };
 }
 

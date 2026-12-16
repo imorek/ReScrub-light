@@ -12,8 +12,10 @@ const TEXT_ENC_LABEL = {
 };
 const XLSX_MAX_BUFFER_BYTES = 64 * 1024 * 1024;   /* 整读路径：需要把文件完整放进内存 */
 const XLSX_MAX_FILE_BYTES = 512 * 1024 * 1024;    /* 流式路径：只按区间读取，上限是产品口径而非内存需求 */
-const XLSX_MAX_ENTRY_BYTES = 64 * 1024 * 1024;
-const XLSX_MAX_TOTAL_BYTES = 256 * 1024 * 1024;
+const XLSX_MAX_BUFFER_ENTRY = 64 * 1024 * 1024;   /* 整读的小条目（workbook/rels/sharedStrings）上限 */
+const XLSX_MAX_ENTRY_BYTES = 512 * 1024 * 1024;   /* 流式单条目产出上限：分段消费，不整段驻留 */
+const XLSX_STREAM_TOTAL_BYTES = 1024 * 1024 * 1024; /* 流式累计产出上限 */
+const XLSX_MAX_TOTAL_BYTES = 256 * 1024 * 1024;  /* 整读路径累计上限 */
 const XLSX_MAX_ENTRIES = 10000;
 
 function detectTextEncoding(bytes) {

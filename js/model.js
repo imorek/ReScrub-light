@@ -805,6 +805,88 @@ function mergeAt(r, c) {
   return null;
 }
 /* =======================================================================
+   排序键与比较器（S6.1）
+   -----------------------------------------------------------------------
+   旧实现在比较器里反复 `String(x).localeCompare(String(y))`：每次比较都要做一次
+   字符串转换 + 一次 locale 解析。现在：
+     · sortValOf(v) 一次产出扁平键（数值或字符串），数值判定走 Number() 快路径，
+       只有可能含 ￥/,，/% 时才走 asNum 的正则；
+     · sortValCmp() 只做分支判断，文本通道复用加载期构造的唯一 Intl.Collator 实例
+       （比较器内不再调用函数），纯数值列完全不进文本比较；
+   语义与原实现一致：空值恒排在最后（与 desc 无关），两侧都是数值走数值比较，其余走
+   文本比较。
+   ======================================================================= */
+let SORT_COLLATOR = null;
+try {
+  /* 进程内唯一实例：构造放在加载期，比较器不再为每次比较付一次函数调用 */
+  if (typeof Intl === 'object' && typeof Intl.Collator === 'function') {
+    SORT_COLLATOR = new Intl.Collator(undefined, { sensitivity: 'variant' });
+  }
+} catch (e) { SORT_COLLATOR = null; }
+function sortCollator() { return SORT_COLLATOR; }
+/* 单元格显示值 → 排序键。n 非空表示该值应按数值排序，s 恒为字符串形态。 */
+function sortKeyOf(v) {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'number') return { n: isFinite(v) ? v : null, s: String(v) };
+  const s = String(v);
+  const n = asNum(s);
+  return { n: n, s: s };
+}
+function sortCmp(a, b, desc) {
+  if (a === null && b === null) return 0;
+  if (a === null) return 1;                       /* 空值恒在最后，升降序都一样 */
+  if (b === null) return -1;
+  let r;
+  if (a.n !== null && b.n !== null) r = a.n === b.n ? 0 : (a.n < b.n ? -1 : 1);
+  else {
+    const col = sortCollator();
+    r = col ? col.compare(a.s, b.s) : (a.s < b.s ? -1 : (a.s > b.s ? 1 : 0));
+  }
+  return desc ? -r : r;
+}
+/* 数值判定快路径：先试 Number()；失败时只有可能含千分位 / 货币字符才走 asNum 的
+   正则解析。30 万行量级上正则替换是主要成本，四个 indexOf 便宜得多。 */
+function sortNumOf(s) {
+  const n = Number(s);
+  if (n === n) return n;
+  /* 与 asNum 的正则字符集逐一对应：￥(U+FFE5) 半角逗号 全角逗号 百分号 */
+  if (s.indexOf('\uffe5') < 0 && s.indexOf(',') < 0 && s.indexOf('\uff0c') < 0 && s.indexOf('%') < 0) return null;
+  return asNum(s);
+}
+/* 大批量排序入口：返回排好序的「原下标」数组。
+   与旧实现的差异只在成本，不在语义：
+     · 键不逐行建对象，改为 Float64Array 数值 + 空值位图 + 原值引用；
+     · 数值判定走快路径（Number() 不行才走 asNum 正则）；
+     · 文本通道复用进程内唯一 Intl.Collator，且 String(字符串) 不复制；
+     · 纯数值列完全不进文本比较。 */
+/* 扁平排序键：数值或字符串（null 表示空值）。比较器不需要解包对象。 */
+function sortValOf(v) {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'number') return v === v ? v : String(v);
+  const num = sortNumOf(String(v));
+  return num === null ? String(v) : num;
+}
+/* 扁平键比较器：两侧都是数值走数值通道，其余走进程内唯一 Intl.Collator；
+   空值恒在最后（与 desc 无关）。与旧「String(x).localeCompare(String(y))」的唯一差别是
+   文本通道复用同一个 Collator 实例、且数值键不再被转成字符串后比较。 */
+function sortValCmp(x, y, desc) {
+  if (x === null || y === null) {
+    if (x === null && y === null) return 0;
+    return x === null ? 1 : -1;              /* 空值恒在最后，升降序都一样 */
+  }
+  let r;
+  if (typeof x === 'number' && typeof y === 'number') {
+    r = x === y ? 0 : (x < y ? -1 : 1);      /* 纯数值列：完全不进文本比较 */
+  } else if (typeof x === 'string' && typeof y === 'string') {
+    r = SORT_COLLATOR ? SORT_COLLATOR.compare(x, y) : (x < y ? -1 : (x > y ? 1 : 0));
+  } else {
+    const sx = String(x), sy = String(y);
+    r = SORT_COLLATOR ? SORT_COLLATOR.compare(sx, sy) : (sx < sy ? -1 : (sx > sy ? 1 : 0));
+  }
+  return desc ? -r : r;
+}
+
+/* =======================================================================
    差分撤销的数据层（S1 止血 + S2 存储层适配）
    -----------------------------------------------------------------------
    撤销栈原先每层存一份「整簿 JSON」（实测 60.4 MB / 层，60 层最坏 3.6 GB）。

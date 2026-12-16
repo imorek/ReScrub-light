@@ -64,38 +64,34 @@ function doReplace(dlg, all) {
 function doSort(colIdx, desc, hasHeader, ns) {
   const s = CS();
   const start = hasHeader ? ns.r1 + 1 : ns.r1;
+  /* 键取扁平形态（数值或字符串），整行快照后一次排序：比较器不再逐次做 String() 转换，
+     文本通道复用进程内唯一 Collator，纯数值列完全不进文本比较。 */
   const rows = [];
   for (let r = start; r <= ns.r2; r++) {
     const row = [];
     for (let c = ns.c1; c <= ns.c2; c++) row.push(getCell(r, c) ? Object.assign({}, getCell(r, c)) : null);
-    rows.push({ key: cellSortKey(colIdx, r), row: row });
+    rows.push({ key: sortValOf(cellSortValue(colIdx, r)), row: row });
   }
-  rows.sort(function (a, b) {
-    const x = a.key, y = b.key;
-    if (x == null && y == null) return 0;
-    if (x == null) return 1;
-    if (y == null) return -1;
-    if (typeof x === 'number' && typeof y === 'number') return desc ? y - x : x - y;
-    return desc ? String(y).localeCompare(String(x)) : String(x).localeCompare(String(y));
-  });
+  rows.sort(function (a, b) { return sortValCmp(a.key, b.key, desc); });
   pushUndo();
   for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) { delete s.cells[r + '_' + c]; markDirtyKey(s.name, r + '_' + c); }
   rows.forEach(function (item, i) {
-    const r = start + i;
-    item.row.forEach(function (src, j) {
-      if (!src) return;
+    const r = start + i, src = item.row;
+    for (let j = 0; j < src.length; j++) {
+      const cell = src[j];
+      if (!cell) continue;
       const t = ensureCell(r, ns.c1 + j);
-      t.v = src.v; t.f = src.f; t.s = src.s; t.cmt = src.cmt;
+      t.v = cell.v; t.f = cell.f; t.s = cell.s; t.cmt = cell.cmt;
       if (t.f) computeCell(r, ns.c1 + j);
-    });
+    }
   });
   recalcAll(); renderGrid();
 }
-function cellSortKey(c, r) {
+/* 排序键的原始显示值（空值返回 null）；扁平化与比较由 model.js 的 sortValOf / sortValCmp 完成。 */
+function cellSortValue(c, r) {
   const ct = getCell(r, c);
   if (!ct || ct.v === '' || ct.v === undefined) return null;
-  const n = asNum(ct.v);
-  return n != null ? n : String(ct.v);
+  return ct.v;
 }
 function fnDescOf(n) {
   const map = {

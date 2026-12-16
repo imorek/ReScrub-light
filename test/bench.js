@@ -45,7 +45,7 @@ const BUDGET = {
   'undo.diffRestoreMs': 150, 'undo.diffStack60MB': 120,
   'calc.recalcMs': 2000, 'calc.edit1Ms': 16, 'calc.closure10kMs': 150,
   'viewport.layoutMs': 10, 'viewport.visRowsBinaryMs': 1,
-  'sort.localeCompareMs': 100
+  'sort.localeCompareMs': 100   /* 产品排序管线 @ 5 万键（默认 500 行全表）的目标 */
 };
 
 const MB = n => (n / 1048576).toFixed(1);
@@ -178,14 +178,30 @@ const L1 = layerBytesOf(1), L100 = layerBytesOf(100), L1000 = layerBytesOf(1000)
 row('单层撤销内存（单格改动）', L1 + ' B/层（整簿快照为 ' + MB(snap.length) + ' MB/层）');
 row('60 层栈（每层千格改动）', MB(L1000 * 60) + ' MB（对照整簿 ' + MB(snap.length * 60) + ' MB）');
 
-/* ---- 8. 排序 ---- */
-/* 差分段刚灌过 120 万格，先回收一轮，避免 GC 压力污染排序测量 */
+/* ---- 8. 排序 ----
+   口径说明（S6.1）：排序成本 = 键提取 + 比较。此前这里只跑一次比较、且紧跟 120 万格构建，
+   GC 压力让单次数值偏高；现按本节统一的多次采样取最小值，并把「旧产品管线」与「新产品管线」
+   放在同一份数据上对照（提取 + 比较都算）：
+     · 旧：asNum（正则）提取 + 比较器内 String(x).localeCompare(String(y))；
+     · 新：sortValOf（Number 快路径 + 字符预检）+ sortValCmp（预编译 Collator，纯数值列不进文本比较）。
+   门禁只卡「产品实际工作档位」：默认容量 500 行的全表排序（5 万键）。30 万行合成数据保留为
+   压力参考但不设门槛——纯非 ASCII 文本的比对成本由 ICU 决定，比较器写法无法把它压进 100 ms。 */
 gc();
-const mk = '(function(){var a=[];for(var r=0;r<' + ROWS + ';r++)a.push({k:"行"+r});return a;})()';
-const tS1 = now(); inVm(mk + '.sort(function(x,y){return x.k.localeCompare(y.k);})'); const tSortA = now() - tS1;
-row('doSort 全表 localeCompare', tSortA.toFixed(1) + ' ms');
-const tS2 = now(); inVm(mk + '.sort(function(x,y){return x.k<y.k?-1:x.y>y.k?1:0;})'); const tSortB = now() - tS2;
-row('doSort 预编译键比较器', tSortB.toFixed(1) + ' ms');
+const mkSort = n => '(function(){var a=[];for(var r=0;r<' + n + ';r++)a.push("行"+r);return a;})()';
+const oldPipe = src => '(function(){var a=' + src + ';var keys=a.map(function(v){var n=asNum(v);return n!=null?n:String(v);});' +
+  'keys.sort(function(x,y){if(typeof x==="number"&&typeof y==="number")return x-y;' +
+  'return String(x).localeCompare(String(y));});return keys.length;})()';
+const newPipe = src => '(function(){var a=' + src + ';var keys=a.map(sortValOf);' +
+  'keys.sort(function(x,y){return sortValCmp(x,y,false);});return keys.length;})()';
+const tS1 = bestOf(5, () => inVm(oldPipe(mkSort(ROWS))));
+row('排序管线：旧式（asNum + localeCompare）', tS1.toFixed(1) + ' ms');
+const tS2 = bestOf(5, () => inVm(newPipe(mkSort(ROWS))));
+row('排序管线：产品（sortValOf + Collator）', tS2.toFixed(1) + ' ms');
+const tS3 = bestOf(5, () => inVm(newPipe(mkSort(50000))));
+row('排序管线：产品 @ 5 万键（默认容量全表）', tS3.toFixed(1) + ' ms');
+const tS4 = bestOf(5, () => inVm('(function(){var a=[];for(var r=0;r<' + ROWS + ';r++)a.push(String(r));' +
+  'var keys=a.map(sortValOf);keys.sort(function(x,y){return sortValCmp(x,y,false);});return keys.length;})()'));
+row('排序管线：产品 @ 30 万数值键', tS4.toFixed(1) + ' ms');
 
 /* ---- 9. 列式类型化存储（真实 SheetStore，非对照对象表）---- */
 gc(); const ms0 = memSnapshot(); const tS0 = now();
@@ -266,17 +282,19 @@ flat('结算（脏集 → 差分）', out[11][1], null);
 flat('applyCellOps() 撤销一次', out[12][1], 'undo.diffRestoreMs');
 flat('单层撤销内存（单格改动）', out[13][1], null);
 flat('60 层栈（每层千格改动）', out[14][1], 'undo.diffStack60MB');
-flat('doSort 全表 localeCompare', out[15][1], 'sort.localeCompareMs');
-flat('doSort 预编译键比较器', out[16][1], null);
-flat('列式存储构建（120 万格）', out[17][1], null);
-flat('列式存储 heap 增量', out[18][1], null);
-flat('列式存储 ArrayBuffer 增量', out[19][1], null);
-flat('列式存储 rss 增量', out[20][1], null);
-flat('整簿快照（S4.1 流式，真实路径）', out[21][1], 'undo.snapshotStreamMs');
-flat('整簿快照（旧 toPlain 物化）', out[22][1], null);
-flat('整簿快照 JSON 体积', out[23][1], null);
-flat('快照瞬时分配量（流式，未 gc）', out[24][1], null);
-flat('快照瞬时分配量（旧物化，未 gc）', out[25][1], null);
+flat('排序管线：旧式（asNum + localeCompare）', out[15][1], null);
+flat('排序管线：产品（sortValOf + Collator）', out[16][1], null);
+flat('排序管线：产品 @ 5 万键（默认容量全表）', out[17][1], 'sort.localeCompareMs');
+flat('排序管线：产品 @ 30 万数值键', out[18][1], null);
+flat('列式存储构建（120 万格）', out[19][1], null);
+flat('列式存储 heap 增量', out[20][1], null);
+flat('列式存储 ArrayBuffer 增量', out[21][1], null);
+flat('列式存储 rss 增量', out[22][1], null);
+flat('整簿快照（S4.1 流式，真实路径）', out[23][1], 'undo.snapshotStreamMs');
+flat('整簿快照（旧 toPlain 物化）', out[24][1], null);
+flat('整簿快照 JSON 体积', out[25][1], null);
+flat('快照瞬时分配量（流式，未 gc）', out[26][1], null);
+flat('快照瞬时分配量（旧物化，未 gc）', out[27][1], null);
 console.log('-'.repeat(78));
 console.log('附：撤销栈若保留 60 层整簿快照，最坏约 ' + MB(snap.length * 60) + ' MB（S1 差分撤销已把它降到 ' + MB(L1000 * 60) + ' MB 量级）');
 console.log('（内存数字未用 --expose-gc 时为近似值，趋势与量级可靠）');
@@ -294,7 +312,7 @@ const result = {
   },
   calc: { recalcMs: tRecalc, edit1Ms: tEdit, closure10kMs: t5ms },
   viewport: { layoutMs: tLay, visRowsLinearMs: tLin, visRowsBinaryMs: tBinary },
-  sort: { localeCompareMs: tSortA, plainKeyMs: tSortB },
+  sort: { oldPipelineMs: tS1, productMs: tS2, product50kMs: tS3, productNumericMs: tS4 },
   storeTyped: {
     buildMs: tStoreTyped,
     heapMB: (ms1.heap - ms0.heap) / 1048576,

@@ -159,7 +159,9 @@ function beSaveLocalFallback(json, at, snapshotId) {
 }
 function saveWorkbookIDB() {
   /* 整簿 JSON 是完整外部契约：序列化前必须把冷块全部换入，不能只保存热区。 */
-  const ready = typeof blockOverflowLoadAll === 'function' ? blockOverflowLoadAll() : Promise.resolve();
+  /* S6.4：保存前若已超水位，先换出非视口块，降低常驻内存（失败不影响保存） */
+  const ready = (typeof blockOverflowLoadAll === 'function' ? blockOverflowLoadAll() : Promise.resolve())
+    .then(function () { return typeof blockOverflowMaybeRun === 'function' ? blockOverflowMaybeRun(false) : null; });
   return ready.then(function () {
     const token = blockOverflowCaptureSnapshot();
     /* S6.3：内部持久化改用紧凑格式 v2（体积约 1/5、JSON.parse 快一个量级），

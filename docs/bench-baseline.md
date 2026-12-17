@@ -1,19 +1,4 @@
-# 基准基线与劣化检出（S5 回归门禁）
-
-> 目标：把 `docs/optimization-plan.md` 已经达标的性能指标钉住，防止后续改动
-> 悄悄把某条已经优化好的路径拖慢——**快过的地方不能再退回去**。
-
-## 一、这道门禁补的是什么
-
-S1~S4 把重算、撤销、视口、导入几条热路径都优化到了目标值以内。可现行 CI 只能回答
-「断言是否通过」，回答不了「是否变慢」：把 `recalcAll()` 改慢一倍、断言照样全绿。
-
-S5 做的就是给性能加一道可量化、可回滚的闸：以一份**基线文件**记录当前水位，每次改完
-与它逐项比对，任何一项超出容差就失败退出，并明确打印是哪个键、从多少变到多少、倍率几何。
-
-## 二、文件清单
-
-| 文件 | 作用 |
+# 5157 | 文件 | 作用 |
 |---|---|
 | `test/bench.js` | 30 万行规模基准，`--save` 建基线、`--baseline` 比劣化 |
 | `test/bench-baseline.json` | 权威基线（30 万行 × 4 列 = 120 万格），随机器锚定 |
@@ -91,29 +76,29 @@ node --expose-gc --max-old-space-size=3000 test/bench.js --baseline "$BENCH_BASE
 
 | 指标 | 基线值（v20.20.2 · Intel(R) Core(TM) i7-10750H CPU @ 2.60GHz） | 目标 |
 |---|---|---|
-| `undo.snapshotMs` snapshot() 整簿序列化 | 1045 ms |
-| `undo.restoreMs` JSON.parse 快照（V8 参照） | 1323 ms |
-| `undo.restoreWriteMs` restore() 写入列块（S6.2 优化项） | 1566 ms | ≤1900 ✓ |
-| `undoDiff.baseMs` structOfSheets() 建基线 | 1692 ms |
-| `undoDiff.opMs` 单格编辑（含记脏） | 0.034 ms |
-| `undoDiff.settleMs` 结算（脏集 → 差分） | 0.152 ms |
-| `undoDiff.applyMs` applyCellOps() 撤销一次 | 0.149 ms |
-| `calc.recalcMs` recalcAll() 全量重算 | 1303 ms |
-| `calc.edit1Ms` 单格编辑（增量闭包） | 0.315 ms |
-| `calc.closure10kMs` 1 万格闭包重算 | 106 ms |
-| `viewport.layoutMs` layout() 建前缀和 | 0.131 ms |
-| `viewport.visRowsLinearMs` visRows() 线性扫描 | 32.004 ms |
-| `viewport.visRowsBinaryMs` visRows() 二分查找 | 0.021 ms |
-| `sort.oldPipelineMs` 排序管线：旧式 | 456 ms |
-| `sort.productMs` 排序管线：产品 | 332 ms |
-| `sort.product50kMs` 排序管线：产品 @ 5 万键 | 58.823 ms |
-| `sort.productNumericMs` 排序管线：产品 @ 30 万数值键 | 184 ms |
-| `storeTyped.buildMs` 列式存储构建（120 万格） | 1492 ms |
-| `snapshotV2.writeMs` 快照 v2 写出（紧凑格式） | 673 ms | ≤1200 ✓ |
-| `snapshotV2.parseMs` 快照 v2 JSON.parse（V8，参照） | 227 ms | ≤700 ✓ |
+| `undo.snapshotMs` snapshot() 整簿序列化 | 1386 ms |
+| `undo.restoreMs` JSON.parse 快照（V8 参照） | 1568 ms |
+| `undo.restoreWriteMs` restore() 写入列块（S6.2 优化项） | 1860 ms | ≤1900 ✓ |
+| `undoDiff.baseMs` structOfSheets() 建基线 | 2108 ms |
+| `undoDiff.opMs` 单格编辑（含记脏） | 0 ms |
+| `undoDiff.settleMs` 结算（脏集 → 差分） | 0 ms |
+| `undoDiff.applyMs` applyCellOps() 撤销一次 | 0 ms |
+| `calc.recalcMs` recalcAll() 全量重算 | 1624 ms |
+| `calc.edit1Ms` 单格编辑（增量闭包） | 0 ms |
+| `calc.closure10kMs` 1 万格闭包重算 | 129 ms |
+| `viewport.layoutMs` layout() 建前缀和 | 0 ms |
+| `viewport.visRowsLinearMs` visRows() 线性扫描 | 43 ms |
+| `viewport.visRowsBinaryMs` visRows() 二分查找 | 0 ms |
+| `sort.oldPipelineMs` 排序管线：旧式 | 547 ms |
+| `sort.productMs` 排序管线：产品 | 411 ms |
+| `sort.product50kMs` 排序管线：产品 @ 5 万键 | 76 ms |
+| `sort.productNumericMs` 排序管线：产品 @ 30 万数值键 | 231 ms |
+| `storeTyped.buildMs` 列式存储构建（120 万格） | 1814 ms |
+| `snapshotV2.writeMs` 快照 v2 写出（紧凑格式） | 739 ms | ≤1200 ✓ |
+| `snapshotV2.parseMs` 快照 v2 JSON.parse（V8，参照） | 259 ms | ≤700 ✓ |
 | `snapshotV2.jsonMB` 快照 v2 体积 | 12.7 MB | （v1 约 61 MB） |
-| `snapshotStream.streamMs` 流式快照 | 924 ms |
-| `snapshotStream.legacyMs` 旧 toPlain 物化快照 | 3938 ms |
+| `snapshotStream.streamMs` 流式快照 | 1150 ms |
+| `snapshotStream.legacyMs` 旧 toPlain 物化快照 | 5157 ms |
 
 > 基线由 `bash test/rebuild-bench-baseline.sh` 在本机生成（v20.20.2 / linux/x64 / Intel(R) Core(TM) i7-10750H CPU @ 2.60GHz，采样 3 轮 median）。跨机型或换 Node 大版本后必须重建，
 > 不要拿别台机器的绝对值判劣化——`--baseline` 会在机型 / 规模 / 轮数不一致时给出提示。

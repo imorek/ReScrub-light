@@ -434,6 +434,8 @@ function importCsvRun(file, enc) {
     if (!r0) { undoStack.pop(); dirtyKeys = null; updateUndoBtns(); }   /* 一个字都没写进：不留空层 */
     else settleTop();
     toast(msg + '（' + textEncLabel(usedEnc) + '，用时 ' + (Date.now() - t0) + ' ms）');
+    /* S6.4：导入是内存增长的主入口，导入结束后检查一次水位（默认关闭，失败不影响导入结果） */
+    if (typeof blockOverflowMaybeRun === 'function') blockOverflowMaybeRun(false);
   }
   function cancel() {
     if (stopped) return; stopped = true;
@@ -498,7 +500,12 @@ function memDiagDlg() {
   const TL = 'border:1px solid #e5e7eb;padding:4px 8px;white-space:nowrap;text-align:left';
   const TR = 'border:1px solid #e5e7eb;padding:4px 8px;white-space:nowrap;text-align:right';
   function body() {
+    /* S6.4：水位判定用「真实可测内存」优先，估算只作兜底；两者都展示给用户看。 */
     const total = memEstimate(), pct = Math.min(100, Math.round(total / MEM_WATER * 100));
+    const auto = (typeof blockOverflowStatusAuto === 'function' ? blockOverflowStatusAuto() : null);
+    const used = auto ? auto.used : total;
+    const usedPct = auto ? Math.min(100, Math.round(used / auto.water * 100)) : pct;
+    const autoOn = auto ? auto.auto : false;
     const rows = sheets.map(function (s) {
       const st = s._store;
       return '<tr><td style="' + TL + '">' + esc(s.name) + '</td>' +
@@ -510,9 +517,13 @@ function memDiagDlg() {
     return '<div class="dlg-h">内存诊断<button class="x">' + ico('close', 14) + '</button></div>' +
       '<div class="dlg-b">' +
       '<div style="display:flex;gap:18px;flex-wrap:wrap;font-size:12px;margin-bottom:8px">' +
-      '<span>合计估算 <b>' + fmtBytes(total) + '</b></span><span>参考水位 <b>' + fmtBytes(MEM_WATER) + '</b>（占 ' + pct + '%）</span></div>' +
+      '<span>估算常驻 <b>' + fmtBytes(total) + '</b></span>' +
+      (auto ? '<span>实测内存 <b>' + fmtBytes(used) + '</b></span>' : '') +
+      '<span>参考水位 <b>' + fmtBytes(auto ? auto.water : MEM_WATER) + '</b>（占 ' + (auto ? usedPct : pct) + '%）</span>' +
+      '<label style="display:flex;align-items:center;gap:5px;cursor:pointer">' +
+        '<input type="checkbox" id="memAutoChk"' + (autoOn ? ' checked' : '') + '>自动换出非视口 Block</label></div>' +
       '<div style="height:8px;border-radius:6px;background:#eef1f5;overflow:hidden;margin-bottom:12px">' +
-      '<div style="height:100%;width:' + pct + '%;background:' + (pct >= 80 ? '#d9534f' : '#2f6fed') + '"></div></div>' +
+      '<div style="height:100%;width:' + (auto ? usedPct : pct) + '%;background:' + ((auto ? usedPct : pct) >= 80 ? '#d9534f' : '#2f6fed') + '"></div></div>' +
       '<div style="display:flex;gap:18px;flex-wrap:wrap;font-size:12px;margin-bottom:12px">' +
       '<span>当前容量 <b>' + MAXR.toLocaleString() + ' 行 × ' + MAXC + ' 列</b></span>' +
       '<span>行硬顶 <b>' + GRID_ROW_HARD.toLocaleString() + '</b></span>' +
@@ -521,9 +532,11 @@ function memDiagDlg() {
       '<thead><tr><th style="' + TH + '">工作表</th><th style="' + TH + '">已用格</th><th style="' + TH + '">常驻估算</th>' +
       '<th style="' + TH + '">活跃对象</th><th style="' + TH + '">冷块</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
       '<div style="font-size:11.5px;color:#6b7280;line-height:1.7;margin-top:12px">' +
-      '估算仅覆盖常驻 Block、字符串、live 与冷块元数据，不是进程 RSS。主动回收只执行 compact，不改变单元格内容；' +
-      '非视口 Block 可在「数据增强」中显式换出，当前容量不会因达到参考水位而自动换出。</div>' +
+      '估算仅覆盖常驻 Block、字符串、live 与冷块元数据，不是进程 RSS；水位判定优先用实测内存。主动回收只执行 compact，不改变单元格内容。' +
+      '勾选后，超过水位会在导入/保存时自动换出非视口 Block（视口内数据永不自动搬走）；' +
+      '换出失败只记录警告，不影响主流程。</div>' +
       '<div style="text-align:right;margin-top:14px"><button class="btn" id="memReclaimBtn">立即回收内存</button> ' +
+      '<button class="btn" id="memEvictBtn">立即换出非视口 Block</button> ' +
       '<button class="btn" id="memCloseBtn">关闭</button></div></div>';
   }
   mask.appendChild(dlg); document.body.appendChild(mask);
@@ -532,6 +545,19 @@ function memDiagDlg() {
     dlg.innerHTML = body();
     dlg.querySelector('.x').onclick = close;
     dlg.querySelector('#memCloseBtn').onclick = close;
+    const autoChk = dlg.querySelector('#memAutoChk');
+    if (autoChk) autoChk.onchange = function () {
+      if (typeof blockOverflowSetAuto === 'function') blockOverflowSetAuto(autoChk.checked);
+      toast(autoChk.checked ? '已开启自动换出：超过水位时在导入/保存时搬走非视口 Block' : '已关闭自动换出');
+    };
+    const evictBtn = dlg.querySelector('#memEvictBtn');
+    if (evictBtn) evictBtn.onclick = function () {
+      evictBtn.disabled = true;
+      blockOverflowEvictWorkbook().then(function (stat) {
+        toast('已换出 ' + stat.evicted + ' 个 Block，冷块 ' + stat.cold + ' 个');
+        refresh();
+      }).catch(function (e) { toast('换出失败：' + e.message); });
+    };
     dlg.querySelector('#memReclaimBtn').onclick = function () {
       const n = memReclaim(); renderGrid();
       toast(n ? '已回收 ' + n + ' 个活跃对象' : '暂无可回收的活跃对象');

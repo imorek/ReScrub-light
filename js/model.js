@@ -777,6 +777,13 @@ function usedCellsOf(st) {
   }
   return n;
 }
+/* 常驻内存估算（S6.4 水位口径）。
+   注意这不是 process.memoryUsage 的替代——它只算「本仓数据结构的常驻部分」，
+   好处是可预测、可在浏览器里稳定复现；坏处是漏掉 JS 引擎自身开销。
+   字符串按实测口径计：短字符串约 48 B 对象头 + 2 B/字符（V8 实测约 51 B/个），
+   只按 2×字符数会低估 3~4 倍——120 万个文本格时差出约 300 MB。
+   live 活对象按每格约 160 B 计（对象头 + 6 个字段 + Map 条目开销的实测均值量级）。 */
+const MEM_STR_HEAD = 48, MEM_STR_CHAR = 2, MEM_LIVE_CELL = 160;
 function sheetMemBytes(st) {
   let bytes = st.cold.size * 96 + st.loading.size * 96;
   for (let c = 0; c < st.maxc; c++) for (let b = 0; b < st.nblk; b++) {
@@ -790,7 +797,7 @@ function sheetMemBytes(st) {
   }
   let chars = 0;
   for (let i = 0; i < st.strTab.length; i++) chars += st.strTab[i].length;
-  return bytes + chars * 2 + st.strTab.length * 16 + st.live.size * 72;
+  return bytes + st.strTab.length * MEM_STR_HEAD + chars * MEM_STR_CHAR + st.live.size * MEM_LIVE_CELL;
 }
 function memEstimate() {
   let bytes = 0;

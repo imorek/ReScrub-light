@@ -151,6 +151,7 @@
 - **S5 已完成**：30 万行基准改为每项 3 轮取中位数，与 `test/bench-baseline.json` 逐项对比（比值超 35% 且绝对增量 ≥2 ms 才判劣化，内存 / 字节量只记录），CI 第 9 步劣化即失败；`test/bench-baseline.assert.js` 13 条机制自检、`test/verify-bench-stability.js` 连续稳定性证据、`bash test/rebuild-bench-baseline.sh` 同机型重建。详见 `docs/bench-baseline.md`。
 - **S6.2 已完成**：restore() 改为「预扫容量 + 一次性扩容 + putBulk 直写列块」，写入路径 2752 → 1490 ms（-46%），并修复草稿的 O(n²) 逐行扩容与全局 MAXR 不同步；基准把 JSON.parse 与写入拆开判定。详见 `docs/restore-bulk.md`。
 - **S6.3 已完成**：新增紧凑快照 v2（列式值 + 稀疏字段覆盖层），30 万行 × 4 列快照 61 → 12.7 MB、JSON.parse 1911 → 227 ms（约 8×）；`snapshot()` 仍是 v1 外部契约，`restore()` 兼容双格式，IndexedDB 内部改用 v2。详见 `docs/snapshot-v2.md`。
+- **S6.4 已完成**：新增内存水位监测与自动换出（真实内存优先口径、热区保护、节流、失败可见，默认关闭）；实测暴露逐块 IO 慢与 memory 适配器失真，批量写块列为后续。详见 `docs/mem-watch.md`。
 - 后续待办：自动水位、全表操作异步化与多标签页写入协调。
 
 - CSV/JSON 分块解析与 Blob.slice 文件读取已接入后端；

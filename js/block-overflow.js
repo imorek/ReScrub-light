@@ -419,7 +419,10 @@ function blockOverflowHotRange(sheet) {
       c0: Math.max(0, cc[0] - cs * 2), c1: Math.min(MAXC - 1, cc[1] + cs * 2) };
   }
   const a = sheet.active || { r: 0, c: 0 };
-  return { r0: Math.max(0, a.r - 200), r1: Math.min(MAXR - 1, a.r + 200), c0: 0, c1: MAXC - 1 };
+  /* 无视口信息时：行保留活动格 ±200 行，列保留活动列 ±8 列。
+     列范围不能覆盖全部列——Block 按列组织，热区含全部列时任何块都不可换出。 */
+  return { r0: Math.max(0, a.r - 200), r1: Math.min(MAXR - 1, a.r + 200),
+    c0: Math.max(0, a.c - 8), c1: Math.min(MAXC - 1, a.c + 8) };
 }
 function blockOverflowEvictSheet(sheet, hot) {
   const store = sheet._store;
@@ -437,9 +440,17 @@ function blockOverflowEvictSheet(sheet, hot) {
 }
 function blockOverflowEvictWorkbook() {
   const jobs = sheets.map(sheet => blockOverflowEvictSheet(sheet, sheet === CS() ? blockOverflowHotRange(sheet) : null));
-  return Promise.all(jobs).then(function (counts) {
-    const stat = { evicted: counts.reduce((a, b) => a + b, 0),
-      cold: sheets.reduce((n, s) => n + s._store.coldCount(), 0) };
+  /* 部分块换出失败（存储不可用 / 配额）不能被静默吞成「成功但换出 0 块」：
+     逐表收集失败原因，统计里带 errors，调用方（自动水位）据此告警。 */
+  return Promise.all(jobs.map(function (job, i) {
+    return job.then(function (n) { return { n: n, error: null }; }, function (e) {
+      return { n: 0, error: e && e.message ? e.message : String(e) };
+    });
+  })).then(function (results) {
+    const stat = { evicted: results.reduce((a, x) => a + x.n, 0),
+      cold: sheets.reduce((n, s) => n + s._store.coldCount(), 0),
+      errors: results.filter(function (x) { return x.error; }).map(function (x) { return x.error; }) };
+    if (stat.errors.length) stat.error = stat.errors[0];
     return blockOverflowFlushManifest().then(function (w) { stat.manifest = w; return stat; })
       .catch(function (e) { stat.manifestError = e && e.message ? e.message : String(e); return stat; });
   });

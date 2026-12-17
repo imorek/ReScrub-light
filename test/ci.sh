@@ -66,7 +66,7 @@ run_node "3/9 公式引擎断言"     test/formula.assert.js
 run_node "4/9 安全断言"        test/security.assert.js
 run_node "5/9 加载期防护断言"   test/guard.assert.js
 step "6/9 撤销、增量、样式、快照、导入、Block、容量扩容、表格工具、记录器与基准基线自检断言"
-if node test/history.assert.js 2>&1 | tail -8 && node test/calc.assert.js 2>&1 | tail -5 && node test/incremental.assert.js 2>&1 | tail -6 && node test/scale.assert.js 2>&1 | tail -12 && node test/undo-gate.assert.js 2>&1 | tail -6 && node test/sort.assert.js 2>&1 | tail -5 && node test/stylepool.assert.js 2>&1 | tail -12 && node test/snapshot.assert.js 2>&1 | tail -12 && node test/recalc.assert.js 2>&1 | tail -6 && node test/stream-import.assert.js 2>&1 | tail -4 && node test/import.assert.js 2>&1 | tail -6 && node test/idb.assert.js 2>&1 | tail -10 && node test/stream-backend.assert.js 2>&1 | tail -5 && node test/summary-client.assert.js 2>&1 | tail -8 && node test/block-overflow.assert.js 2>&1 | tail -8 && node test/block-race.assert.js 2>&1 | tail -6 && node test/block-manifest.assert.js 2>&1 | tail -6 && node test/block-view.assert.js 2>&1 | tail -6 && node test/gridgrow.assert.js 2>&1 | tail -6 && node test/gridgrow-io.assert.js 2>&1 | tail -8 && node test/fileio.assert.js 2>&1 | tail -8 && node test/recorder-truncate.assert.js 2>&1 | tail -8 && node test/tabletools.assert.js 2>&1 | tail -8 && node test/singlefile-sync.assert.js 2>&1 | tail -5 && node test/bench-baseline.assert.js 2>&1 | tail -8 && node test/restore-bulk.assert.js 2>&1 | tail -5 && node test/snapshot-v2.assert.js 2>&1 | tail -5 && node test/mem-watch.assert.js 2>&1 | tail -5; then :; else mark_fail "history-calc-incremental-scale-stylepool-snapshot-recalc"; fi
+if node test/history.assert.js 2>&1 | tail -8 && node test/calc.assert.js 2>&1 | tail -5 && node test/incremental.assert.js 2>&1 | tail -6 && node test/scale.assert.js 2>&1 | tail -12 && node test/undo-gate.assert.js 2>&1 | tail -6 && node test/sort.assert.js 2>&1 | tail -5 && node test/stylepool.assert.js 2>&1 | tail -12 && node test/snapshot.assert.js 2>&1 | tail -12 && node test/recalc.assert.js 2>&1 | tail -6 && node test/stream-import.assert.js 2>&1 | tail -4 && node test/import.assert.js 2>&1 | tail -6 && node test/idb.assert.js 2>&1 | tail -10 && node test/stream-backend.assert.js 2>&1 | tail -5 && node test/summary-client.assert.js 2>&1 | tail -8 && node test/block-overflow.assert.js 2>&1 | tail -8 && node test/block-race.assert.js 2>&1 | tail -6 && node test/block-manifest.assert.js 2>&1 | tail -6 && node test/block-view.assert.js 2>&1 | tail -6 && node test/gridgrow.assert.js 2>&1 | tail -6 && node test/gridgrow-io.assert.js 2>&1 | tail -8 && node test/fileio.assert.js 2>&1 | tail -8 && node test/recorder-truncate.assert.js 2>&1 | tail -8 && node test/tabletools.assert.js 2>&1 | tail -8 && node test/singlefile-sync.assert.js 2>&1 | tail -5 && node test/bench-baseline.assert.js 2>&1 | tail -8 && node test/restore-bulk.assert.js 2>&1 | tail -5 && node test/snapshot-v2.assert.js 2>&1 | tail -5 && node test/mem-watch.assert.js 2>&1 | tail -5 && node test/block-batch.assert.js 2>&1 | tail -5; then :; else mark_fail "history-calc-incremental-scale-stylepool-snapshot-recalc"; fi
 
 # ---- 7. 后端语法 ----------------------------------------------------------
 step "7/9 python -m py_compile server/server.py"
@@ -93,8 +93,17 @@ else
       echo "  基准对比 PASS：无显著劣化"
       grep -E '基线：|判定|⚠' /tmp/rs-bench.log | sed 's/^/    /' || true
     else
-      echo "  x 基准劣化或执行失败（阈值可用 BENCH_TOLERANCE / BENCH_MIN_DELTA 调整）"
-      tail -14 /tmp/rs-bench.log | sed 's/^/    /'; mark_fail "bench-baseline"
+      # 机器整体负载漂移会让无关指标一起变慢（已知现象，见 docs/bench-baseline.md）。
+      # 静置后重跑一次：两次都失败才判定为真实劣化。
+      echo "  ... 首次判定未通过，静置 5s 后复测（区分环境抖动与真实劣化）"
+      sleep 5
+      if node --expose-gc --max-old-space-size=3000 test/bench.js --baseline "$BENCH_BASE" >/tmp/rs-bench.log 2>&1; then
+        echo "  基准对比 PASS（复测通过，判定为环境抖动）"
+        grep -E '基线：|判定|⚠' /tmp/rs-bench.log | sed 's/^/    /' || true
+      else
+        echo "  x 基准劣化或执行失败（阈值可用 BENCH_TOLERANCE / BENCH_MIN_DELTA 调整）"
+        tail -14 /tmp/rs-bench.log | sed 's/^/    /'; mark_fail "bench-baseline"
+      fi
     fi
   else
     if node --expose-gc --max-old-space-size=3000 test/bench.js >/tmp/rs-bench.log 2>&1; then

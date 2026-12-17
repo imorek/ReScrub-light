@@ -164,3 +164,10 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - `test/bench.js` 支持 `--save` / `--baseline` / `--samples`，容差与绝对增量门槛可经 CLI 或环境变量调整；
 - `test/bench-baseline.json` 是本机（Node 20 / Intel i7）基线，跨机型必须 `bash test/rebuild-bench-baseline.sh` 重建；
 - `test/bench-baseline.assert.js` 13 条机制自检进入 `--quick`；`test/verify-bench-stability.js` 提供连续稳定性证据，不进 CI。
+## S6.5 批量写块（已完成）
+
+- 整簿换出从 N 次 put 压成 1 次 putMany（单事务），写放大消除。
+- 块记录升级为紧凑格式 v2（值数组 + 稀疏扩展层），构造 heap +285.1 MB → +196.4 MB（−31%）。
+- installBlockRecord 同时接受 v1/v2，校验先于写入；清单缺失兜底恢复同步兼容 v2。
+- 新增 test/block-batch.assert.js（8 条），已并入 CI 第 6 步。
+- 详见 docs/block-batch.md。

@@ -32,7 +32,8 @@ function blockOverflowNoteBlock(sheetName, record) {
   blockOverflowCoverage.baseLoaded = blockOverflowSnapshotLoaded;
   let entry = blockOverflowCoverage.sheets.find(function (s) { return s.name === sheetName; });
   if (!entry) { entry = { name: sheetName, blocks: [] }; blockOverflowCoverage.sheets.push(entry); }
-  const meta = { id: record.id, c: record.c, b: record.b, n: record.n, count: record.cells.length,
+  const count = record.pos ? record.pos.length : (record.cells ? record.cells.length : 0);
+  const meta = { id: record.id, c: record.c, b: record.b, n: record.n, count: count,
     at: record.at, rev: record.rev, where: record.where };
   const at = entry.blocks.findIndex(function (m) { return m.id === record.id; });
   if (at >= 0) entry.blocks[at] = meta; else entry.blocks.push(meta);
@@ -81,6 +82,11 @@ function blockOverflowMemoryAdapter() {
   return {
     kind: 'memory', data: data,
     put: async function (record) { data.set(record.id, record); return 'memory'; },
+    /* 批量写：一次 Map 操作写全部记录（S6.5） */
+    putMany: async function (records) {
+      for (let i = 0; i < records.length; i++) data.set(records[i].id, records[i]);
+      return 'memory';
+    },
     get: async function (id) { return data.get(id) || null; },
     remove: async function (id, expected) {
       if (!expected || blockOverflowSameRecord(data.get(id), expected)) data.delete(id);
@@ -149,6 +155,26 @@ function blockOverflowDefaultAdapter() {
         });
       }).catch(function () { return localPut(record); });
     },
+    /* 批量写：一个 readwrite 事务写全部记录（S6.5），避免每块一次事务往返 */
+    putMany: function (records) {
+      if (!records || !records.length) return Promise.resolve('indexeddb');
+      return open().then(function (db) {
+        return new Promise(function (resolve, reject) {
+          const tx = db.transaction(BLOCK_OVERFLOW_STORE, 'readwrite');
+          const store = tx.objectStore(BLOCK_OVERFLOW_STORE);
+          for (let i = 0; i < records.length; i++) store.put(records[i]);
+          tx.oncomplete = function () { resolve('indexeddb'); };
+          tx.onerror = function () { reject(tx.error || new Error('Block 批量写入失败')); };
+          tx.onabort = function () { reject(tx.error || new Error('Block 批量写入中止')); };
+        });
+      }).catch(function () {
+        if (typeof localStorage === 'undefined') throw new Error('当前环境不支持 Block 持久化');
+        for (let i = 0; i < records.length; i++) {
+          localStorage.setItem(BLOCK_OVERFLOW_LS + records[i].id, JSON.stringify(records[i]));
+        }
+        return 'localStorage';
+      });
+    },
     get: function (id) {
       const fromIDB = open().then(function (db) {
         return new Promise(function (resolve, reject) {
@@ -209,41 +235,101 @@ function blockOverflowGetAdapter(store) {
   return blockOverflowAdapter;
 }
 function blockOverflowSetAdapter(adapter) { blockOverflowAdapter = adapter; }
+/* 批量写入口：适配器没有 putMany 时退回逐条 put（兼容旧注入与测试桩）。 */
+function blockOverflowPutMany(adapter, records) {
+  if (!records || !records.length) return Promise.resolve('none');
+  if (typeof adapter.putMany === 'function') return adapter.putMany(records);
+  return records.reduce(function (chain, record) {
+    return chain.then(function () { return adapter.put(record); });
+  }, Promise.resolve());
+}
 
 /* 只导出占用位；winW/winD 是求值临时状态，绝不进入 Block 记录。 */
+/* Block 记录（紧凑格式 v2）：与快照 v2 同思路，不再为每格建 {v,f,s,cmt,err,link} 对象。
+   旧格式每块 100 个结构对象，2 万块 = 200 万个对象，实测构造即占 285 MB heap，
+   是「换出反而更占内存」的根因。紧凑格式改为：
+     vals: [按块内行号的值数组]（只含占用格，值为空串表示空值格）
+     pos:  [对应的块内行号]
+     extras: { f:[[at,v]…], s:…, cmt:…, err:…, link:… }（只记非默认字段）
+   兼容：读取端同时接受旧 version=1 的 cells 形态。 */
 SheetStore.prototype.blockRecord = function (c, b, sheetName) {
   const blk = this.readBlock(c, b);
   if (!blk) return null;
-  const cells = [];
+  const vals = [], pos = [], extras = { f: [], s: [], cmt: [], err: [], link: [] };
+  const fields = ['f', 's', 'cmt', 'err', 'link'];
   for (let i = 0; i < blk.n; i++) {
-    if (blkOcc(blk, i)) cells.push([i, cellStruct(this.unpack(blk, i))]);
+    if (!blkOcc(blk, i)) continue;
+    const o = this.unpack(blk, i);
+    pos.push(i);
+    vals.push(o.v === undefined || o.v === null ? '' : o.v);
+    for (let fi = 0; fi < fields.length; fi++) {
+      const key = fields[fi], val = o[key];
+      const def = key === 's' ? null : '';
+      if (val === def || val === undefined) continue;
+      extras[key].push([i, val]);
+    }
   }
-  return { id: blockOverflowId(sheetName, c, b), version: 1, rev: ++blockOverflowSeq, at: Date.now(),
+  if (!pos.length) return null;
+  return { id: blockOverflowId(sheetName, c, b), version: 2, rev: ++blockOverflowSeq, at: Date.now(),
     sheet: sheetName, baseSnapshotId: blockOverflowSnapshotId, baseLoaded: blockOverflowSnapshotLoaded,
-    c: c, b: b, n: blk.n, cells: cells };
+    c: c, b: b, n: blk.n, pos: pos, vals: vals, extras: extras, cells: null };
 };
+/* 安装块记录：兼容 v1（cells 数组）与 v2（pos/vals/extras 紧凑格式）。 */
 SheetStore.prototype.installBlockRecord = function (record) {
-  if (!record || record.version !== 1 || !Array.isArray(record.cells)) throw new Error('Block 记录格式无效');
+  if (!record || (record.version !== 1 && record.version !== 2)) throw new Error('Block 记录格式无效');
+  const compact = record.version === 2;
   const c = record.c, b = record.b, n = record.n;
   if (!Number.isInteger(c) || !Number.isInteger(b) || !Number.isInteger(n) ||
       c < 0 || c >= this.maxc || b < 0 || b >= this.nblk || n < 1 || n > STORE_BLK) throw new Error('Block 记录坐标无效');
   const want = Math.min(STORE_BLK, this.maxr - b * STORE_BLK);
   if (n > want) throw new Error('Block 记录槽数超过当前容量');
   /* 先校验完整记录，再改变 cols/cold，避免损坏数据造成半安装状态。 */
-  for (let i = 0; i < record.cells.length; i++) {
-    const entry = record.cells[i], at = entry && entry[0], cell = entry && entry[1];
-    if (!Number.isInteger(at) || at < 0 || at >= n || !cell || b * STORE_BLK + at >= this.maxr) {
-      throw new Error('Block 单元格记录无效');
+  if (compact) {
+    if (!Array.isArray(record.pos) || !Array.isArray(record.vals) || record.pos.length !== record.vals.length)
+      throw new Error('Block 紧凑记录无效');
+    for (let i = 0; i < record.pos.length; i++) {
+      const at = record.pos[i];
+      if (!Number.isInteger(at) || at < 0 || at >= n || b * STORE_BLK + at >= this.maxr) throw new Error('Block 单元格记录无效');
+    }
+    const ex = record.extras || {};
+    for (const key in ex) {
+      const list = ex[key] || [];
+      for (let i = 0; i < list.length; i++) {
+        const e = list[i];
+        if (!e || e.length < 2 || !Number.isInteger(e[0]) || e[0] < 0 || e[0] >= n) throw new Error('Block 稀疏字段无效');
+      }
+    }
+  } else {
+    if (!Array.isArray(record.cells)) throw new Error('Block 记录格式无效');
+    for (let i = 0; i < record.cells.length; i++) {
+      const entry = record.cells[i], at = entry && entry[0], cell = entry && entry[1];
+      if (!Number.isInteger(at) || at < 0 || at >= n || !cell || b * STORE_BLK + at >= this.maxr) {
+        throw new Error('Block 单元格记录无效');
+      }
     }
   }
   const key = this.coldKey(c, b);
   const blk = new StoreBlock(want); // 扩容后旧记录不足 want 的尾部保持为空
   this.cols[c][b] = blk;
   this.cold.delete(key);
-  for (let i = 0; i < record.cells.length; i++) {
-    const entry = record.cells[i], at = entry[0], cell = entry[1], r = b * STORE_BLK + at;
-    this.putObj(r, c, cell);
-    this.live.delete(r * this.maxc + c);
+  if (compact) {
+    const ex = record.extras || {};
+    for (let i = 0; i < record.pos.length; i++) {
+      const at = record.pos[i], r = b * STORE_BLK + at;
+      const cell = { v: record.vals[i], f: '', s: null, cmt: '', err: null, link: '' };
+      for (const key2 in ex) {
+        const list = ex[key2] || [];
+        for (let j = 0; j < list.length; j++) if (list[j][0] === at) cell[key2] = list[j][1];
+      }
+      this.putBulk(r, c, cell);
+      this.live.delete(r * this.maxc + c);
+    }
+  } else {
+    for (let i = 0; i < record.cells.length; i++) {
+      const entry = record.cells[i], at = entry[0], cell = entry[1], r = b * STORE_BLK + at;
+      this.putObj(r, c, cell);
+      this.live.delete(r * this.maxc + c);
+    }
   }
   return blk;
 };
@@ -262,7 +348,7 @@ SheetStore.prototype.evictBlock = function (c, b, sheetName, deferPrune) {
     }
     if (hasLive()) throw new Error('请先 compact，再换出含活对象的 Block');
     const blk = this.cols[c][b], record = this.blockRecord(c, b, sheetName), rev = blk.rev;
-    if (!record || !record.cells.length) return false;
+    if (!record || !record.pos || !record.pos.length) return false;
     const where = await blockOverflowGetAdapter(this).put(record);
     record.where = where;
     /* put 等待期间的写入/新 live 都会使旧序列化失效；只撤回同版本外部副本。 */
@@ -271,7 +357,7 @@ SheetStore.prototype.evictBlock = function (c, b, sheetName, deferPrune) {
       return false;
     }
     this.cols[c][b] = null;
-    this.cold.set(key, { id: record.id, c: c, b: b, n: blk.n, count: record.cells.length,
+    this.cold.set(key, { id: record.id, c: c, b: b, n: blk.n, count: record.pos.length,
       at: record.at, rev: record.rev, where: where });
     blockOverflowNoteBlock(sheetName, record);
     blockOverflowScheduleManifest();
@@ -395,12 +481,12 @@ function blockOverflowRecoverUnlisted() {
     if (records === null) return { status: 'unavailable', cold: 0 };
     const grouped = new Map();
     (records || []).forEach(function (record) {
-      if (!record || record.version !== 1 || !record.baseLoaded ||
+      if (!record || (record.version !== 1 && record.version !== 2) || !record.baseLoaded ||
           record.baseSnapshotId !== blockOverflowSnapshotId || typeof record.sheet !== 'string') return;
       let entry = grouped.get(record.sheet);
       if (!entry) { entry = { name: record.sheet, blocks: [] }; grouped.set(record.sheet, entry); }
       entry.blocks.push({ id: record.id, c: record.c, b: record.b, n: record.n,
-        count: record.cells.length, at: record.at, rev: record.rev, where: record.where });
+        count: record.pos ? record.pos.length : record.cells.length, at: record.at, rev: record.rev, where: record.where });
     });
     return blockOverflowApplyManifest({ version: 2, baseSnapshotId: blockOverflowSnapshotId,
       baseLoaded: true, sheets: Array.from(grouped.values()) });
@@ -424,35 +510,81 @@ function blockOverflowHotRange(sheet) {
   return { r0: Math.max(0, a.r - 200), r1: Math.min(MAXR - 1, a.r + 200),
     c0: Math.max(0, a.c - 8), c1: Math.min(MAXC - 1, a.c + 8) };
 }
-function blockOverflowEvictSheet(sheet, hot) {
+/* 该块是否还有 live 活对象（写入期间的并发修改检测）。 */
+SheetStore.prototype.hasLiveIn = function (c, b) {
+  const self = this;
+  let found = false;
+  this.live.forEach(function (o, idx) {
+    if (found) return;
+    const r = (idx / self.maxc) | 0, cc = idx - r * self.maxc;
+    if (cc === c && ((r / STORE_BLK) | 0) === b) found = true;
+  });
+  return found;
+};
+/* 收集一张表可换出的块记录（不写外部存储、不动内存块）。 */
+function blockOverflowCollectSheet(sheet, hot) {
   const store = sheet._store;
   store.compact();
-  const jobs = [];
+  const plans = [];
   for (let c = 0; c < store.maxc; c++) for (let b = 0; b < store.nblk; b++) {
     const start = b * STORE_BLK, end = start + STORE_BLK - 1;
     if (hot && c >= hot.c0 && c <= hot.c1 && start <= hot.r1 && end >= hot.r0) continue;
-    jobs.push(store.evictBlock(c, b, sheet.name, true));
+    const blk = store.cols[c][b];
+    if (!blk) continue;
+    const record = store.blockRecord(c, b, sheet.name);
+    if (!record || !(record.pos ? record.pos.length : (record.cells ? record.cells.length : 0))) continue;
+    plans.push({ sheet: sheet, store: store, c: c, b: b, blk: blk, rev: blk.rev, record: record });
   }
-  return Promise.all(jobs).then(results => {
-    store.pruneStrings();
-    return results.filter(Boolean).length;
+  return plans;
+}
+/* S6.5 批量换出：先收集全部块记录，一次 putMany 写完，再统一断开内存块。
+   写失败时不动内存块（数据仍在内存里），只把失败报给上层。 */
+function blockOverflowEvictBatch(plans) {
+  if (!plans.length) return Promise.resolve(0);
+  const adapter = blockOverflowGetAdapter(plans[0].store);
+  const records = plans.map(function (p) { return p.record; });
+  return blockOverflowPutMany(adapter, records).then(function (where) {
+    let n = 0;
+    for (let i = 0; i < plans.length; i++) {
+      const p = plans[i], store = p.store;
+      /* 写入期间可能又发生写入/live：这种块不换出，避免旧快照覆盖新数据 */
+      if (store.cols[p.c][p.b] !== p.blk || p.blk.rev !== p.rev || store.hasLiveIn(p.c, p.b)) continue;
+      store.cols[p.c][p.b] = null;
+      store.cold.set(store.coldKey(p.c, p.b), { id: p.record.id, c: p.c, b: p.b, n: p.blk.n,
+        count: p.record.pos ? p.record.pos.length : p.record.cells.length, at: p.record.at, rev: p.record.rev, where: where });
+      blockOverflowNoteBlock(p.sheet.name, p.record);
+      n++;
+    }
+    for (let i = 0; i < plans.length; i++) plans[i].store.pruneStrings();
+    return n;
   });
 }
+function blockOverflowEvictSheet(sheet, hot) {
+  const plans = blockOverflowCollectSheet(sheet, hot);
+  return blockOverflowEvictBatch(plans).then(function (n) {
+    sheet._store.pruneStrings();
+    return n;
+  });
+}
+/* S6.5：整簿换出只开一次批量写——跨表收集所有块记录，一次 putMany 写完再统一断开。 */
 function blockOverflowEvictWorkbook() {
-  const jobs = sheets.map(sheet => blockOverflowEvictSheet(sheet, sheet === CS() ? blockOverflowHotRange(sheet) : null));
-  /* 部分块换出失败（存储不可用 / 配额）不能被静默吞成「成功但换出 0 块」：
-     逐表收集失败原因，统计里带 errors，调用方（自动水位）据此告警。 */
-  return Promise.all(jobs.map(function (job, i) {
-    return job.then(function (n) { return { n: n, error: null }; }, function (e) {
-      return { n: 0, error: e && e.message ? e.message : String(e) };
-    });
-  })).then(function (results) {
-    const stat = { evicted: results.reduce((a, x) => a + x.n, 0),
-      cold: sheets.reduce((n, s) => n + s._store.coldCount(), 0),
-      errors: results.filter(function (x) { return x.error; }).map(function (x) { return x.error; }) };
-    if (stat.errors.length) stat.error = stat.errors[0];
-    return blockOverflowFlushManifest().then(function (w) { stat.manifest = w; return stat; })
+  const plans = [];
+  for (let i = 0; i < sheets.length; i++) {
+    const sheet = sheets[i];
+    const hot = sheet === CS() ? blockOverflowHotRange(sheet) : null;
+    const list = blockOverflowCollectSheet(sheet, hot);
+    for (let j = 0; j < list.length; j++) plans.push(list[j]);
+  }
+  return blockOverflowEvictBatch(plans).then(function (n) {
+    const stat = { evicted: n,
+      cold: sheets.reduce(function (x, sh) { return x + sh._store.coldCount(); }, 0),
+      errors: [] };
+    return blockOverflowFlushManifest(true).then(function (w) { stat.manifest = w; return stat; })
       .catch(function (e) { stat.manifestError = e && e.message ? e.message : String(e); return stat; });
+  }).catch(function (e) {
+    /* 批量写失败：内存块不动（数据仍在），只报失败 */
+    return { evicted: 0, cold: sheets.reduce(function (x, sh) { return x + sh._store.coldCount(); }, 0),
+      errors: [e && e.message ? e.message : String(e)], error: e && e.message ? e.message : String(e) };
   });
 }
 function blockOverflowLoadRange(sheet, r0, r1, c0, c1) {

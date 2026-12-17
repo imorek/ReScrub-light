@@ -99,6 +99,9 @@ function fakeIDB() {
   ctx.blockOverflowSetAdapter(memory);
   reset(['S', 'T']);
   fill(getSheets()[0]._store); fill(getSheets()[1]._store);
+  /* 显式整簿换出：当前表的热区按活动格 ±200 行 / ±8 列，数据列 0/1 在热区内，
+     因此先移到热区外的列，确保确实有块可换出。 */
+  vm.runInContext("CS()._store.writeV(450,20,'热区外');", ctx);
   const beforeWorkbook = jsonStores();
   const stat = await ctx.blockOverflowEvictWorkbook();
   ok(stat.evicted > 0 && stat.cold > 0, '整簿显式换出产生真实冷块');

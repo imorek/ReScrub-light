@@ -4,7 +4,7 @@
     "cols": 4,
     "formulas": 300000,
     "node": "v20.20.2",
-    "at": "2026-12-17T06:45:10.540Z",
+    "at": "2026-12-17T11:36:35.919Z",
     "platform": "linux/x64",
     "cpu": "Intel(R) Core(TM) i7-10750H CPU @ 2.60GHz",
     "samples": 3,
@@ -13,52 +13,54 @@
     "minDelta": 2
   },
   "store": {
-    "heapMB": 199.9
-  },
-  "undo": {
-    "snapshotMs": 1047.524559020996,
-    "snapshotMB": 60.4,
-    "restoreMs": 1333.3899079561234,
-    "stack60MB": 3622.7
+    "heapMB": 205.3
   },
   "undoDiff": {
-    "baseMs": 1691.8049849271774,
-    "opMs": 0.034446001052856445,
-    "settleMs": 0.1520380973815918,
-    "applyMs": 0.14876997470855713,
+    "baseMs": 1695.3063379526138,
+    "opMs": 0.039556026458740234,
+    "settleMs": 0.1995149850845337,
+    "applyMs": 0.07596099376678467,
     "layerBytes1": 117,
     "layerBytes100": 11755,
     "layerBytes1000": 109801,
     "stack60OneCellMB": 0,
     "stack60KCellMB": 6.3
   },
+  "undo": {
+    "snapshotMs": 1044.6998471021652,
+    "snapshotMB": 60.4,
+    "restoreMs": 1319.2742770910263,
+    "restoreParseMs": 1322.575387954712,
+    "restoreWriteMs": 1566.366811990738,
+    "stack60MB": 3622.7
+  },
   "calc": {
-    "recalcMs": 1303.4773370027542,
-    "edit1Ms": 0.3148679733276367,
-    "closure10kMs": 106.49178194999695
+    "recalcMs": 1308.9127229452133,
+    "edit1Ms": 0.3435579538345337,
+    "closure10kMs": 107.07162809371948
   },
   "viewport": {
-    "layoutMs": 0.13053691387176514,
-    "visRowsLinearMs": 32.00404703617096,
-    "visRowsBinaryMs": 0.021425962448120117
+    "layoutMs": 0.22997593879699707,
+    "visRowsLinearMs": 36.38063192367554,
+    "visRowsBinaryMs": 0.03205394744873047
   },
   "sort": {
-    "oldPipelineMs": 455.7356140613556,
-    "productMs": 332.4819699525833,
-    "product50kMs": 58.82267892360687,
-    "productNumericMs": 184.26156103610992
+    "oldPipelineMs": 471.0991209745407,
+    "productMs": 331.6979269981384,
+    "product50kMs": 63.143617033958435,
+    "productNumericMs": 189.26534497737885
   },
   "storeTyped": {
-    "buildMs": 1491.9299010038376,
-    "heapMB": 79.62760162353516,
+    "buildMs": 1559.7979799509048,
+    "heapMB": 79.78501892089844,
     "abMB": 14.8773193359375,
-    "rssMB": 81
+    "rssMB": 80.8828125
   },
   "snapshotStream": {
-    "streamMs": 923.8955849409103,
-    "legacyMs": 3938.283102989197,
+    "streamMs": 1040.9767841100693,
+    "legacyMs": 4019.604861021042,
     "jsonMB": 60.4,
-    "allocStreamMB": 394.6935119628906,
-    "allocLegacyMB": 831.7773742675781
+    "allocStreamMB": 394.8744812011719,
+    "allocLegacyMB": 836.748405456543
   }
 }

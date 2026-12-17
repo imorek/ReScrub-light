@@ -39,30 +39,41 @@ function snapshot() {
 function restore(str) {
   const o = JSON.parse(str), arr = [];
   if (typeof blockOverflowSetSnapshotState === 'function') blockOverflowSetSnapshotState(0, false);
-  /* 大容量快照在全新页面恢复时 MAXR 仍是默认 500：先按最高有效行推断容量，
-     否则 putObj 会在不存在的块/负槽数上失败。空尾行容量不必持久化，按需再扩即可。 */
+  /* S6.2：大容量快照在全新页面恢复时 MAXR 仍是默认 500。这里分两阶段：
+     ① 只扫键名求各表最高行（不建任何单元格对象，120 万键约几十毫秒）；
+     ② 一次性扩容后用 putBulk 直写列块，不建 live、也不需要随后的 compact()。
+     早期草稿按行 ensureRow，逐行扩容会把已建列块反复重建，30 万行时是 O(n²)；
+     同时全局 MAXR 未同步，会出现「存储有 2 万行、网格只画 500 行」的不一致。 */
   let needRows = MAXR;
+  const sheetRows = [];
   for (let i = 0; i < o.sheets.length; i++) {
     const cs = o.sheets[i].cells || {};
+    let maxRow = -1;
     for (const k in cs) {
       const u = k.indexOf('_');
       if (u < 0) continue;
       const r = +k.slice(0, u);
-      if (Number.isInteger(r) && r >= 0) needRows = Math.max(needRows, r + 1);
+      if (Number.isInteger(r) && r > maxRow) maxRow = r;
     }
+    sheetRows.push(maxRow + 1);
+    if (maxRow + 1 > needRows) needRows = maxRow + 1;
   }
   if (needRows > GRID_ROW_HARD) throw new RangeError('快照行数超过网格硬顶');
+  /* 容量只增不减：全局与各表 store 一起抬到同一行数，视口与存储保持一致。 */
   if (needRows > MAXR) setGridRows(needRows);
   for (let i = 0; i < o.sheets.length; i++) {
     const raw = o.sheets[i], cs = raw.cells || {};
     const sh = mkSheet(raw.name);
     for (const k in raw) if (k !== 'cells' && k.charAt(0) !== '_') sh[k] = raw[k];
+    const st = sh._store;
+    st.ensureRows(sheetRows[i]);
     for (const k in cs) {
       const u = k.indexOf('_');
       if (u < 0) continue;
-      sh._store.putObj(+k.slice(0, u), +k.slice(u + 1), cs[k]);
+      const r = +k.slice(0, u), c = +k.slice(u + 1);
+      if (!(r >= 0) || !(c >= 0) || c >= MAXC) continue;
+      st.putBulk(r, c, cs[k]);
     }
-    sh._store.compact();   /* 导入只走缓冲区，把临时活对象交还紧凑存储 */
     arr.push(sh);
   }
   sheets = arr; curSheet = o.cur;

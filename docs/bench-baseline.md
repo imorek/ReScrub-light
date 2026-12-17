@@ -91,8 +91,9 @@ node --expose-gc --max-old-space-size=3000 test/bench.js --baseline "$BENCH_BASE
 
 | 指标 | 基线值（v20.20.2 · Intel(R) Core(TM) i7-10750H CPU @ 2.60GHz） | 目标 |
 |---|---|---|
-| `undo.snapshotMs` snapshot() 整簿序列化 | 1048 ms |
-| `undo.restoreMs` restore() 整簿还原 | 1333 ms |
+| `undo.snapshotMs` snapshot() 整簿序列化 | 1045 ms |
+| `undo.restoreMs` JSON.parse 快照（V8 参照） | 1323 ms |
+| `undo.restoreWriteMs` restore() 写入列块（S6.2 优化项） | 1566 ms | ≤1900 ✓ |
 | `undoDiff.baseMs` structOfSheets() 建基线 | 1692 ms |
 | `undoDiff.opMs` 单格编辑（含记脏） | 0.034 ms |
 | `undoDiff.settleMs` 结算（脏集 → 差分） | 0.152 ms |
@@ -141,7 +142,7 @@ node --expose-gc --max-old-space-size=3000 test/bench.js --baseline "$BENCH_BASE
   也被拦住（用人工构造的差异而非自然波动，避免中位数采样后波动恰好为 0 造成漏检）。
 - E1：基线与运行规模不同时给出提示。
 
-真机全量验证：30 万行 `--baseline test/bench-baseline.json` → **判定 17 项、忽略 20 项、
+真机全量验证：30 万行 `--baseline test/bench-baseline.json` → **判定 21 项、忽略 20 项、
 基准对比 PASS**；自检 13/13。
 
 ## 九、已知限制

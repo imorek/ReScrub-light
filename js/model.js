@@ -151,6 +151,37 @@ SheetStore.prototype.growRows = function (newMaxr) {
   this.maxr = newMaxr; this.nblk = nblk;
   return true;
 };
+/* 批量导入直写：只写列块、不建 live 对象。restore() 走这条路，
+   省掉「putObj 建 live → compact 再全表重写一遍」的双倍成本。
+   写入前必须保证行容量已足够（由 restore 预扫后统一扩容），否则块会被截短。 */
+SheetStore.prototype.putBulk = function (r, c, o) {
+  if (r >= this.maxr) throw new RangeError('批量写入的行超出当前容量：' + r);
+  if (o === null || o === undefined) { this.remove(r * this.maxc + c); return; }
+  const b = (r / STORE_BLK) | 0, blk = this.blk(c, b, true), i = r - b * STORE_BLK;
+  if (i < 0 || i >= blk.n) throw new RangeError('批量写入的块下标越界：' + r + '_' + c);
+  const v = o.v;
+  if (v === '' || v === null || v === undefined) { blk.tag[i] = 0; blk.num[i] = 0; blk.vstr[i] = -1; }
+  else if (typeof v === 'number') { blk.tag[i] = 1; blk.num[i] = v; blk.vstr[i] = -1; }
+  else { blk.tag[i] = 2; blk.vstr[i] = this.addStr(v); blk.num[i] = 0; }
+  if (o.f) { if (!blk.f) blk.f = new Int32Array(blk.n).fill(-1); blk.f[i] = this.addStr(o.f); }
+  else if (blk.f) blk.f[i] = -1;
+  if (o.s) { if (!blk.s) blk.s = new Int32Array(blk.n); blk.s[i] = styleIdOf(o.s); }
+  else if (blk.s) blk.s[i] = 0;
+  if (o.cmt) { if (!blk.cmt) blk.cmt = new Int32Array(blk.n).fill(-1); blk.cmt[i] = this.addStr(o.cmt); }
+  else if (blk.cmt) blk.cmt[i] = -1;
+  if (o.err) { if (!blk.err) blk.err = new Int32Array(blk.n).fill(-1); blk.err[i] = this.addStr(o.err); }
+  else if (blk.err) blk.err[i] = -1;
+  if (o.link) { if (!blk.link) blk.link = new Int32Array(blk.n).fill(-1); blk.link[i] = this.addStr(o.link); }
+  else if (blk.link) blk.link[i] = -1;
+  blk.rev++;
+};
+/* 一次性把行容量抬到 need（只增不减）。restore() 用它替代逐行 ensureRow：
+   逐行扩容会把已建列块反复重建，30 万行时是 O(n²)。 */
+SheetStore.prototype.ensureRows = function (need) {
+  if (need <= this.maxr) return false;
+  if (need > GRID_ROW_HARD) throw new RangeError('快照行数超过网格硬顶');
+  return this.growRows(need);
+};
 SheetStore.prototype.addStr = function (s) {
   let id = this.strMap.get(s);
   if (id === undefined) { id = this.strTab.length; this.strTab.push(s); this.strMap.set(s, id); }

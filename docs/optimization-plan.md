@@ -149,6 +149,7 @@
 - **门禁缺陷已修**：`test/ci.sh` 增加 `set -o pipefail`，此前测试失败会被管道尾部 `tail` 的退出码掩盖（双树互证发现，见 `docs/cross-review-tabletools.md`）。
 - **S6.1 已完成**：排序键扁平化 + Number 快路径 + 加载期构造的唯一 Collator，产品排序管线在同负载下约 490 → 350 ms（约 -28%，多轮对照），5 万键全表约 58 ms；基准口径改为「提取 + 比较」整条管线对比。
 - **S5 已完成**：30 万行基准改为每项 3 轮取中位数，与 `test/bench-baseline.json` 逐项对比（比值超 35% 且绝对增量 ≥2 ms 才判劣化，内存 / 字节量只记录），CI 第 9 步劣化即失败；`test/bench-baseline.assert.js` 13 条机制自检、`test/verify-bench-stability.js` 连续稳定性证据、`bash test/rebuild-bench-baseline.sh` 同机型重建。详见 `docs/bench-baseline.md`。
+- **S6.2 已完成**：restore() 改为「预扫容量 + 一次性扩容 + putBulk 直写列块」，写入路径 2752 → 1490 ms（-46%），并修复草稿的 O(n²) 逐行扩容与全局 MAXR 不同步；基准把 JSON.parse 与写入拆开判定。详见 `docs/restore-bulk.md`。
 - 后续待办：自动水位、全表操作异步化与多标签页写入协调。
 
 - CSV/JSON 分块解析与 Blob.slice 文件读取已接入后端；

@@ -59,7 +59,10 @@ const BUDGET = {
   'undo.diffRestoreMs': 150, 'undo.diffStack60MB': 120,
   'calc.recalcMs': 2000, 'calc.edit1Ms': 16, 'calc.closure10kMs': 150,
   'viewport.layoutMs': 10, 'viewport.visRowsBinaryMs': 1,
-  'sort.localeCompareMs': 100   /* 产品排序管线 @ 5 万键（默认 500 行全表）的目标 */
+  'sort.localeCompareMs': 100,   /* 产品排序管线 @ 5 万键（默认 500 行全表）的目标 */
+  /* S6.2：restore() 拆成 JSON.parse（V8 决定，不可控）与写入列块（本次优化对象）。
+     写入项目标取旧实现（putObj + compact）实测的约 65%，留出优化余量又不过松。 */
+  'undo.restoreWriteMs': 1900,
 };
 
 const MB = n => (n / 1048576).toFixed(1);
@@ -90,10 +93,19 @@ const row = (label, value) => out.push([label, value]);
 /* ---- 真实实现：把 model + formula 装进同一个 vm ---- */
 const ctx = vm.createContext({
   console, Math, Number, String, Boolean, Date, JSON, Object, Array, Map, RegExp, Error,
-  TypeError, isNaN, parseInt, parseFloat
+  TypeError, isNaN, parseInt, parseFloat, setTimeout, clearTimeout,
+  /* history.js 在加载期与 restore() 里会碰 DOM；这里给最小桩，让真实 restore() 可被测量 */
+  document: {
+    addEventListener() {},
+    getElementById() { return { addEventListener() {}, classList: { toggle() {} }, style: {}, value: '', innerHTML: '' }; },
+    querySelectorAll() { return []; },
+    querySelector() { return { addEventListener() {}, classList: { toggle() {} }, style: {}, value: '', innerHTML: '' }; }
+  },
+  renderGrid() {}, renderSheetTabs() {}, updateUndoBtns() {}, layout() {}, invalidateGraph() {},
+  RSLog: { error() {}, warn() {}, log() {} }
 });
 const ROOT = path.resolve(__dirname, '..');
-for (const f of ['model.js', 'formula.js']) {
+for (const f of ['model.js', 'formula.js', 'history.js']) {
   let source = fs.readFileSync(path.join(ROOT, 'js', f), 'utf8');
   /* 模型默认 MAXR=500，而基准要模拟 ROWS 行。若不改这里，=A501… 全是 #REF!，
      测到的只是预检拒绝速度而非正常公式吞吐；F2.2 的按需引用校验会因此被误判。 */
@@ -124,12 +136,12 @@ const sheet = { name: 'Sheet1', cells: cells, cw: {}, rh: {}, merges: [] };
 const snapSheet = { name: 'Sheet1', cells: {}, cw: {}, rh: {}, merges: [] };
 let snap = '';
 const tSnap = median(SAMPLES, function () { return timeIt(function () { snap = JSON.stringify([snapSheet, sheet]); }); });
-row('snapshot() 整簿序列化', tSnap.toFixed(0) + ' ms，JSON ' + MB(snap.length) + ' MB');
+row('对象表 JSON.stringify（对照，非产品 snapshot()）', tSnap.toFixed(0) + ' ms，JSON ' + MB(snap.length) + ' MB');
 
 /* ---- 3. 整簿还原（低频路径）---- */
 let back = null;
 const tRestore = median(SAMPLES, function () { return timeIt(function () { back = JSON.parse(snap); }); });
-row('restore() 整簿还原（低频路径）', tRestore.toFixed(0) + ' ms');
+row('JSON.parse 快照（还原第一步，对照）', tRestore.toFixed(0) + ' ms');
 if (!back || !back[1]) throw new Error('还原失败');
 
 /* ---- 4. 全量显式重算（真实引擎，S3 拓扑一遍）----
@@ -308,7 +320,29 @@ if (sameSnap !== true) {
   console.log('  ⚠ 流式快照与旧实现在 30 万行数据上不一致！');
   process.exitCode = 1;
 }
-cells = null; inVm('globalThis.__benchSheets = null;'); gc();
+/* 真实 restore()（S6.2）：解析产品快照 JSON → 预扫容量 → putBulk 直写列块。
+   它会替换 vm 里的 sheets，因此必须在快照等价性校验之后完成。 */
+const __restoreSnap = inVm('snapshotJSON(__benchSheets, 0)');
+ctx.__restoreSnap = __restoreSnap;
+/* parse 与 write 分开计时：完整 restore = parse + write。 */
+const tRestoreParse = median(SAMPLES, function () { return timeIt(function () { ctx.__parsed = JSON.parse(__restoreSnap); }); });
+ctx.__parsedRestore = ctx.__parsed;
+/* 写入项只测「解析之后的写入成本」：restore() 内部会 JSON.parse，这里传一个已解析的
+   对象会被再次 stringify，反而把序列化成本混进读数。因此单独测写入段：
+   预扫键 + putBulk 直写列块。 */
+const RESTORE_WRITE_SRC = [
+  '(function(){var o=__parsedRestore;var arr=[];',
+  'for(var i=0;i<o.sheets.length;i++){',
+  'var raw=o.sheets[i],cs=raw.cells||{};var sh=mkSheet(raw.name);var st=sh._store;var maxRow=-1;',
+  'for(var k in cs){var u=k.indexOf(\"_\");if(u<0)continue;var r=+k.slice(0,u);if(r>maxRow)maxRow=r;}',
+  'st.ensureRows(maxRow+1);',
+  'for(var k in cs){var u=k.indexOf(\"_\");if(u<0)continue;st.putBulk(+k.slice(0,u),+k.slice(u+1),cs[k]);}',
+  'arr.push(sh);}sheets=arr;})()'
+].join('\n');
+const tRestoreWrite = median(SAMPLES, function () { return timeIt(function () { inVm(RESTORE_WRITE_SRC); }); });
+row('restore() JSON.parse（V8，参照）', tRestoreParse.toFixed(0) + ' ms');
+row('restore() 写入列块（S6.2 优化项）', tRestoreWrite.toFixed(0) + ' ms');
+gc();
 
 /* ---- 输出 ---- */
 console.log('指标'.padEnd(30) + '实测'.padEnd(10) + '目标');
@@ -323,6 +357,8 @@ const flat = (label, value, key) => {
 flat('对象表堆占用', out[0][1], 'store.heapMB');
 flat('snapshot() 整簿序列化', out[1][1], 'undo.snapshotMs');
 flat('restore() 整簿还原（低频路径）', out[2][1], null);
+flat('restore() JSON.parse（V8，参照）', out[28][1], null);
+flat('restore() 写入列块（S6.2 优化项）', out[29][1], 'undo.restoreWriteMs');
 flat('recalcAll() 全量重算（S3 依赖递归一遍）', out[3][1], 'calc.recalcMs');
 flat('单格编辑（增量重算闭包）', out[4][1], 'calc.edit1Ms');
 flat('1 万格闭包重算', out[5][1], 'calc.closure10kMs');
@@ -365,12 +401,13 @@ const result = {
     tolerance: TOLERANCE, minDelta: MIN_DELTA
   },
   store: { heapMB: parseFloat(out[0][1]) },
-  undo: { snapshotMs: tSnap, snapshotMB: parseFloat(MB(snap.length)), restoreMs: tRestore, stack60MB: parseFloat(MB(snap.length * 60)) },
+
   undoDiff: {
     baseMs: tBaseMs, opMs: tOpMs, settleMs: tSetMs, applyMs: tApplyMs,
     layerBytes1: L1, layerBytes100: L100, layerBytes1000: L1000,
     stack60OneCellMB: parseFloat(MB(L1 * 60)), stack60KCellMB: parseFloat(MB(L1000 * 60)),
   },
+  undo: { snapshotMs: tSnap, snapshotMB: parseFloat(MB(snap.length)), restoreMs: tRestore, restoreParseMs: tRestoreParse, restoreWriteMs: tRestoreWrite, stack60MB: parseFloat(MB(snap.length * 60)) },
   calc: { recalcMs: tRecalc, edit1Ms: tEdit, closure10kMs: t5ms },
   viewport: { layoutMs: tLay, visRowsLinearMs: tLin, visRowsBinaryMs: tBinary },
   sort: { oldPipelineMs: tS1, productMs: tS2, product50kMs: tS3, productNumericMs: tS4 },

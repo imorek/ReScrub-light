@@ -151,6 +151,14 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 
 ## 附：S5 回归门禁（基线 + 劣化检出）
 
+30 万行基准从「只采集」升级为「3 轮中位数 + 基线锚定 + 劣化即失败」，详见 `docs/bench-baseline.md`，双树互证见 `docs/cross-review-s5-stability.md`：
+
+- `test/bench.js` 支持 `--save` / `--baseline` / `--samples`，容差与绝对增量门槛可经 CLI 或环境变量调整；
+- `test/bench-baseline.json` 是本机（Node 20 / Intel i7）基线，跨机型必须 `bash test/rebuild-bench-baseline.sh` 重建；
+- `test/bench-baseline.assert.js` 13 条机制自检进入 `--quick`；`test/verify-bench-stability.js` 提供连续稳定性证据，不进 CI。
+
+## 附：S5 回归门禁（基线 + 劣化检出）
+
 30 万行基准从「只采集」升级为「3 轮中位数 + 基线锚定 + 劣化即失败」，详见 `docs/bench-baseline.md`：
 
 - `test/bench.js` 支持 `--save` / `--baseline` / `--samples`，容差与绝对增量门槛可经 CLI 或环境变量调整；

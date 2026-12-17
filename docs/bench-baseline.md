@@ -109,6 +109,9 @@ node --expose-gc --max-old-space-size=3000 test/bench.js --baseline "$BENCH_BASE
 | `sort.product50kMs` 排序管线：产品 @ 5 万键 | 58.823 ms |
 | `sort.productNumericMs` 排序管线：产品 @ 30 万数值键 | 184 ms |
 | `storeTyped.buildMs` 列式存储构建（120 万格） | 1492 ms |
+| `snapshotV2.writeMs` 快照 v2 写出（紧凑格式） | 673 ms | ≤1200 ✓ |
+| `snapshotV2.parseMs` 快照 v2 JSON.parse（V8，参照） | 227 ms | ≤700 ✓ |
+| `snapshotV2.jsonMB` 快照 v2 体积 | 12.7 MB | （v1 约 61 MB） |
 | `snapshotStream.streamMs` 流式快照 | 924 ms |
 | `snapshotStream.legacyMs` 旧 toPlain 物化快照 | 3938 ms |
 
@@ -142,7 +145,7 @@ node --expose-gc --max-old-space-size=3000 test/bench.js --baseline "$BENCH_BASE
   也被拦住（用人工构造的差异而非自然波动，避免中位数采样后波动恰好为 0 造成漏检）。
 - E1：基线与运行规模不同时给出提示。
 
-真机全量验证：30 万行 `--baseline test/bench-baseline.json` → **判定 21 项、忽略 20 项、
+真机全量验证：30 万行 `--baseline test/bench-baseline.json` → **判定 23 项、忽略 21 项、
 基准对比 PASS**；自检 13/13。
 
 ## 九、已知限制

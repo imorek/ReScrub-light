@@ -63,6 +63,8 @@ const BUDGET = {
   /* S6.2：restore() 拆成 JSON.parse（V8 决定，不可控）与写入列块（本次优化对象）。
      写入项目标取旧实现（putObj + compact）实测的约 65%，留出优化余量又不过松。 */
   'undo.restoreWriteMs': 1900,
+  'snapshotV2.parseMs': 700,          /* S6.3：紧凑格式 v2 的 JSON.parse（v1 约 1900 ms） */
+  'snapshotV2.writeMs': 1200,          /* S6.3：紧凑格式 v2 的写出（v1 约 1100 ms） */
 };
 
 const MB = n => (n / 1048576).toFixed(1);
@@ -105,7 +107,7 @@ const ctx = vm.createContext({
   RSLog: { error() {}, warn() {}, log() {} }
 });
 const ROOT = path.resolve(__dirname, '..');
-for (const f of ['model.js', 'formula.js', 'history.js']) {
+for (const f of ['model.js', 'formula.js', 'history.js', 'snapshot-v2.js']) {
   let source = fs.readFileSync(path.join(ROOT, 'js', f), 'utf8');
   /* 模型默认 MAXR=500，而基准要模拟 ROWS 行。若不改这里，=A501… 全是 #REF!，
      测到的只是预检拒绝速度而非正常公式吞吐；F2.2 的按需引用校验会因此被误判。 */
@@ -342,6 +344,11 @@ const RESTORE_WRITE_SRC = [
 const tRestoreWrite = median(SAMPLES, function () { return timeIt(function () { inVm(RESTORE_WRITE_SRC); }); });
 row('restore() JSON.parse（V8，参照）', tRestoreParse.toFixed(0) + ' ms');
 row('restore() 写入列块（S6.2 优化项）', tRestoreWrite.toFixed(0) + ' ms');
+/* S6.3 紧凑快照 v2：同一批数据的体积 / 写出 / 解析 */
+const tSnapV2Write = median(SAMPLES, function () { return timeIt(function () { ctx.__snapV2 = inVm('snapshotCompact()'); }); });
+row('快照 v2 写出（紧凑格式）', tSnapV2Write.toFixed(0) + ' ms，JSON ' + (ctx.__snapV2.length / 1048576).toFixed(1) + ' MB');
+const tSnapV2Parse = median(SAMPLES, function () { return timeIt(function () { ctx.__parsedV2 = JSON.parse(ctx.__snapV2); }); });
+row('快照 v2 JSON.parse（V8，参照）', tSnapV2Parse.toFixed(0) + ' ms');
 gc();
 
 /* ---- 输出 ---- */
@@ -359,6 +366,8 @@ flat('snapshot() 整簿序列化', out[1][1], 'undo.snapshotMs');
 flat('restore() 整簿还原（低频路径）', out[2][1], null);
 flat('restore() JSON.parse（V8，参照）', out[28][1], null);
 flat('restore() 写入列块（S6.2 优化项）', out[29][1], 'undo.restoreWriteMs');
+flat('快照 v2 写出（紧凑格式）', out[30][1], 'snapshotV2.writeMs');
+flat('快照 v2 JSON.parse（V8，参照）', out[31][1], 'snapshotV2.parseMs');
 flat('recalcAll() 全量重算（S3 依赖递归一遍）', out[3][1], 'calc.recalcMs');
 flat('单格编辑（增量重算闭包）', out[4][1], 'calc.edit1Ms');
 flat('1 万格闭包重算', out[5][1], 'calc.closure10kMs');
@@ -417,6 +426,7 @@ const result = {
     abMB: (ms1.ab - ms0.ab) / 1048576,
     rssMB: (ms1.rss - ms0.rss) / 1048576
   },
+  snapshotV2: { writeMs: tSnapV2Write, parseMs: tSnapV2Parse, jsonMB: ctx.__snapV2.length / 1048576 },
   snapshotStream: {
     streamMs: tSnapNew, legacyMs: tSnapOld, jsonMB: parseFloat(MB(snapLen)),
     allocStreamMB: peakNew, allocLegacyMB: peakOld

@@ -36,24 +36,50 @@ function snapshot() {
   return snapshotJSON(sheets, curSheet);
 }
 /* 整簿字符串恢复（外部低频调用）。注意：恢复后差分基线作废，下一次 pushUndo 会自动重建。 */
+/* 紧凑快照（v2）：列式值 + 稀疏字段覆盖层。体积约为 v1 的 1/5，JSON.parse 也快一个量级。
+   仅供内部显式使用；对外的 snapshot() 仍是 v1 字符串契约（流程包 / 记录器依赖它）。 */
+function snapshotCompact() {
+  return snapshotCompactJSON(sheets, curSheet);
+}
+/* 整簿字符串恢复（外部低频调用）。接受 v1（默认）与 v2（紧凑）两种格式：
+   · v2 由 {v:2,…} 标识，cells 为「每列值数组 + 稀疏字段覆盖层」；
+   · v1 保持原路径不变，老快照照常可恢复。
+   恢复后差分基线作废，下一次 pushUndo 会自动重建。 */
 function restore(str) {
   const o = JSON.parse(str), arr = [];
   if (typeof blockOverflowSetSnapshotState === 'function') blockOverflowSetSnapshotState(0, false);
+  const compact = o && o.v === 2 && Array.isArray(o.sheets);
   /* S6.2：大容量快照在全新页面恢复时 MAXR 仍是默认 500。这里分两阶段：
-     ① 只扫键名求各表最高行（不建任何单元格对象，120 万键约几十毫秒）；
+     ① 只扫键名/列数组求各表最高行（不建任何单元格对象）；
      ② 一次性扩容后用 putBulk 直写列块，不建 live、也不需要随后的 compact()。
      早期草稿按行 ensureRow，逐行扩容会把已建列块反复重建，30 万行时是 O(n²)；
      同时全局 MAXR 未同步，会出现「存储有 2 万行、网格只画 500 行」的不一致。 */
   let needRows = MAXR;
   const sheetRows = [];
   for (let i = 0; i < o.sheets.length; i++) {
-    const cs = o.sheets[i].cells || {};
     let maxRow = -1;
-    for (const k in cs) {
-      const u = k.indexOf('_');
-      if (u < 0) continue;
-      const r = +k.slice(0, u);
-      if (Number.isInteger(r) && r > maxRow) maxRow = r;
+    if (compact) {
+      const cols = o.sheets[i].cols || [];
+      for (let c = 0; c < cols.length; c++) {
+        const col = cols[c] || [];
+        for (let r = 0; r < col.length; r++) if (col[r] !== '' && r > maxRow) maxRow = r;
+      }
+      const ex = o.sheets[i].extras || {};
+      for (const key in ex) {
+        const list = ex[key] || [];
+        for (let i2 = 0; i2 < list.length; i2++) {
+          const e = list[i2];
+          if (e && e.length >= 2 && e[1] > maxRow) maxRow = e[1];
+        }
+      }
+    } else {
+      const cs = o.sheets[i].cells || {};
+      for (const k in cs) {
+        const u = k.indexOf('_');
+        if (u < 0) continue;
+        const r = +k.slice(0, u);
+        if (Number.isInteger(r) && r > maxRow) maxRow = r;
+      }
     }
     sheetRows.push(maxRow + 1);
     if (maxRow + 1 > needRows) needRows = maxRow + 1;
@@ -62,17 +88,56 @@ function restore(str) {
   /* 容量只增不减：全局与各表 store 一起抬到同一行数，视口与存储保持一致。 */
   if (needRows > MAXR) setGridRows(needRows);
   for (let i = 0; i < o.sheets.length; i++) {
-    const raw = o.sheets[i], cs = raw.cells || {};
+    const raw = o.sheets[i];
     const sh = mkSheet(raw.name);
-    for (const k in raw) if (k !== 'cells' && k.charAt(0) !== '_') sh[k] = raw[k];
+    for (const k in raw) if (k !== 'cells' && k !== 'cols' && k !== 'colIndex' && k !== 'extras' && k.charAt(0) !== '_') sh[k] = raw[k];
     const st = sh._store;
     st.ensureRows(sheetRows[i]);
-    for (const k in cs) {
-      const u = k.indexOf('_');
-      if (u < 0) continue;
-      const r = +k.slice(0, u), c = +k.slice(u + 1);
-      if (!(r >= 0) || !(c >= 0) || c >= MAXC) continue;
-      st.putBulk(r, c, cs[k]);
+    if (compact) {
+      const cols = raw.cols || [];
+      const colIndex = raw.colIndex || [];
+      for (let ci = 0; ci < cols.length; ci++) {
+        const c = colIndex[ci] != null ? colIndex[ci] : ci, col = cols[ci] || [];
+        for (let r = 0; r < col.length; r++) {
+          if (col[r] !== '' && r < st.maxr && c < st.maxc) st.putBulk(r, c, { v: col[r] });
+        }
+      }
+      /* 稀疏字段覆盖层：条目为 [列, 行, 值]，按字段逐条合并进已写入的值。 */
+      const ex = raw.extras || {};
+      for (const key in ex) {
+        if (key === 'empty') {
+          /* 「存在但全空」的格：列数组里的 "" 无法表达存在性，单独登记 */
+          const list = ex[key] || [];
+          for (let i2 = 0; i2 < list.length; i2++) {
+            const e = list[i2];
+            if (!e || e.length < 2) continue;
+            const c = e[0], r = e[1];
+            if (!(r >= 0) || r >= st.maxr || !(c >= 0) || c >= st.maxc) continue;
+            if (!st.readStruct(r, c)) st.putBulk(r, c, { v: '', f: '', s: null, cmt: '', err: null, link: '' });
+          }
+          continue;
+        }
+        const list = ex[key] || [];
+        for (let i2 = 0; i2 < list.length; i2++) {
+          const e = list[i2];
+          if (!e || e.length < 3) continue;
+          const c = e[0], r = e[1], val = e[2];
+          if (!(r >= 0) || r >= st.maxr || !(c >= 0) || c >= st.maxc) continue;
+          const cur = st.readStruct(r, c);
+          const cell = cur || { v: '', f: '', s: null, cmt: '', err: null, link: '' };
+          cell[key] = val;
+          st.putBulk(r, c, cell);
+        }
+      }
+    } else {
+      const cs = raw.cells || {};
+      for (const k in cs) {
+        const u = k.indexOf('_');
+        if (u < 0) continue;
+        const r = +k.slice(0, u), c = +k.slice(u + 1);
+        if (!(r >= 0) || !(c >= 0) || c >= MAXC) continue;
+        st.putBulk(r, c, cs[k]);
+      }
     }
     arr.push(sh);
   }

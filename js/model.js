@@ -71,6 +71,7 @@ function StoreBlock(n) {
   this.vstr = new Int32Array(n);        /* tag=2 的字符串表下标，-1 无 */
   for (let i = 0; i < n; i++) this.vstr[i] = -1;
   this.f = null; this.s = null; this.cmt = null; this.err = null; this.link = null;  /* 惰性分配 */
+  this.empty = null;            /* 「存在但全空」标记（批量直写路径用，惰性分配） */
   this.winW = null; this.winD = null;   /* 求值窗口状态，Uint32Array，惰性；不进快照 */
 }
 /* 块内某位是否承载数据（值 / 公式 / 样式 / 批注 / 错误 / 链接 任一非空） */
@@ -78,7 +79,9 @@ function blkOcc(b, i) {
   return b.tag[i] !== 0 ||
     (b.f !== null && b.f[i] >= 0) || (b.s !== null && b.s[i] > 0) ||
     (b.cmt !== null && b.cmt[i] >= 0) || (b.err !== null && b.err[i] >= 0) ||
-    (b.link !== null && b.link[i] >= 0);
+    (b.link !== null && b.link[i] >= 0) ||
+    /* 「存在但各字段全空」的格：putObj 经 live 保留存在性，putBulk 直写列块时用 empty 位记录 */
+    (b.empty !== null && b.empty[i] === 1);
 }
 function SheetStore(maxr, maxc) {
   this.maxr = maxr; this.maxc = maxc;
@@ -129,6 +132,7 @@ function blkResize(blk, want) {
   if (blk.cmt) { nb.cmt = new Int32Array(want).fill(-1); nb.cmt.set(blk.cmt.subarray(0, n)); }
   if (blk.err) { nb.err = new Int32Array(want).fill(-1); nb.err.set(blk.err.subarray(0, n)); }
   if (blk.link) { nb.link = new Int32Array(want).fill(-1); nb.link.set(blk.link.subarray(0, n)); }
+  if (blk.empty) { nb.empty = new Uint8Array(want); nb.empty.set(blk.empty.subarray(0, n)); }
   if (blk.winW) { nb.winW = new Uint32Array(want); nb.winW.set(blk.winW.subarray(0, n)); }
   if (blk.winD) { nb.winD = new Uint32Array(want); nb.winD.set(blk.winD.subarray(0, n)); }
   return nb;
@@ -173,6 +177,13 @@ SheetStore.prototype.putBulk = function (r, c, o) {
   else if (blk.err) blk.err[i] = -1;
   if (o.link) { if (!blk.link) blk.link = new Int32Array(blk.n).fill(-1); blk.link[i] = this.addStr(o.link); }
   else if (blk.link) blk.link[i] = -1;
+  /* 全空但「存在」的格仍要占位：否则快照里这一格会消失（与 putObj 经 live 保留存在性不一致） */
+  const isEmpty = blk.tag[i] === 0 &&
+    !(blk.f !== null && blk.f[i] >= 0) && !(blk.s !== null && blk.s[i] > 0) &&
+    !(blk.cmt !== null && blk.cmt[i] >= 0) && !(blk.err !== null && blk.err[i] >= 0) &&
+    !(blk.link !== null && blk.link[i] >= 0);
+  if (isEmpty) { if (!blk.empty) blk.empty = new Uint8Array(blk.n); blk.empty[i] = 1; }
+  else if (blk.empty) blk.empty[i] = 0;
   blk.rev++;
 };
 /* 一次性把行容量抬到 need（只增不减）。restore() 用它替代逐行 ensureRow：
@@ -243,6 +254,7 @@ SheetStore.prototype.remove = function (idx) {
   blk.tag[i] = 0; blk.num[i] = 0; blk.vstr[i] = -1;
   if (blk.f) blk.f[i] = -1; if (blk.s) blk.s[i] = 0;
   if (blk.cmt) blk.cmt[i] = -1; if (blk.err) blk.err[i] = -1; if (blk.link) blk.link[i] = -1;
+  if (blk.empty) blk.empty[i] = 0;
   if (blk.winW) { blk.winW[i] = 0; blk.winD[i] = 0; }   /* 窗口状态一并清掉，避免删格后残留 */
 };
 SheetStore.prototype.removeRC = function (r, c) { this.remove(r * this.maxc + c); };

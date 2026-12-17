@@ -37,6 +37,7 @@
 | `recorder-truncate.assert.js` | 记录面板删除步骤截断与误删撤回 32 条 | jsdom |
 | `singlefile-sync.assert.js` | 单文件版与工程版逐段一致（未构建时跳过） | 无 |
 | `fileio.bench.js` | 5000×10 xlsx 解析耗时/内存基准 | 无 |
+| `snapshot-v2.assert.js` | 紧凑快照 v2：往返等价、稀疏字段、体积与解析成本 12 条 | 无 |
 | `restore-bulk.assert.js` | restore() 批量直写：取值等价、容量同步、快照往返与复杂度 11 条 | 无 |
 | `bench-baseline.assert.js` | S5 基线门禁机制自检（13 条，小规模，可进 --quick） | 无 |
 | `verify-bench-stability.js` | 30 万行基准连续 N 次判定，汇总最小/最大/比值 | 无 |
@@ -99,6 +100,7 @@ node test/bench.js --save test/bench-baseline.json   # 重建基线
 node test/bench.js --baseline test/bench-baseline.json # 与基线对比，劣化即失败
 node test/bench-baseline.assert.js         # 13 条基线门禁机制自检
 node test/restore-bulk.assert.js            # 11 条 restore 批量直写断言
+node test/snapshot-v2.assert.js            # 12 条紧凑快照 v2 断言
 bash test/rebuild-bench-baseline.sh        # 换机后重建基线
 node test/verify-bench-stability.js --runs 3 # 连续 3 次稳定性验证
 node test/bench.js --save baseline.json   # 建基线

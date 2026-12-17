@@ -162,7 +162,10 @@ function saveWorkbookIDB() {
   const ready = typeof blockOverflowLoadAll === 'function' ? blockOverflowLoadAll() : Promise.resolve();
   return ready.then(function () {
     const token = blockOverflowCaptureSnapshot();
-    const json = snapshot(), at = Date.now(), snapshotId = blockOverflowNewSnapshotId();
+    /* S6.3：内部持久化改用紧凑格式 v2（体积约 1/5、JSON.parse 快一个量级），
+       读取端 restore() 同时接受 v1 / v2，因此旧版留下的 v1 快照照常可恢复。 */
+    const json = (typeof snapshotCompact === 'function' ? snapshotCompact() : snapshot()),
+      at = Date.now(), snapshotId = blockOverflowNewSnapshotId();
     return beOpenSnapshotDB().then(function (db) {
       return new Promise(function (resolve, reject) {
         const tx = db.transaction(BE_SNAPSHOT_STORE, 'readwrite'), store = tx.objectStore(BE_SNAPSHOT_STORE);

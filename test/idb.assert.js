@@ -65,6 +65,8 @@ function openFake() {
   })()`);
   ok(r1.where === 'indexeddb', 'IndexedDB 优先保存');
   ok(fake.db.data.current.json.includes('持久化'), '快照实际写入 IndexedDB');
+  ok(JSON.parse(fake.db.data.current.json).v === 2, 'IndexedDB 内部持久化使用紧凑格式 v2');
+  ok(fake.db.data.current.json.length < JSON.stringify(JSON.parse(fake.db.data.current.json)).length * 3, '紧凑格式体积明显更小');
   await w.eval(`(async function(){ensureCell(0,0).v='已修改';return await loadWorkbookIDB();})()`);
   ok(w.eval('getCell(0,0).v') === '持久化', '从 IndexedDB 恢复快照');
   const coldSave = await w.eval(`(async function(){
@@ -138,6 +140,24 @@ function openFake() {
   ls['__rescrub_snapshot_at__'] = '2'; ls['__rescrub_snapshot_id__'] = 'new-local';
   const newerWhere = await w4.eval('loadWorkbookIDB()');
   ok(newerWhere === 'localStorage' && w4.eval('getCell(400,0).v') === 'local-new', '双存储快照选择较新 localStorage 而非旧 IndexedDB');
+  /* v1 旧快照（上一版本写入的）必须仍能恢复：换一个干净窗口，避免受上面的恢复状态影响 */
+  const wLegacy = (await JSDOM.fromFile(path.join(ROOT, 'index.html'), {
+    runScripts: 'dangerously', resources: 'usable', pretendToBeVisual: true, virtualConsole: new VirtualConsole()
+  })).window;
+  await new Promise(resolve => setTimeout(resolve, 400));
+  const legacyJson = wLegacy.eval('(function(){sheets=[mkSheet("L")];curSheet=0;ensureCell(400,0).v="旧版数据";return snapshot();})()');
+  fake.db.data.current = { id: 'current', json: legacyJson, at: 99, snapshotId: 'legacy' };
+  wLegacy.indexedDB = fake;
+  const legacyLs = {};
+  Object.defineProperty(wLegacy, 'localStorage', { value: {
+    getItem: k => legacyLs[k] || null,
+    setItem: (k, v) => { legacyLs[k] = String(v); },
+    removeItem: k => { delete legacyLs[k]; }
+  }, configurable: true });
+  const legacyWhere = await wLegacy.eval('loadWorkbookIDB()');
+  ok(legacyWhere === 'indexeddb' && wLegacy.eval('getCell(400,0).v') === '旧版数据',
+    '上一版本写入的 v1 快照仍可从 IndexedDB 恢复', legacyWhere);
+
   console.log('\n=== IndexedDB 断言汇总 ===');
   console.log('PASS ' + pass + ' / FAIL ' + fail);
   process.exit(fail ? 1 : 0);

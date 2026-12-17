@@ -75,7 +75,7 @@ ReScrub-light/
 │   ├── security.assert.js         安全断言（转义 / 口令不进快照与分享码）
 │   ├── guard.assert.js            加载期防护断言（缺文件必须可见报错）
 │   ├── server.assert.py           可选后端接口断言（版本 / 跨站拦截 / 413 上限）
-│   └── bench.js                   30 万行性能基准（node --expose-gc test/bench.js）
+│   └── bench.js                   30 万行性能基准（3 轮中位数，可 --save/--baseline 判劣化）
 └── LICENSE                        本项目许可（MIT；第三方库许可见 vendors/README.md）
 ```
 
@@ -585,7 +585,7 @@ fmt:{ col, bg, bd }, priority }`，存放在工作表的 `conds` 数组，随撤
 bash test/ci.sh
 ```
 
-门禁共七步，任一失败即整体失败：
+门禁共九步，任一失败即整体失败（每一步都管道到 tail，脚本开头设了 set -o pipefail，测试失败不会被掩盖）：
 
 | 步骤 | 脚本 | 查什么 |
 |---|---|---|
@@ -596,6 +596,8 @@ bash test/ci.sh
 | 5 | `test/guard.assert.js` | 加载期防护：正常时 `__rsReady === true`，缺文件时必须出现可见错误卡片 |
 | 6 | `python3 -m py_compile server/server.py` | 可选后端语法 |
 | 7 | `test/server.assert.py` | 可选后端接口：版本、`Origin` 跨站拦截、请求体 > 16 MB 返 413 |
+| 8 | `test/bench-baseline.assert.js` | S5 基线门禁机制自检（13 条，小规模） |
+| 9 | `test/bench.js --baseline test/bench-baseline.json` | 30 万行基准 3 轮中位数与基线对比，劣化即失败（阈值可调） |
 
 冒烟与断言脚本用 jsdom **真机加载页面**（不是静态扫描），所以能挡住「某个 js 丢失 /
 加载顺序被打乱 / 初始化阶段抛错」这类会让界面白屏的阻断级问题。依赖安装见下。
@@ -605,11 +607,15 @@ bash test/ci.sh
 cd test && npm i jsdom
 ```
 
-规模基准单独跑（耗时较长，不进门禁）：
+规模基准是第 9 步（耗时约 2～3 分钟，进门禁但可用 BENCH_SKIP_BASELINE=1 跳过判定）：
 
 ```bash
-node --expose-gc test/bench.js
+node --expose-gc --max-old-space-size=3000 test/bench.js --baseline test/bench-baseline.json
+bash test/rebuild-bench-baseline.sh        # 换机 / 换 Node 大版本后重建基线
+node test/verify-bench-stability.js --runs 3 # 连续稳定性证据（不进 CI）
 ```
+
+基线随机器锚定：`meta` 记录 platform / cpu / node / 采样轮数，跨机型复用前先核对。劣化判定口径是「比值超 35% 且绝对增量 ≥2 ms」，内存与字节量只记录不判定；阈值可用 `BENCH_TOLERANCE` / `BENCH_MIN_DELTA` 调整。
 
 基准数字与后续优化路线见 `docs/optimization-plan.md`。
 

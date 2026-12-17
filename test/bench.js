@@ -13,6 +13,14 @@
  *   node --expose-gc test/bench.js             堆占用更精确
  *   node test/bench.js --save baseline.json   保存基线
  *   node test/bench.js --baseline b.json      与基线对比，劣化超阈值即 FAIL（退出 1）
+ *   node test/bench.js --samples 5            调采样轮数（默认 3）
+ *
+ * 采样口径
+ *   每个「时间」指标跑 SAMPLES 轮取中位数（默认 3 轮，--samples 可调）。单次采样在共享
+ *   机器上摆动可达 ±45%，正好落进 35% 容差里，会把正常抖动误判成劣化；3 轮中位数能压掉
+ *   单次 GC 尖峰，也让基线与 CI 判定用同一口径。内存 / 字节类指标仍单次采集（它们只记录、
+ *   不参与判定）。测量体统一预编译成 vm 内函数后循环调用，避免把 runInContext 的编译开销
+ *   混进读数——否则第 1 轮慢、后几轮命中编译缓存变快，中位数会系统性偏低。
  *
  * 关于「为什么必须走真实实现」
  *   早期版本把重算写成了内联的 value*2 循环（测出 358ms/轮），而真实调用
@@ -25,6 +33,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const os = require('os');
 
 const arg = (name, def) => {
   const i = process.argv.indexOf('--' + name);
@@ -35,8 +44,13 @@ const COLS = parseInt(process.env.BENCH_COLS || '4', 10);
 const FML = Math.min(parseInt(process.env.BENCH_FORMULAS || '300000', 10), ROWS);
 const SAVE = arg('save', '');
 const BASE = arg('baseline', '');
-const TOLERANCE = parseFloat(arg('tolerance', '1.35'));   /* 允许 35% 波动 */
-const MIN_DELTA = 2;                                      /* 绝对增量门槛（ms），防亚毫秒误报 */
+/* 容差与绝对增量门槛都可由 CLI 或环境变量覆盖，便于 CI 按机型放宽 / 收紧，
+   也就实现了「门禁阈值可调、可回滚」：
+     node test/bench.js --baseline test/bench-baseline.json --tolerance 1.5
+     BENCH_TOLERANCE=1.5 BENCH_MIN_DELTA=5 node test/bench.js --baseline test/bench-baseline.json
+   放宽即放行一次误报（回滚），收紧即更高门槛。 */
+const TOLERANCE = parseFloat(process.env.BENCH_TOLERANCE || arg('tolerance', '1.35'));   /* 允许 35% 波动 */
+const MIN_DELTA = parseFloat(process.env.BENCH_MIN_DELTA || arg('min-delta', '2'));      /* 绝对增量门槛（ms），防亚毫秒误报 */
 
 /* 目标值：见 docs/optimization-plan.md 第 8 节、docs/scale-s1-plan.md 第 3.4 / 6 节
    与 docs/scale-s3-plan.md 第 5 节 */
@@ -55,8 +69,21 @@ function heapMB() { return process.memoryUsage().heapUsed / 1048576; }
 function memSnapshot() { const m = process.memoryUsage(); return { heap: m.heapUsed, ab: m.arrayBuffers || 0, rss: m.rss }; }
 function gc() { if (global.gc) { global.gc(); global.gc(); } }
 function now() { return Number(process.hrtime.bigint()) / 1e6; }
-/* 多次采样取最小值：GC 只会让某次变慢、不会让某次变快，最小值最接近真实成本 */
-function bestOf(n, fn) { let best = Infinity; for (let i = 0; i < n; i++) { gc(); const t = now(); fn(); const d = now() - t; if (d < best) best = d; } return best; }
+/* 采样轮数：每个时间指标跑 SAMPLES 轮取中位数。3 轮即可压掉单次 GC 尖峰，又不至于把门禁
+   拖太久；需要更稳时可 --samples 5（耗时随轮数线性增长）。 */
+const SAMPLES = Math.max(1, parseInt(process.env.BENCH_SAMPLES || arg('samples', '3'), 10));
+/* 中位数采样：每轮先 gc 再调 fn，fn 返回该轮耗时（内部用 timeIt 包测量体）。
+   为何是中位数而非最小值：基线与 CI 判定必须同口径，中位数对单次尖峰有抵抗力，又不像
+   最小值那样系统性低估——最小值把每轮里偏快的那次当作真值，基线偏低、反而更容易误报。 */
+function median(n, fn) {
+  const a = [];
+  for (let i = 0; i < n; i++) { gc(); a.push(fn()); }
+  a.sort((x, y) => x - y);
+  return a[(a.length - 1) >> 1];
+}
+function timeIt(fn) { const t = now(); fn(); return now() - t; }
+/* 把测量体一次编译成 vm 内函数，循环调用时不再付 runInContext 的编译开销 */
+const vmFn = src => inVm('(' + src + ')');
 const out = [];
 const row = (label, value) => out.push([label, value]);
 
@@ -78,6 +105,7 @@ const inVm = src => vm.runInContext(src, ctx, { filename: 'bench.js(vm)' });
 console.log('=== ReScrub-light 大数据量基准（复刻现行数据模型，重算/视口/撤销走真实实现）===');
 console.log('规模：' + ROWS.toLocaleString() + ' 行 × ' + COLS + ' 列 = ' + (ROWS * COLS).toLocaleString() +
             ' 个单元格，其中 ' + FML.toLocaleString() + ' 个公式格');
+console.log('采样：每个时间指标 ' + SAMPLES + ' 轮取中位数（--samples 可调；单次采样在共享机器上摆动可达 ±45%）');
 console.log('（如需精确堆占用，用 node --expose-gc test/bench.js 运行）\n');
 
 /* ---- 1. 对象表存储 ---- */
@@ -94,13 +122,13 @@ row('对象表堆占用', (h1 - h0).toFixed(1) + ' MB（构建用时 ' + tBuild.
 /* ---- 2. 整簿快照（低频路径：填充回退 / 流程起点 / 记录器 pre）---- */
 const sheet = { name: 'Sheet1', cells: cells, cw: {}, rh: {}, merges: [] };
 const snapSheet = { name: 'Sheet1', cells: {}, cw: {}, rh: {}, merges: [] };
-gc(); const t1 = now();
-const snap = JSON.stringify([snapSheet, sheet]);
-const tSnap = now() - t1;
+let snap = '';
+const tSnap = median(SAMPLES, function () { return timeIt(function () { snap = JSON.stringify([snapSheet, sheet]); }); });
 row('snapshot() 整簿序列化', tSnap.toFixed(0) + ' ms，JSON ' + MB(snap.length) + ' MB');
 
 /* ---- 3. 整簿还原（低频路径）---- */
-const t2 = now(); const back = JSON.parse(snap); const tRestore = now() - t2;
+let back = null;
+const tRestore = median(SAMPLES, function () { return timeIt(function () { back = JSON.parse(snap); }); });
 row('restore() 整簿还原（低频路径）', tRestore.toFixed(0) + ' ms');
 if (!back || !back[1]) throw new Error('还原失败');
 
@@ -108,42 +136,49 @@ if (!back || !back[1]) throw new Error('还原失败');
    S3 后 recalcAll() 已从「固定 4 轮全表扫」改为「重建依赖图 + 拓扑一遍」，
    这里测的就是产品实际跑的这条路径。 */
 inVm('sheets = [mkSheet("Sheet1")]; curSheet = 0;');
-/* 只把公式格灌进引擎（灌 120 万个单元格太慢，而重算只碰公式格） */
-inVm('(function(){var c=CS().cells;for(var r=0;r<' + FML + ';r++){c[r+"_0"]={v:r,f:"",s:null,cmt:""};c[r+"_1"]={v:0,f:"=A"+(r+1)+"*2",s:null,cmt:""};}})()');
-const t3 = now();
-inVm('recalcAll()');
-const tRecalc = now() - t3;
+/* 只把公式格灌进引擎（灌 120 万个单元格太慢，而重算只碰公式格）。
+   每轮先重建「工作表 + 公式格 + 依赖图」再计时，保证各轮测的是同一种冷状态。 */
+const seedRecalc = function () {
+  inVm('sheets = [mkSheet("Sheet1")]; curSheet = 0;');
+  inVm('(function(){var c=CS().cells;for(var r=0;r<' + FML + ';r++){c[r+"_0"]={v:r,f:"",s:null,cmt:""};c[r+"_1"]={v:0,f:"=A"+(r+1)+"*2",s:null,cmt:""};}})()');
+};
+const vRecalc = vmFn('function(){ recalcAll(); }');
+seedRecalc();
+const tRecalc = median(SAMPLES, function () { seedRecalc(); return timeIt(vRecalc); });
 row('recalcAll() 全量重算（S3 依赖递归一遍）', tRecalc.toFixed(0) + ' ms（原固定 4 轮约 ' + (tRecalc * 4).toFixed(0) + ' ms 量级）');
 
 /* ---- 5. 单格编辑增量 + 万格闭包 ----
    S3 的编辑路径不再全表重算：setCellInput() 只重算「该格 + 依赖它的闭包」。 */
-const t4 = now();
-inVm('setCellInput(' + Math.floor(FML / 2) + ', 0, "编辑");');
-const tEdit = now() - t4;
+/* 每轮写入不同的值，保证每轮都是「真实改动 + 闭包重算」，而不是「写成同一个值」的空操作 */
+const EDIT_R = Math.floor(FML / 2);
+const vEdit = vmFn('function(){ globalThis.__beEdit = (globalThis.__beEdit || 0) + 1; setCellInput(' + EDIT_R + ', 0, "编辑" + globalThis.__beEdit); }');
+const tEdit = median(SAMPLES, function () { return timeIt(vEdit); });
 row('单格编辑（增量重算闭包）', tEdit.toFixed(2) + ' ms（原实现「编辑 1 格 + 全量重算」约 5400 ms）');
 /* 万格闭包：1 万个公式格同时引用 A1，改 A1 触发 1 万格重算 */
-inVm('sheets = [mkSheet("Sheet1")]; curSheet = 0;');
-inVm('(function(){var c=CS().cells;c["0_0"]={v:1,f:"",s:null,cmt:""};for(var r=1;r<=10000;r++){c[r+"_0"]={v:0,f:"=A1*"+(r+1),s:null,cmt:""};}})()');
-inVm('recalcAll()');
-const t5 = now();
-inVm('setCellInput(0, 0, 2);');
-const t5ms = now() - t5;
+const seedClosure = function () {
+  inVm('sheets = [mkSheet("Sheet1")]; curSheet = 0;');
+  inVm('(function(){var c=CS().cells;c["0_0"]={v:1,f:"",s:null,cmt:""};for(var r=1;r<=10000;r++){c[r+"_0"]={v:0,f:"=A1*"+(r+1),s:null,cmt:""};}})()');
+  inVm('recalcAll()');
+};
+/* 同样每轮换值：A1 从 1000 起递增，每轮都触发完整的 1 万格闭包 */
+const vClosure = vmFn('function(){ globalThis.__beCl = (globalThis.__beCl || 1000) + 1; setCellInput(0, 0, globalThis.__beCl); }');
+seedClosure();
+const t5ms = median(SAMPLES, function () { return timeIt(vClosure); });
 row('1 万格闭包重算', t5ms.toFixed(2) + ' ms');
 
 /* ---- 6. 视口（与重算统一使用放宽后的真实模型）---- */
-const tLayout = now(); inVm('layout()'); const tLay = now() - tLayout;
+const vLayout = vmFn('function(){ layout(); }');
+const tLay = median(SAMPLES, function () { return timeIt(vLayout); });
 row('layout() 建前缀和', tLay.toFixed(1) + ' ms');
 /* 线性对照：复刻原实现「从 0 扫到命中」 */
-const tLinear = now();
-inVm('(function(){var s=CS(),ry=s._ry,st=3000000,h=700,r0=0;' +
+const vLinear = vmFn('function(){var s=CS(),ry=s._ry,st=3000000,h=700,r0=0;' +
      'for(var r=0;r<' + ROWS + ';r++){if(ry[r]+rh(r)>st){r0=r;break;}}' +
-     'var r1=' + ROWS + '-1;for(var r=r0;r<' + ROWS + ';r++){if(ry[r]>st+h){r1=r-1;break;}}})()');
-const tLin = now() - tLinear;
+     'var r1=' + ROWS + '-1;for(var r=r0;r<' + ROWS + ';r++){if(ry[r]>st+h){r1=r-1;break;}} }');
+const tLin = median(SAMPLES, function () { return timeIt(vLinear); });
 row('visRows() 线性扫描全表', tLin.toFixed(1) + ' ms（原实现，随 MAXR 线性增长）');
 /* 二分：直接调用 model.js 的真实函数 idxAtOrAfter（与 render.js / interaction.js 同一实现） */
-const tBin = now();
-inVm('(function(){var s=CS(),ry=s._ry;idxAtOrAfter(ry,3000000,' + ROWS + ');idxAtOrAfter(ry,3000700,' + ROWS + ');})()');
-const tBinary = now() - tBin;
+const vBinary = vmFn('function(){var s=CS(),ry=s._ry;idxAtOrAfter(ry,3000000,' + ROWS + ');idxAtOrAfter(ry,3000700,' + ROWS + '); }');
+const tBinary = median(SAMPLES, function () { return timeIt(vBinary); });
 row('visRows() 二分查找', tBinary.toFixed(2) + ' ms（S1 实现，O(log N)）');
 
 /* ---- 7. 差分撤销（S1 主体）----
@@ -152,20 +187,24 @@ row('visRows() 二分查找', tBinary.toFixed(2) + ' ms（S1 实现，O(log N)�
    与全表大小无关；基线建成一次后按脏键增量维护，不再整表重建。 */
 inVm('sheets = [mkSheet("Sheet1")]; curSheet = 0;');
 inVm('(function(){var c=CS().cells;for(var r=0;r<' + ROWS + ';r++){for(var q=0;q<' + COLS + ';q++){c[r+"_"+q]={v:(q===0?r:("文本"+r+"_"+q)),f:"",s:null,cmt:""};}}})()');
-const tBase = now(); inVm('var _s1base = structOfSheets();'); const tBaseMs = now() - tBase;
+/* structOfSheets() 每次都全量重建，可重复采样；产品里「仅首次」指冷启动只算一次 */
+const vBase = vmFn('function(){ globalThis._s1base = structOfSheets(); }');
+const tBaseMs = median(SAMPLES, function () { return timeIt(vBase); });
 row('structOfSheets() 建基线（仅首次）', tBaseMs.toFixed(0) + ' ms（之后按脏键增量维护）');
-/* 这两项是亚毫秒级，单次采样容易被一次 GC 顶到几百毫秒，取 3 次最小值才反映真实成本 */
-const tOpMs = bestOf(3, function () {
-  inVm('dirtyKeys = new Set(); ensureCell(150000, 0).v = "改";');
-});
+/* 记脏与结算是亚毫秒级，按 SAMPLES 轮取中位数，每轮的写入值都不同：
+   若每轮写成同一个值，opsFromDirty 会判为「无变化」，结算退化成空操作、
+   测出来的就不是真实差分成本了。 */
+const vMarkDirty = vmFn('function(){ dirtyKeys = new Set(); ensureCell(150000, 0).v = "改"; }');
+const tOpMs = median(SAMPLES, function () { return timeIt(vMarkDirty); });
 row('单格编辑（含记脏）', tOpMs.toFixed(3) + ' ms');
-const tSetMs = bestOf(3, function () {
-  inVm('var _byName = {}; for (var _i = 0; _i < sheets.length; _i++) _byName[sheets[_i].name] = sheets[_i].cells;' +
-       'var _s1ops = opsFromDirty(_s1base, dirtyKeys, _byName);');
-});
+const vDirty = vmFn('function(){ globalThis.__beSettle = (globalThis.__beSettle || 0) + 1; dirtyKeys = new Set(); ensureCell(150000, 0).v = "改" + globalThis.__beSettle; }');
+const vSettle = vmFn('function(){ var _byName = {}; for (var _i = 0; _i < sheets.length; _i++) _byName[sheets[_i].name] = sheets[_i].cells;' +
+       'globalThis._s1ops = opsFromDirty(_s1base, dirtyKeys, _byName); }');
+const tSetMs = median(SAMPLES, function () { return timeIt(function () { vDirty(); vSettle(); }); });
 inVm('dirtyKeys = null;');
 row('结算（脏集 → 差分）', tSetMs.toFixed(3) + ' ms（对照：全表比对约 2600 ms）');
-const tApply = now(); inVm('applyCellOps(_s1ops, -1)'); const tApplyMs = now() - tApply;
+const vApply = vmFn('function(){ applyCellOps(_s1ops, -1); }');
+const tApplyMs = median(SAMPLES, function () { return timeIt(vApply); });
 row('applyCellOps() 撤销一次', tApplyMs.toFixed(2) + ' ms（只改差分里的格子）');
 /* 每层栈字节：构造 n 格改动 → 结算 → 取 JSON 长度（基线增量复用，无需每次重建） */
 function layerBytesOf(n) {
@@ -179,11 +218,11 @@ row('单层撤销内存（单格改动）', L1 + ' B/层（整簿快照为 ' + M
 row('60 层栈（每层千格改动）', MB(L1000 * 60) + ' MB（对照整簿 ' + MB(snap.length * 60) + ' MB）');
 
 /* ---- 8. 排序 ----
-   口径说明（S6.1）：排序成本 = 键提取 + 比较。此前这里只跑一次比较、且紧跟 120 万格构建，
-   GC 压力让单次数值偏高；现按本节统一的多次采样取最小值，并把「旧产品管线」与「新产品管线」
-   放在同一份数据上对照（提取 + 比较都算）：
+   口径说明（S6.1）：排序成本 = 键提取 + 比较。一次比较的读数受 GC 影响大，因此这里与其它
+   时间指标一样跑 SAMPLES 轮取中位数，并把「旧产品管线」与「新产品管线」放在同一份数据上
+   对照（提取 + 比较都算）：
      · 旧：asNum（正则）提取 + 比较器内 String(x).localeCompare(String(y))；
-     · 新：sortValOf（Number 快路径 + 字符预检）+ sortValCmp（预编译 Collator，纯数值列不进文本比较）。
+     · 新：sortValOf（Number 快路径 + 字符预检）+ sortValCmp（加载期构造的唯一 Collator，纯数值列不进文本比较）。
    门禁只卡「产品实际工作档位」：默认容量 500 行的全表排序（5 万键）。30 万行合成数据保留为
    压力参考但不设门槛——纯非 ASCII 文本的比对成本由 ICU 决定，比较器写法无法把它压进 100 ms。 */
 gc();
@@ -193,23 +232,35 @@ const oldPipe = src => '(function(){var a=' + src + ';var keys=a.map(function(v)
   'return String(x).localeCompare(String(y));});return keys.length;})()';
 const newPipe = src => '(function(){var a=' + src + ';var keys=a.map(sortValOf);' +
   'keys.sort(function(x,y){return sortValCmp(x,y,false);});return keys.length;})()';
-const tS1 = bestOf(5, () => inVm(oldPipe(mkSort(ROWS))));
+const vOldPipe = vmFn('function(){var a=[];for(var r=0;r<' + ROWS + ';r++)a.push("行"+r);' +
+  'var keys=a.map(function(v){var n=asNum(v);return n!=null?n:String(v);});' +
+  'keys.sort(function(x,y){if(typeof x==="number"&&typeof y==="number")return x-y;' +
+  'return String(x).localeCompare(String(y));});return keys.length;}');
+const vNewPipe30 = vmFn('function(){var a=[];for(var r=0;r<' + ROWS + ';r++)a.push("行"+r);' +
+  'var keys=a.map(sortValOf);keys.sort(function(x,y){return sortValCmp(x,y,false);});return keys.length;}');
+const vNewPipe50 = vmFn('function(){var a=[];for(var r=0;r<50000;r++)a.push("行"+r);' +
+  'var keys=a.map(sortValOf);keys.sort(function(x,y){return sortValCmp(x,y,false);});return keys.length;}');
+const vNewPipeNum = vmFn('function(){var a=[];for(var r=0;r<' + ROWS + ';r++)a.push(String(r));' +
+  'var keys=a.map(sortValOf);keys.sort(function(x,y){return sortValCmp(x,y,false);});return keys.length;}');
+const tS1 = median(SAMPLES, function () { return timeIt(vOldPipe); });
 row('排序管线：旧式（asNum + localeCompare）', tS1.toFixed(1) + ' ms');
-const tS2 = bestOf(5, () => inVm(newPipe(mkSort(ROWS))));
+const tS2 = median(SAMPLES, function () { return timeIt(vNewPipe30); });
 row('排序管线：产品（sortValOf + Collator）', tS2.toFixed(1) + ' ms');
-const tS3 = bestOf(5, () => inVm(newPipe(mkSort(50000))));
+const tS3 = median(SAMPLES, function () { return timeIt(vNewPipe50); });
 row('排序管线：产品 @ 5 万键（默认容量全表）', tS3.toFixed(1) + ' ms');
-const tS4 = bestOf(5, () => inVm('(function(){var a=[];for(var r=0;r<' + ROWS + ';r++)a.push(String(r));' +
-  'var keys=a.map(sortValOf);keys.sort(function(x,y){return sortValCmp(x,y,false);});return keys.length;})()'));
+const tS4 = median(SAMPLES, function () { return timeIt(vNewPipeNum); });
 row('排序管线：产品 @ 30 万数值键', tS4.toFixed(1) + ' ms');
 
 /* ---- 9. 列式类型化存储（真实 SheetStore，非对照对象表）---- */
-gc(); const ms0 = memSnapshot(); const tS0 = now();
-inVm('(function(){ var st = new SheetStore(' + (ROWS + 1) + ', ' + COLS + ');'
+const vStoreBuild = vmFn('function(){ var st = new SheetStore(' + (ROWS + 1) + ', ' + COLS + ');'
    + ' for (var r = 0; r < ' + ROWS + '; r++) { for (var c = 0; c < ' + COLS + '; c++) {'
    + " st.putObj(r, c, { v: c === 0 ? r : ('文本' + r + '_' + c), f: '', s: null, cmt: '' }); } }"
-   + ' st.compact(); globalThis.__benchStore = st; })()');
-const tStoreTyped = now() - tS0;
+   + ' st.compact(); globalThis.__benchStore = st; }');
+const tStoreTyped = median(SAMPLES, function () { return timeIt(vStoreBuild); });
+/* 内存增量单独量一次：先把上一轮的 store 置空并 gc，读到的才是「单份常驻」而非叠加值 */
+inVm('globalThis.__benchStore = null;');
+gc(); const ms0 = memSnapshot();
+vStoreBuild();
 gc();   /* 先回收构建期的临时对象与 live 残留，再量常驻占用 */
 const ms1 = memSnapshot();
 row('列式存储构建（120 万格）', tStoreTyped.toFixed(0) + ' ms');
@@ -232,10 +283,12 @@ const LEGACY_JSON = '(function(){ var a = [], i, k, sh, o;'
   + " for (k in sh) if (k !== 'cells' && k.charAt(0) !== '_') o[k] = sh[k];"
   + ' o.cells = sh._store.toPlain(); a.push(o); }'
   + ' return JSON.stringify({ sheets: a, cur: 0 }); })()';
-/* 新路径：纯拼接、无整簿中间对象，跑 3 次取最小值 */
-const tSnapNew = bestOf(3, function () { inVm('snapshotJSON(__benchSheets, 0).length;'); });
-/* 旧路径：toPlain() 会物化 120 万个临时对象，峰值内存高，只跑 2 次取最小值 */
-const tSnapOld = bestOf(2, function () { inVm(LEGACY_JSON + '.length;'); });
+/* 新路径：纯拼接、无整簿中间对象 */
+const vSnapNew = vmFn('function(){ snapshotJSON(__benchSheets, 0).length; }');
+const tSnapNew = median(SAMPLES, function () { return timeIt(vSnapNew); });
+/* 旧路径：toPlain() 会物化 120 万个临时对象，峰值内存高，同样按 SAMPLES 轮取中位数 */
+const vSnapOld = vmFn('function(){ ' + LEGACY_JSON + '.length; }');
+const tSnapOld = median(SAMPLES, function () { return timeIt(vSnapOld); });
 const snapLen = inVm('snapshotJSON(__benchSheets, 0).length');
 row('整簿快照（S4.1 流式，真实路径）', tSnapNew.toFixed(0) + ' ms');
 row('整簿快照（旧 toPlain 物化）', tSnapOld.toFixed(0) + ' ms（对照）');
@@ -302,7 +355,15 @@ console.log('（⚠ 标记表示已超 docs/optimization-plan.md 第 8 节的目
 console.log('（快照峰值内存用隔离进程量：node --expose-gc --max-old-space-size=3000 test/snapshot.peak.js old|new）');
 
 const result = {
-  meta: { rows: ROWS, cols: COLS, formulas: FML, node: process.version, at: new Date().toISOString() },
+  meta: {
+    rows: ROWS, cols: COLS, formulas: FML, node: process.version, at: new Date().toISOString(),
+    /* 机型随基线一起记录：跨机型复用同一基线时数字会整体漂移，重建前先看 platform / cpu 是否一致 */
+    platform: process.platform + '/' + process.arch,
+    cpu: (os.cpus()[0] || {}).model || '未知',
+    /* 采样口径随基线一起记录：换轮数（--samples）等于换了口径，判定前要对齐 */
+    samples: SAMPLES, aggregate: 'median',
+    tolerance: TOLERANCE, minDelta: MIN_DELTA
+  },
   store: { heapMB: parseFloat(out[0][1]) },
   undo: { snapshotMs: tSnap, snapshotMB: parseFloat(MB(snap.length)), restoreMs: tRestore, stack60MB: parseFloat(MB(snap.length * 60)) },
   undoDiff: {
@@ -331,17 +392,34 @@ if (BASE) {
   const flatAll = (o, p = '') => Object.entries(o).flatMap(([k, v]) =>
     typeof v === 'object' && v !== null ? flatAll(v, p + k + '.') : [[p + k, v]]);
   const b = Object.fromEntries(flatAll(base));
-  let bad = 0;
-  console.log('\n与基线对比（容差 ' + Math.round((TOLERANCE - 1) * 100) + '%，绝对增量门槛 ' + MIN_DELTA + ' ms）');
+  const bm = base.meta || {};
+  let bad = 0, judged = 0, skipped = 0;
+  console.log('\n基线：' + (bm.at || '未知日期') + '，' +
+    (bm.rows ? bm.rows.toLocaleString() + ' 行 × ' + bm.cols + ' 列' : '规模未知') + '，' +
+    (bm.node || 'node ?') + '，' + (bm.cpu || '机型未知'));
+  if (bm.samples && bm.samples !== SAMPLES) {
+    console.log('  ⚠ 基线与本次采样轮数不同（基线 ' + bm.samples + ' 轮 / 本次 ' + SAMPLES + ' 轮），口径不一致，建议对齐 --samples 后再判');
+  }
+  if (bm.cpu && result.meta.cpu && bm.cpu !== result.meta.cpu) {
+    console.log('  ⚠ 基线机型与本次不同（' + bm.cpu + ' ≠ ' + result.meta.cpu + '），跨机型数字会整体漂移，建议在同机型重建基线');
+  }
+  if (bm.rows && bm.rows !== ROWS) {
+    console.log('  ⚠ 基线与本次规模不同（' + bm.rows + ' ≠ ' + ROWS + ' 行），请对齐规模后再判定');
+  }
+  console.log('与基线对比（容差 ' + Math.round((TOLERANCE - 1) * 100) + '%，绝对增量门槛 ' + MIN_DELTA + ' ms）');
   for (const [k, v] of flatAll(result)) {
     if (typeof v !== 'number' || !(k in b)) continue;
-    if (/MB$|Bytes\d*$/.test(k)) continue;   /* 内存与字节量受 GC 时机影响，只记录不判劣化 */
+    /* 元数据（规模 / 容差 / 采样轮数）不是性能指标，不参与劣化判定 */
+    if (k.startsWith('meta.')) { skipped++; continue; }
+    if (/MB$|Bytes\d*$/.test(k)) { skipped++; continue; }   /* 内存与字节量受 GC 时机影响，只记录不判劣化 */
+    judged++;
     const ratio = v / b[k];
     if (ratio > TOLERANCE && (v - b[k]) > MIN_DELTA) {
       console.log('  ⚠ ' + k.padEnd(26) + b[k].toFixed(1) + ' → ' + v.toFixed(1) + '（×' + ratio.toFixed(2) + '）');
       bad++;
     }
   }
+  console.log('判定 ' + judged + ' 项，忽略 ' + skipped + ' 项（内存 / 字节指标与元数据）');
   console.log(bad ? '基准对比：FAIL（' + bad + ' 项劣化）' : '基准对比：PASS（无显著劣化）');
   process.exit(bad ? 1 : 0);
 }

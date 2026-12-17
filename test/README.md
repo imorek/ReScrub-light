@@ -37,6 +37,9 @@
 | `recorder-truncate.assert.js` | 记录面板删除步骤截断与误删撤回 32 条 | jsdom |
 | `singlefile-sync.assert.js` | 单文件版与工程版逐段一致（未构建时跳过） | 无 |
 | `fileio.bench.js` | 5000×10 xlsx 解析耗时/内存基准 | 无 |
+| `bench-baseline.assert.js` | S5 基线门禁机制自检（13 条，小规模，可进 --quick） | 无 |
+| `verify-bench-stability.js` | 30 万行基准连续 N 次判定，汇总最小/最大/比值 | 无 |
+| `rebuild-bench-baseline.sh` | 同机型重建 30 万行基线（换机/换 Node 必需） | bash |
 | `bench.js` | 30 万行规模基准，支持 `--baseline` 劣化检出 | 无 |
 | `ci.sh` | 一键门禁（9 步） | node；python3 可选 |
 | `dialog-probe.js` | 被 `smoke.js` 复用的对话框体检探针 | 无 |
@@ -90,7 +93,12 @@ node --expose-gc test/import.bench.js     # 30 万行独立导入基准
 node --expose-gc --max-old-space-size=3000 test/snapshot.peak.js new  # 隔离峰值内存
 node test/guard.assert.js                 # 故障注入（在临时副本上进行，不动工作树）
 python3 test/server.assert.py             # 本机 PYTHONHOME 异常时：env -u PYTHONHOME -u PYTHONPATH python3 …
-node test/bench.js                        # 30 万行基准
+node test/bench.js                        # 30 万行基准（每项 3 轮取中位数）
+node test/bench.js --save test/bench-baseline.json   # 重建基线
+node test/bench.js --baseline test/bench-baseline.json # 与基线对比，劣化即失败
+node test/bench-baseline.assert.js         # 13 条基线门禁机制自检
+bash test/rebuild-bench-baseline.sh        # 换机后重建基线
+node test/verify-bench-stability.js --runs 3 # 连续 3 次稳定性验证
 node test/bench.js --save baseline.json   # 建基线
 node test/bench.js --baseline baseline.json   # 对比，劣化超阈值退出 1
 BENCH_ROWS=100000 BENCH_COLS=8 node test/bench.js
@@ -101,6 +109,12 @@ BENCH_ROWS=100000 BENCH_COLS=8 node test/bench.js
 全部 9 个门禁步骤通过：加载冒烟（真机 + vm 双路径）、公式断言 178/178、安全断言 5/5、加载期防护 8/8、撤销断言 21/21、缓存依赖断言 14/14、增量断言 17/17、排序断言 16/16、样式池断言 9/9、流式快照断言 20/20、热数据视图断言 16/16、流式导入断言 119/119、文件 I/O 断言 67/67、IndexedDB 断言 13/13、manifest 恢复断言 19/19、Block 冷块断言 34/34、Block 竞态断言 11/11、Block 视口断言 3/3、容量扩容断言 27/27、扩容导入断言 9/9、导入后端断言 5/5、超限摘要客户端 5/5、流式 CSV 导入断言 33/33、表格工具 96/96、记录器 32/32、规模断言 13/13、后端接口 18/18、Python 编译通过、规模基准可采集。
 
 **规模基准里有 ⚠ 标记是预期的**——它标出的是「已超过 `docs/optimization-plan.md` 第 9 节目标值」的项，正是待优化项（编辑 1 格重算 ~5.5 s vs 目标 16 ms（有效 30 万行引用）、撤销 ~1.4 s vs 目标 50 ms）。用 `--baseline` 建立基线后，这些数字的任何劣化都会被拦住。
+
+## 基线门禁（S5）
+
+30 万行基准的每个**时间**指标跑 3 轮取中位数（`--samples` 可调），与 `test/bench-baseline.json` 逐项对比：比值超 35% **且**绝对增量 ≥2 ms 才判劣化；内存 / 字节量与元数据只记录、不判定。基线随机器锚定（`meta` 记 platform / cpu / node / 轮数），换机、换 Node 大版本或改轮数后必须 `bash test/rebuild-bench-baseline.sh` 重建，不要拿别台机器的绝对值判劣化。
+
+CI 第 9 步跑单次判定；想拿「同一份代码连续判定稳定全绿」的证据，用 `node test/verify-bench-stability.js --runs 3`（每次约 2 分钟，不进 CI）。阈值可调：`BENCH_TOLERANCE` / `BENCH_MIN_DELTA` 或同名 CLI 参数，放宽即放行一次误报（不必回滚代码），收紧即更高门槛；`BENCH_SKIP_BASELINE=1` 整段跳过判定。基线缺失时门禁自动退化为「只采集、不判定」。
 
 ## 三条使用约定
 

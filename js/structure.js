@@ -115,12 +115,12 @@ async function insertCellsShiftDownAsync(opts) {
 /* 界面入口统一封装：置忙碌闸门 → 异步结构操作 → 恢复（失败也必须恢复）。 */
 function rsStructureAsync(task, doneMsg) {
   if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return Promise.resolve(); }
-  if (typeof rsSetBusy === 'function') rsSetBusy(true);
+  if (typeof rsBusyEnter === 'function') rsBusyEnter();
   return task({}).then(function () {
-    if (typeof rsSetBusy === 'function') rsSetBusy(false);
+    if (typeof rsBusyLeave === 'function') rsBusyLeave();
     if (doneMsg) toast(doneMsg);
   }, function (e) {
-    if (typeof rsSetBusy === 'function') rsSetBusy(false);
+    if (typeof rsBusyLeave === 'function') rsBusyLeave();
     toast('操作失败：' + (e && e.message ? e.message : e));
     throw e;
   });

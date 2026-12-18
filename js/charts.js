@@ -184,14 +184,14 @@ async function doSortAsync(colIdx, desc, hasHeader, ns, opts) {
    失败时也必须恢复闸门，否则用户会被永久锁死。 */
 function rsSortAsync(colIdx, desc, hasHeader, ns, doneMsg) {
   if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return; }
-  if (typeof rsSetBusy === 'function') rsSetBusy(true);
+  if (typeof rsBusyEnter === 'function') rsBusyEnter();
   pushUndo();                       /* 与原同步路径保持一致：命令层先入一层，doSort 内再入一层 */
   const p = doSortAsync(colIdx, desc, hasHeader, ns, {});
   return p.then(function () {
-    if (typeof rsSetBusy === 'function') rsSetBusy(false);
+    if (typeof rsBusyLeave === 'function') rsBusyLeave();
     toast(doneMsg || '排序完成');
   }, function (e) {
-    if (typeof rsSetBusy === 'function') rsSetBusy(false);
+    if (typeof rsBusyLeave === 'function') rsBusyLeave();
     toast('排序失败：' + (e && e.message ? e.message : e));
     throw e;
   });

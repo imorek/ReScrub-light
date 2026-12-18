@@ -159,6 +159,13 @@ function beSaveLocalFallback(json, at, snapshotId) {
 }
 function saveWorkbookIDB() {
   /* 整簿 JSON 是完整外部契约：序列化前必须把冷块全部换入，不能只保存热区。 */
+  /* S6.26：开始前必须查闸门——若排序/结构操作正在跑，
+     此时拍下的快照会是**操作进行到一半**的工作簿（漏排一半 / 半结构），
+     存下来就与用户看到的对不上。原实现只置闸门、不查闸门。 */
+  if (typeof rsIsBusy === 'function' && rsIsBusy()) {
+    if (typeof toast === 'function') toast('正在处理，请稍候');
+    return Promise.resolve('busy');
+  }
   /* S6.4：保存前若已超水位，先换出非视口块，降低常驻内存（失败不影响保存） */
   const ready = (typeof blockOverflowLoadAll === 'function' ? blockOverflowLoadAll() : Promise.resolve())
     .then(function () { return typeof blockOverflowMaybeRun === 'function' ? blockOverflowMaybeRun(false) : null; });
@@ -169,7 +176,7 @@ function saveWorkbookIDB() {
        S6.12：改用异步分片版本，保存大工作簿时不再独占主线程约 0.6 s。 */
     const at = Date.now(), snapshotId = blockOverflowNewSnapshotId();
     /* 保存期间用忙碌闸门挡住编辑：否则用户改的格子可能不在刚拍下的快照里。 */
-    if (typeof rsSetBusy === 'function') rsSetBusy(true);
+    if (typeof rsBusyEnter === 'function') rsBusyEnter();
     const takeSnapshot = function () {
       if (typeof snapshotCompactAsync === 'function') return snapshotCompactAsync({});
       if (typeof snapshotCompact === 'function') return Promise.resolve(snapshotCompact());
@@ -193,10 +200,10 @@ function saveWorkbookIDB() {
       return 'memory';
     });
     }).then(function (where) {
-      if (typeof rsSetBusy === 'function') rsSetBusy(false);
+      if (typeof rsBusyLeave === 'function') rsBusyLeave();
       return where;
     }, function (e) {
-      if (typeof rsSetBusy === 'function') rsSetBusy(false);
+      if (typeof rsBusyLeave === 'function') rsBusyLeave();
       throw e;
     });
   });

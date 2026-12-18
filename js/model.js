@@ -961,9 +961,14 @@ function mkSheet(name) {
 /* S6.11 全局忙碌闸门：全表异步操作（排序/重算/快照）执行期间禁止用户改动数据。
    同步版本整段跑在一个同步块里，用户不可能插进来；异步分片后这个窗口变长，
    必须显式挡住编辑与撤销，否则「取数 → 写回」之间用户改的格子会被覆盖。 */
-let rsBusy = false;
-function rsSetBusy(v) { rsBusy = !!v; }
-function rsIsBusy() { return rsBusy; }
+/* 用**计数器**而不是布尔量：两个全表异步操作可能重叠（例如保存与排序），
+   布尔量会让先结束的那个把闸门放掉，另一个还在跑时用户就能编辑了。 */
+let rsBusyCount = 0;
+function rsBusyEnter() { rsBusyCount++; }
+function rsBusyLeave() { if (rsBusyCount > 0) rsBusyCount--; }
+/* 兼容旧调用点：true = 进入，false = 离开 */
+function rsSetBusy(v) { if (v) rsBusyEnter(); else rsBusyLeave(); }
+function rsIsBusy() { return rsBusyCount > 0; }
 function CS() { return sheets[curSheet]; }
 /* ---------------------------------------------------------------------------
    撤销差分用的脏键集合（S1）

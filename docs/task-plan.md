@@ -343,3 +343,11 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 已更正 docs/audit-s6.md（§5.5 / §8.3 表）、docs/json-lazy-import.md、docs/optimization-plan.md 三处。
 - 真正剩下的一条是调用侧兜底分支 beFileChunks（整份切 64KB 片段放数组），优先级不高。
 - 详见 docs/json-stream-memory.md。
+
+## S6.26 忙碌闸门改为计数器 + 保存先查后进（已完成）
+
+- 自查发现两个真实并发缺陷：闸门是布尔量（重叠操作会互相放行）、保存路径只置闸门不查闸门（会在排序进行到一半时拍下不一致的快照）。
+- 闸门改为计数器（rsBusyEnter/rsBusyLeave，保留 rsSetBusy 兼容语义）；保存路径改为「先查后进」，忙碌时拒绝并提示。
+- 新增 test/busy-gate.assert.js（14 条），已并入 CI 第 6 步。
+- 仍未解决：各异步入口之间仍可能重叠（计数器只保证闸门不被提前放行，未做互斥锁）。
+- 详见 docs/busy-gate.md。

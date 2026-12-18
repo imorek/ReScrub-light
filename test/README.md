@@ -59,6 +59,7 @@
 | `format-bulk.assert.js` | 选区级格式写入：与旧口径逐格一致、不物化活对象、可撤销 8 条 | 无 |
 | `lock-range.assert.js` | 锁定区域化 + 真正生效：区域判定、拒改、解锁、O(1) 全表锁 14 条 | 无 |
 | `cells-enum.assert.js` | 单元格枚举改造：countCells / eachInRange 与旧口径一致、不物化活对象 16 条 | 无 |
+| `struct-differential.assert.js` | 结构操作同步/异步随机对拍（增删行列 + 撤销） 9 条 | 无 |
 | `struct-async.assert.js` | 异步分片结构操作：与同步逐格一致、让出、撤销、列式存储、闸门 13 条 | 无 |
 | `snapshot-diff-parity.assert.js` | 快照差分格式无关（v1/v2/混排三路径一致） 18 条 | 无 |
 | `snapshot-async.assert.js` | 异步分片快照：字节一致、事件循环让出、进度、取消 15 条 | 无 |

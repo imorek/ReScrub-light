@@ -50,6 +50,7 @@
 | `async-snapshot-differential.assert.js` | 异步/同步快照随机对拍（字节一致 + 往返保真） 9 条 | 无 |
 | `recalc-differential.assert.js` | 异步/同步重算随机对拍（8 类公式/跨表/增量/循环引用，多批次） 7 条 | 无 |
 | `mutator-guard.assert.js` | 写命令忙碌守卫：清除/格式/粘贴等六类在异步期间被拒 13 条 | 无 |
+| `multitab-conflict.assert.js` | 多标签页写入协调：写锁、冲突判定、force 覆盖、降级 11 条 | 无 |
 | `busy-gate.assert.js` | 忙碌闸门语义：计数器重叠、兼容旧接口、编辑/撤销拦截、保存先查后进 14 条 | 无 |
 | `undo-writeback.assert.js` | 撤销写回/填充直写列块：新旧结果一致、live 不残留、可重做 6 条 | 无 |
 | `json-stream-memory.bench.js` | JSON 流式导入峰值堆基准（验证输入未被整读） | 无（基准，非断言） |
@@ -145,6 +146,7 @@ node --expose-gc test/live-bloat.bench.js  # live 膨胀累计效果基准（不
 node --expose-gc test/json-stream-memory.bench.js  # JSON 导入峰值堆基准（不进 CI，单独跑）
 node test/undo-writeback.assert.js            # 6 条撤销写回直写列块断言
 node test/busy-gate.assert.js                 # 14 条忙碌闸门语义断言
+node test/multitab-conflict.assert.js         # 11 条多标签页写入协调断言
 node test/mutator-guard.assert.js             # 13 条写命令忙碌守卫断言
 node test/recalc-differential.assert.js         # 7 条异步/同步重算随机对拍断言
 node test/async-snapshot-differential.assert.js # 9 条异步/同步快照随机对拍断言

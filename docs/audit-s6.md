@@ -85,7 +85,7 @@
 | 事项 | 阻塞原因 |
 | --- | --- |
 | 真实浏览器 IndexedDB 复测（配额上限、事务原子性、崩溃后 manifest 恢复、多标签页并发） | 本机有 Firefox 162，但**无 geckodriver / selenium / puppeteer**，且直接启动 Firefox 被沙箱审批拦截（连续 2 次 `approval timed out`）。已用**序列化适配器 + fake IDB 事务计数**在结构层覆盖，但真实浏览器行为仍属未验证 |
-| **多标签页写入协调（Web Lock fencing）** | 依赖 `navigator.locks`，jsdom/Node 均无；**这是防数据丢失的高价值项，需浏览器环境** |
+| **多标签页写入协调（Web Lock fencing）** | **已完成（S6.38）**：Web Locks 已实测可用，写锁 + 快照基线冲突判定 + 用户选择（覆盖/加载/取消） |
 | 自动换出**默认打开** | 必须等上述浏览器复测完成后才评估；当前仍**默认关闭** |
 
 ## 6. 已做的替代性验证（在无法上浏览器时的诚实做法）

@@ -151,6 +151,39 @@ function beOpenSnapshotDB() {
   });
 }
 function beSnapshotTx(db, mode) { return db.transaction(BE_SNAPSHOT_STORE, mode).objectStore(BE_SNAPSHOT_STORE); }
+/* ---------- S6.38 多标签页写入协调 ----------
+   问题：两个标签页打开同一个工作簿，A 改了保存，B（数据较旧）再保存就会
+         把 A 的改动**静默覆盖**掉 —— 典型的最后写入者获胜导致的数据丢失。
+   做法：
+     1) 用 Web Locks 的排他锁把「读磁盘元信息 → 写盘」这一段串起来；
+     2) 本标签页记住「自己这份数据是从哪个快照派生的」（beTabSnapshotId）；
+     3) 保存前在锁内比对磁盘上的快照 id：不同说明**别的标签页已保存过**，
+        此时先问用户（覆盖 / 取消），不静默覆盖。
+   没有 navigator.locks 时（老浏览器 / 非安全上下文）退化为直接执行：
+   失去互斥，但功能不坏 —— 属于「宁可少保护，不可不可用」。 */
+let beTabSnapshotId = '';
+function beWithWriteLock(fn) {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+      return navigator.locks.request('rescrub-write', { mode: 'exclusive' }, function () { return fn(); });
+    }
+  } catch (e) { /* 锁不可用则直接执行 */ }
+  return Promise.resolve().then(fn);
+}
+/* 只读磁盘上的快照元信息（不恢复内容）：用于判断有没有别的标签页保存过 */
+function bePersistedMeta() {
+  return beOpenSnapshotDB().then(function (db) {
+    return new Promise(function (resolve) {
+      const req = beSnapshotTx(db, 'readonly').get('current');
+      req.onsuccess = function () { resolve(req.result || null); };
+      req.onerror = function () { resolve(null); };
+    });
+  }).then(function (rec) {
+    const local = beLocalSnapshotRecord();
+    if (local && Number(local.at) > Number((rec && rec.at) || 0)) return local;
+    return rec || null;
+  }).catch(function () { return null; });
+}
 function beSaveLocalFallback(json, at, snapshotId) {
   try {
     localStorage.setItem(BE_SNAPSHOT_LS, json);
@@ -159,7 +192,8 @@ function beSaveLocalFallback(json, at, snapshotId) {
     return true;
   } catch (e) { return false; }
 }
-function saveWorkbookIDB() {
+function saveWorkbookIDB(opts) {
+  const force = !!(opts && opts.force);
   /* 整簿 JSON 是完整外部契约：序列化前必须把冷块全部换入，不能只保存热区。 */
   /* S6.26：开始前必须查闸门——若排序/结构操作正在跑，
      此时拍下的快照会是**操作进行到一半**的工作簿（漏排一半 / 半结构），
@@ -184,25 +218,39 @@ function saveWorkbookIDB() {
       if (typeof snapshotCompact === 'function') return Promise.resolve(snapshotCompact());
       return Promise.resolve(snapshot());
     };
-    return takeSnapshot().then(function (json) {
-    return beOpenSnapshotDB().then(function (db) {
-      return new Promise(function (resolve, reject) {
-        const tx = db.transaction(BE_SNAPSHOT_STORE, 'readwrite'), store = tx.objectStore(BE_SNAPSHOT_STORE);
-        store.put({ id: 'current', json: json, at: at, snapshotId: snapshotId });
-        tx.oncomplete = function () { resolve(snapshotId); };
-        tx.onerror = function () { reject(tx.error || new Error('IndexedDB 写入失败')); };
-        tx.onabort = function () { reject(tx.error || new Error('IndexedDB 写入中止')); };
+    const write = function (json) {
+      return beOpenSnapshotDB().then(function (db) {
+        return new Promise(function (resolve, reject) {
+          const tx = db.transaction(BE_SNAPSHOT_STORE, 'readwrite'), store = tx.objectStore(BE_SNAPSHOT_STORE);
+          store.put({ id: 'current', json: json, at: at, snapshotId: snapshotId });
+          tx.oncomplete = function () { resolve(snapshotId); };
+          tx.onerror = function () { reject(tx.error || new Error('IndexedDB 写入失败')); };
+          tx.onabort = function () { reject(tx.error || new Error('IndexedDB 写入中止')); };
+        });
+      }).then(function (id) {
+        return blockOverflowCompleteSnapshot(id, token).then(function () { return 'indexeddb'; });
+      }).catch(function () {
+        if (beSaveLocalFallback(json, at, snapshotId)) {
+          return blockOverflowCompleteSnapshot(snapshotId, token).then(function () { return 'localStorage'; });
+        }
+        return 'memory';
       });
-    }).then(function (id) {
-      return blockOverflowCompleteSnapshot(id, token).then(function () { return 'indexeddb'; });
-    }).catch(function () {
-      if (beSaveLocalFallback(json, at, snapshotId)) {
-        return blockOverflowCompleteSnapshot(snapshotId, token).then(function () { return 'localStorage'; });
-      }
-      return 'memory';
-    });
+    };
+    return takeSnapshot().then(function (json) {
+      /* S6.38：在写锁内先比对磁盘上的快照 id。
+         本标签页是从某个快照派生的，而磁盘上已是别的 id → 别的标签页保存过 → 冲突。
+         基线未知（本页不是从已存快照加载的）时不判冲突：那是「新建工作簿」的正常情形。 */
+      return beWithWriteLock(function () {
+        return bePersistedMeta().then(function (meta) {
+          const diskId = (meta && meta.snapshotId) || '';
+          if (!force && beTabSnapshotId && diskId && diskId !== beTabSnapshotId) return 'conflict';
+          return write(json);
+        });
+      });
     }).then(function (where) {
       if (typeof rsBusyLeave === 'function') rsBusyLeave();
+      if (where === 'conflict') return 'conflict';
+      if (where === 'indexeddb' || where === 'localStorage') beTabSnapshotId = snapshotId;
       return where;
     }, function (e) {
       if (typeof rsBusyLeave === 'function') rsBusyLeave();
@@ -236,9 +284,13 @@ function loadWorkbookIDB() {
     const local = beLocalSnapshotRecord();
     /* 双存储可能因后续回退保存而不同步，不能盲选较旧的 IDB 快照。 */
     if (record && local && Number(local.at) > Number(record.at || 0)) {
+      beTabSnapshotId = local.snapshotId || '';   /* S6.38：本页数据派生自这个快照 */
       return beRestoreSnapshot(local.json, local.snapshotId, 'localStorage');
     }
-    if (record) return beRestoreSnapshot(record.json, record.snapshotId || '', 'indexeddb');
+    if (record) {
+      beTabSnapshotId = record.snapshotId || '';   /* S6.38：本页数据派生自这个快照 */
+      return beRestoreSnapshot(record.json, record.snapshotId || '', 'indexeddb');
+    }
     return beFallbackSnapshot();
   }).catch(function () { return beFallbackSnapshot(); });
 }
@@ -269,6 +321,34 @@ function beShowTable(dlg, headers, rows, note) {
   if (note) toast(note);
 }
 function beShowText(dlg, text) { dlg.querySelector('.be-out').innerHTML = '<div class="empty">' + esc(text) + '</div>'; }
+/* S6.38：检测到别的标签页保存过 → 不静默覆盖，让用户选。 */
+function beShowSaveConflict(dlg) {
+  const out = dlg.querySelector('.be-out');
+  const html = [];
+  html.push('<div class="empty">检测到<strong>另一个标签页</strong>已经保存过这个工作簿。直接保存会丢弃对方的改动。</div>');
+  html.push('<div class="be-actions" style="margin-top:10px">');
+  html.push('<button data-be-cf="overwrite">仍然覆盖保存</button>');
+  html.push('<button data-be-cf="reload">放弃改动并加载已存版本</button>');
+  html.push('<button data-be-cf="cancel">取消</button></div>');
+  out.innerHTML = html.join('');
+  const on = function (cmd, fn) {
+    const btn = out.querySelector('[data-be-cf="' + cmd + '"]');
+    if (btn) btn.onclick = fn;
+  };
+  on('overwrite', function () {
+    beShowText(dlg, '正在覆盖保存…');
+    saveWorkbookIDB({ force: true }).then(function (w) {
+      beShowText(dlg, w === 'indexeddb' ? '已覆盖保存到 IndexedDB（current）。' : '已覆盖保存（回退到 localStorage）。');
+    });
+  });
+  on('reload', function () {
+    beShowText(dlg, '正在加载已存版本…');
+    loadWorkbookIDB().then(function (where) {
+      beShowText(dlg, where === 'empty' ? '没有可恢复的工作簿快照。' : '已从 ' + where + ' 恢复工作簿。');
+    });
+  });
+  on('cancel', function () { beShowText(dlg, '已取消保存，工作簿未被改动。'); });
+}
 function beImportCsvStream(text, ns) {
   if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return Promise.resolve({ rows: 0, cells: 0 }); }
   const store = CS()._store, sc = csvScanner(null);
@@ -300,6 +380,8 @@ function beRun(cmd, dlg) {
   if (cmd === 'saveLocal') {
     beShowText(dlg, '正在保存工作簿到 IndexedDB…');
     saveWorkbookIDB().then(function (where) {
+      if (where === 'conflict') { beShowSaveConflict(dlg); return; }
+      if (where === 'busy') { beShowText(dlg, '正在处理其它操作，请稍候再保存。'); return; }
       beShowText(dlg, where === 'indexeddb' ? '已保存到 IndexedDB（current）。' : 'IndexedDB 不可用或写入失败，已回退到 localStorage 保存。');
     });
     return;

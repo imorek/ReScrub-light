@@ -432,3 +432,12 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 实测：**应用启动 0 错误**（RSLog error=0）；异步排序（含忙碌闸门开/关）、两种异步快照、异步重算、撤销全部正确；**Blob 内联 Worker 可用**（后台计算通道前提成立）、**Web Locks 可用**（多标签页协调前提成立）、File.stream() 可用；performance.memory 不可用（验证了 mem-watch 的估算兜底设计正确）。
 - 仍未验证：IndexedDB（本机 headless Firefox 的 IDB 后台进程报内部错误，file:// 与 http:// 均失败，非本项目代码问题）。
 - 详见 docs/browser-verify.md。
+
+## S6.38 多标签页写入协调（已完成）
+
+- 前提：S6.37 已实测 `navigator.locks` 在真实 Firefox 可用（此前被浏览器环境卡住的最高优先级项）。
+- 写锁 `beWithWriteLock` 把「读磁盘元信息 → 写盘」串起来；无 locks 时降级直接执行（宁可少保护，不可不可用）。
+- 冲突判定：本页记住数据派生自哪个快照（加载时记录、保存后推进），保存前在锁内比对磁盘快照 id，不同即判冲突。基线未知（新建工作簿）不判冲突。
+- 冲突时不静默覆盖：面板给出「仍然覆盖保存 / 放弃改动并加载已存版本 / 取消」。
+- 新增 test/multitab-conflict.assert.js（11 条，假 IndexedDB + 假 locks）；完整 CI 全绿。
+- 详见 docs/multitab-conflict.md。

@@ -94,7 +94,7 @@ function reset() {
 /* ---- 5. 保存路径在忙碌时拒绝执行（源码级检查：必须先查闸门再置闸门） ---- */
 {
   const src = fs.readFileSync(path.join(ROOT, 'js', 'backend.js'), 'utf8');
-  const fnStart = src.indexOf('function saveWorkbookIDB()');
+  const fnStart = src.indexOf('function saveWorkbookIDB(');   /* S6.38：函数签名多了 opts 参数 */
   const fnEnd = src.indexOf('\nfunction beRestoreSnapshot', fnStart);
   const body = src.slice(fnStart, fnEnd > 0 ? fnEnd : undefined);
   const checkAt = body.indexOf('rsIsBusy()');

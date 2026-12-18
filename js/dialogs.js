@@ -621,10 +621,13 @@ const DIALOGS = {
         if (/^(javascript|data|vbscript):/i.test(url)) { toast('该协议类型不允许作为链接地址'); return false; }
         if (!/^(https?:|mailto:|#|\/|[A-Za-z]:\\|\.{1,2}[\\/])/.test(url)) { toast('地址需以 http(s) / mailto: / # 等开头'); return false; }
         const ns = normSel(); pushUndo();
+        /* S6.41：批量写样式与批注，直写列块、不物化 live（原实现逐格 ensureCell） */
+        const st = CS()._store;
         for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) {
-          const t = ensureCell(r, c);
-          t.s = internStyle(Object.assign({}, t.s || {}, { col: '#0563c1', u: 1 }));
-          t.cmt = (tip ? tip + '｜' : '') + url;
+          const cur = st.readFields(r, c);
+          const merged = internStyle(Object.assign({}, cur.s || {}, { col: '#0563c1', u: 1 }));
+          st.patchCell(r, c, { s: merged, cmt: (tip ? tip + '｜' : '') + url });
+          markDirtyKey(CS().name, r + '_' + c);   /* S6.41：显式登记脏键 */
         }
         if (txt) { const a = ensureCell(ns.r1, ns.c1); a.f = ''; a.v = txt; }
         renderGrid();

@@ -451,3 +451,12 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 结果：排序后的异步 v2 快照 291 → 11 ms、最长独占 151 → 0 ms；异步排序最长独占 38 ms（同步版 223 ms 全程无心跳）。
 - 新增 test/live-bloat-guard.assert.js（10 条，按「live 遍历次数」计数判定，不靠计时）；完整 CI 全绿。
 - 详见 docs/browser-perf-live-bloat.md。
+
+## S6.41 批量填充类命令不再物化 live（已完成）
+
+- 系统审计全仓库 ensureCell 调用点，找出仍会物化 live 的批量写法：等差/等比填充、仅填格式、不带格式填充、拖拽填充回退路径、超链接批量。
+- 关键：读也会物化（getCell → objRC → live.set），所以「读上一行再写下一行」的数列填充同样把整列塞进 live。
+- 新增 SheetStore.patchCell(r,c,patch)：readFields 非物化读 → 按字段补丁改 → putBulk 直写列块，不建 live 活对象。
+- 脏键必须显式 markDirtyKey（原先由 ensureCell 顺带登记，改为直写后不登记会导致撤销漏改动）。
+- 验证：新增 test/bulk-fill-parity.assert.js（15 条）——把旧实现逐字抄成参考函数，两张表分别跑新旧实现，逐格逐字段（v/f/s/cmt/link/err）对拍；含「填充确实改了内容」自检与「撤销还原」断言。
+- 详见 docs/bulk-fill-nolive.md。

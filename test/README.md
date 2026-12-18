@@ -50,6 +50,7 @@
 | `async-snapshot-differential.assert.js` | 异步/同步快照随机对拍（字节一致 + 往返保真） 9 条 | 无 |
 | `recalc-differential.assert.js` | 异步/同步重算随机对拍（8 类公式/跨表/增量/循环引用，多批次） 7 条 | 无 |
 | `mutator-guard.assert.js` | 写命令忙碌守卫：清除/格式/粘贴等六类在异步期间被拒 13 条 | 无 |
+| `bulk-fill-parity.assert.js` | 批量填充：新旧实现逐格逐字段对拍 + 撤销还原 15 条 | 无 |
 | `live-bloat-guard.assert.js` | 「不得物化 live」门禁：排序写回 + v2 快照的 live 遍历次数 10 条 | 无 |
 | `multitab-conflict.assert.js` | 多标签页写入协调：写锁、冲突判定、force 覆盖、降级 11 条 | 无 |
 | `busy-gate.assert.js` | 忙碌闸门语义：计数器重叠、兼容旧接口、编辑/撤销拦截、保存先查后进 14 条 | 无 |

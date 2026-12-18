@@ -205,6 +205,17 @@ SheetStore.prototype.setStyleBulk = function (r, c, s) {
   blk.s[i] = s ? styleIdOf(s) : 0;
   blk.rev++;
 };
+/* 按「字段补丁」写一格：只改补丁里出现的字段，其余原样保留；**不物化 live 活对象**。
+   S6.41：数列填充 / 不带格式填充 / 拖拽填充 / 超链接批注等批量写，
+   原先逐格 ensureCell → 把整个目标范围物化成 live（读也物化：getCell 走 objRC）。
+   patch 形如 { v:…, f:…, s:…, cmt:…, err:…, link:… }；未出现的字段保持原值。
+   注意：传 null / undefined 的字段会被视为「显式清空」（putBulk 的语义）。 */
+SheetStore.prototype.patchCell = function (r, c, patch, scratch) {
+  const cur = this.readFields(r, c, scratch);
+  for (const k in patch) if (Object.prototype.hasOwnProperty.call(patch, k)) cur[k] = patch[k];
+  this.live.delete(r * this.maxc + c);
+  this.putBulk(r, c, cur);
+};
 SheetStore.prototype.putBulkOverride = function (r, c, o) {
   this.live.delete(r * this.maxc + c);
   this.putBulk(r, c, o);

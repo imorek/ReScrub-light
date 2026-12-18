@@ -153,33 +153,36 @@ function doFill(p, opt) {
   if (typeof fillHandleRelease === 'function') return fillHandleRelease(p, opt || {});
   const s = CS(), ns = normSel();
   pushUndo();
+  const st = CS()._store;
   if (p.r > ns.r2) {
     const span = ns.r2 - ns.r1 + 1;
     for (let r = ns.r2 + 1; r <= p.r; r++) {
       for (let c = ns.c1; c <= ns.c2; c++) {
-        const src = getCell(ns.r1 + ((r - ns.r1) % span), c);
-        const t = ensureCell(r, c);
-        if (src) { t.v = src.v; t.f = src.f ? src.f.replace(/([A-Z]+)([0-9]+)/g, mk => shiftRef(mk, r - ns.r1 - ((r - ns.r1) % span))) : ''; t.s = internStyle(src.s); if (t.f) computeCell(r, c); }
-        else if (hasCell(r, c)) { t.v = ''; t.f = ''; }
+        /* S6.41：readFields / patchCell 都不物化 live（原实现 getCell+ensureCell 会物化整个填充范围） */
+        const src = st.readFields(ns.r1 + ((r - ns.r1) % span), c);
+        if (src.v !== '' || src.f !== '' || src.s !== null || src.cmt !== '') {
+          st.patchCell(r, c, { v: src.v, f: src.f ? src.f.replace(/([A-Z]+)([0-9]+)/g, mk => shiftRef(mk, r - ns.r1 - ((r - ns.r1) % span))) : '', s: internStyle(src.s) });
+          markDirtyKey(CS().name, r + '_' + c);   /* S6.41：显式登记脏键 */
+        } else if (st.existsRC(r, c)) { st.patchCell(r, c, { v: '', f: '' }); markDirtyKey(CS().name, r + '_' + c); }
       }
     }
   } else if (p.r < ns.r1) {
     for (let r = p.r; r < ns.r1; r++) for (let c = ns.c1; c <= ns.c2; c++) {
-      const src = getCell(ns.r1, c);
-      const t = ensureCell(r, c);
-      if (src) { t.v = src.v; t.s = internStyle(src.s); }
+      /* S6.41：不物化 live */
+      const src = st.readFields(ns.r1, c);
+      if (src.v !== '' || src.f !== '' || src.s !== null || src.cmt !== '') { st.patchCell(r, c, { v: src.v, s: internStyle(src.s) }); markDirtyKey(CS().name, r + '_' + c); }
     }
   } else if (p.c > ns.c2) {
     for (let c = ns.c2 + 1; c <= p.c; c++) for (let r = ns.r1; r <= ns.r2; r++) {
-      const src = getCell(r, ns.c1);
-      const t = ensureCell(r, c);
-      if (src) { t.v = src.v; t.f = src.f || ''; t.s = internStyle(src.s); if (t.f) computeCell(r, c); }
+      /* S6.41：不物化 live */
+      const src = st.readFields(r, ns.c1);
+      if (src.v !== '' || src.f !== '' || src.s !== null || src.cmt !== '') { st.patchCell(r, c, { v: src.v, f: src.f || '', s: internStyle(src.s) }); markDirtyKey(CS().name, r + '_' + c); }
     }
   } else if (p.c < ns.c1) {
     for (let c = p.c; c < ns.c1; c++) for (let r = ns.r1; r <= ns.r2; r++) {
-      const src = getCell(r, ns.c1);
-      const t = ensureCell(r, c);
-      if (src) { t.v = src.v; t.f = src.f || ''; t.s = internStyle(src.s); if (t.f) computeCell(r, c); }
+      /* S6.41：不物化 live */
+      const src = st.readFields(r, ns.c1);
+      if (src.v !== '' || src.f !== '' || src.s !== null || src.cmt !== '') st.patchCell(r, c, { v: src.v, f: src.f || '', s: internStyle(src.s) });
     }
   }
   return rsRecalcThen(function () {

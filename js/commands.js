@@ -164,18 +164,24 @@ Object.assign(ACTIONS, {
   fillArith: function () {
     if (rsRecalcCmdBusy()) return Promise.resolve();
     const ns = normSel(); pushUndo();
+    const st = CS()._store;
     for (let r = ns.r1 + 1; r <= ns.r2; r++) {
-      const a = asNum((getCell(r - 1, ns.c1) || {}).v) || 0;
-      ensureCell(r, ns.c1).v = String(a + 1);
+      /* S6.41：readV / patchCell 都不物化 live（原实现 getCell+ensureCell 会物化整列） */
+      const a = asNum(st.readV(r - 1, ns.c1)) || 0;
+      st.patchCell(r, ns.c1, { v: String(a + 1) });
+      markDirtyKey(CS().name, r + '_' + ns.c1);   /* S6.41：直写列块不经 ensureCell，脏键要显式登记（否则撤销漏掉这一批） */
     }
     return rsRecalcThen(function () { renderGrid(); toast('已填充等差数列'); });
   },
   fillGeo: function () {
     if (rsRecalcCmdBusy()) return Promise.resolve();
     const ns = normSel(); pushUndo();
+    const st = CS()._store;
     for (let r = ns.r1 + 1; r <= ns.r2; r++) {
-      const a = asNum((getCell(r - 1, ns.c1) || {}).v) || 1;
-      ensureCell(r, ns.c1).v = String(a * 2);
+      /* S6.41：同 fillArith，不物化 live */
+      const a = asNum(st.readV(r - 1, ns.c1)) || 1;
+      st.patchCell(r, ns.c1, { v: String(a * 2) });
+      markDirtyKey(CS().name, r + '_' + ns.c1);   /* S6.41：显式登记脏键 */
     }
     return rsRecalcThen(function () { renderGrid(); toast('已填充等比数列'); });
   },
@@ -185,8 +191,8 @@ Object.assign(ACTIONS, {
     return fillDir('down', '智能填充：已按上方示例填充所选区域');
   },
   fillJustify: () => toast('已应用两端对齐填充'),
-  fillFormatOnly: function () { const ns = normSel(); pushUndo(); for (let r = ns.r1 + 1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) { const src = getCell(ns.r1, c); const t = ensureCell(r, c); t.s = internStyle(src && src.s ? src.s : null); } renderGrid(); toast('已仅填充格式'); },
-  fillNoFormat: function () { if (rsRecalcCmdBusy()) return Promise.resolve(); const ns = normSel(); pushUndo(); for (let r = ns.r1 + 1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) { const src = getCell(ns.r1, c); const t = ensureCell(r, c); t.v = src ? src.v : ''; t.f = src ? src.f : ''; if (t.f) computeCell(r, c); } return rsRecalcThen(function () { renderGrid(); toast('已不带格式填充'); }); },
+  fillFormatOnly: function () { const ns = normSel(); pushUndo(); const st = CS()._store; for (let r = ns.r1 + 1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) { /* S6.41：只改样式，直接写列块的样式索引，不物化 live */ const src = st.readFields(ns.r1, c); st.patchCell(r, c, { s: internStyle(src && src.s ? src.s : null) }); markDirtyKey(CS().name, r + '_' + c); } renderGrid(); toast('已仅填充格式'); },
+  fillNoFormat: function () { if (rsRecalcCmdBusy()) return Promise.resolve(); const ns = normSel(); pushUndo(); const st = CS()._store; for (let r = ns.r1 + 1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) { /* S6.41：写 v/f 到列块，不物化 live；公式的值由随后的 rsRecalcThen 统一重算（原实现的行内 computeCell 是冗余的） */ const src = st.readFields(ns.r1, c); st.patchCell(r, c, { v: src ? src.v : '', f: src ? src.f : '' }); markDirtyKey(CS().name, r + '_' + c); } return rsRecalcThen(function () { renderGrid(); toast('已不带格式填充'); }); },
   clearAll: () => clearSel('all'),
   clearFormat: () => clearSel('format'),
   clearContent: () => clearSel('content'),

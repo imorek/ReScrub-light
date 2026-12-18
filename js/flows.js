@@ -173,7 +173,10 @@ function flowReplay(flow) {
   return done > 0;
 }
 /* 回放并把每一步重建进记录器（每步重新采集 pre，导入后仍可逐条截断回退） */
+/* 回放期间是否已确认「回退快照装不下」——用于跳过注定被丢弃的快照 */
+let flowPreTooBig = false;
 function flowLoadToRecorder(flow) {
+  flowPreTooBig = false;
   if (!flow || !Array.isArray(flow.steps)) { toast('流程数据无效，无法载入'); return false; }
   if (Recorder.on) Recorder.stop();
   pushUndo();
@@ -183,8 +186,13 @@ function flowLoadToRecorder(flow) {
   try {
     for (let i = 0; i < flow.steps.length; i++) {
       const st = flow.steps[i];
-      let pre = snapshot();
-      if (pre && pre.length > REC_PRE_MAX) pre = null;
+      /* S6.35：快照超 REC_PRE_MAX 会被丢弃 → 与其每步白拍一份（30 万行时约 980 ms），
+         不如第一份拍完发现装不下后，后续步骤直接跳过。 */
+      let pre = null;
+      if (!flowPreTooBig) {
+        pre = snapshot();
+        if (pre && pre.length > REC_PRE_MAX) { flowPreTooBig = true; pre = null; }
+      }
       let ok = false;
       try { ok = flowApplyOp(st.op); } catch (e) { ok = false; }
       items.push({

@@ -42,7 +42,9 @@ function fmtStat(v) { return Number(v.toFixed(2)).toString(); }
 
 /* ============================ 操作记录器 ============================ */
 const REC_TAG = { sys: '记录', cmd: '命令', input: '输入', undo: '撤销', redo: '重做' };
-const REC_PRE_MAX = 400000;                  /* 单条回退快照的长度上限，超出则不保留回退能力 */
+const REC_PRE_MAX = 400000;
+/* 回退快照是否已超限（超限后不再重复拍一份注定被丢弃的快照） */
+let recPreTooBig = false;                  /* 单条回退快照的长度上限，超出则不保留回退能力 */
 let recEditBuf = null;                       /* 同一批同步写入的合并缓冲 */
 const REC_RAW = {};                          /* 未包装的原始入口：重放时统一切回这里，避免再次记录 */
 
@@ -85,6 +87,9 @@ const Recorder = {
     const op = (extra && extra.op) ? extra.op : null;
     let pre = (extra && extra.pre) ? extra.pre : null;
     if (pre && pre.length > REC_PRE_MAX) pre = null;
+    /* S6.35：若上一条记录的 pre 已经因超限被丢弃，说明这张表本来就装不下回退快照，
+       与其每次都白拍一份（30 万行时每步约 150 ms）再丢掉，不如直接跳过。 */
+    if (pre && pre.length > REC_PRE_MAX) recPreTooBig = true;
     this.items.push({ id: ++this.uid, n: ++this.seq, t: recClock(), kind: kind, text: String(text), op: op, pre: pre });
     if (this.items.length > 300) this.items.splice(0, this.items.length - 300);
     renderRecordList(); updateRecordUI();
@@ -134,7 +139,7 @@ const Recorder = {
   },
   /* 非「记录」类条目数，即真正的操作步数 */
   steps: function () { return this.items.filter(function (x) { return x.kind !== 'sys'; }).length; },
-  clear: function () { this.items = []; this.seq = 0; renderRecordList(); updateRecordUI(); toast('已清空操作记录'); },
+  clear: function () { this.items = []; this.seq = 0; recPreTooBig = false; renderRecordList(); updateRecordUI(); toast('已清空操作记录'); },
   text: function () {
     const lines = ['操作记录（本工作簿）', '说明：由任务窗格「开始记录」捕捉的界面操作步骤（按时间倒序）', ''];
     if (!this.items.length) lines.push('（暂无记录）');
@@ -189,7 +194,13 @@ function recLogEdit(r, c, text) {
   const first = refOf(r, c) + ' ← ' + (s.length > 42 ? s.slice(0, 42) + '…' : s);
   /* S6.15：记录器每次编辑都要拍一张「执行前」快照——v1 在大工作簿上要近 1 秒，
      且超过 REC_PRE_MAX 会被丢弃（等于白拍）。v2 同样内容约 1/5 体积、约 1/6 耗时。 */
-  if (!recEditBuf) { recEditBuf = { n: 0, first: first, writes: [], pre: snapshotCompact() }; setTimeout(recFlushEdit, 0); }
+  if (!recEditBuf) {
+    /* S6.35：已确认装不下回退快照时直接跳过，不再白拍一份 */
+    const pre = recPreTooBig ? null : snapshotCompact();
+    if (pre && pre.length > REC_PRE_MAX) recPreTooBig = true;
+    recEditBuf = { n: 0, first: first, writes: [], pre: pre };
+    setTimeout(recFlushEdit, 0);
+  }
   recEditBuf.n++;
   recEditBuf.writes.push({ r: r, c: c, text: s });
 }

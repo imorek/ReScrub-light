@@ -400,3 +400,10 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 记录一个真实行为变化：命令返回时公式值尚未重算完（异步化的固有代价）；以及闸门导致「紧接着的第二个粘贴被正确拒绝」。
 - async-ui-wiring 24 → 29 条；bulk-writes / paste-bulk 改为 await 返回的 Promise；完整 CI 全绿。
 - 详见 docs/recalc-async-cmds.md。
+
+## S6.35 跳过注定被丢弃的回退快照（已完成）
+
+- 发现记录器与流程回放每步都拍一份全簿回退快照，**拍完再按 REC_PRE_MAX 丢弃**——大工作簿上等于白拍。
+- 改为：首次发现超限就置标志，之后直接跳过（Recorder.clear() / 流程开始时复位）。
+- 实测 10 步 × 10 万格：1425 ms → 143 ms（10×）；记录器侧同理（S6.15 已把 v1 换成 v2，149 ms/步）。
+- async-ui-wiring 29 → 33 条（源码级检查）；recorder-truncate 32 / smoke 11 无回归。

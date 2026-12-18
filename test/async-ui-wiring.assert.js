@@ -165,6 +165,20 @@ function seed(rows, cols) {
     ok(ctx.rsIsBusy() === false, 'rsRecalcThen 结束后闸门恢复', { during });
   }
 
+  /* ---- 8. 注定被丢弃的回退快照不再重复拍 ---- */
+  {
+    const sp = fs.readFileSync(path.join(ROOT, 'js', 'sidepanel.js'), 'utf8');
+    const fl = fs.readFileSync(path.join(ROOT, 'js', 'flows.js'), 'utf8');
+    /* 记录器：上一条 pre 已超 REC_PRE_MAX 时，后续编辑直接跳过拍摄
+       （30 万行时每步约 150 ms，白拍 10 步就是 1.4 s） */
+    ok(/recPreTooBig/.test(sp), '记录器有「回退快照已超限」标记');
+    ok(/recPreTooBig\s*\?\s*null\s*:\s*snapshotCompact\(\)/.test(sp),
+      '记录器在已超限时跳过拍摄回退快照');
+    /* 流程回放：同样的跳过逻辑 */
+    ok(/flowPreTooBig/.test(fl), '流程回放有「回退快照已超限」标记');
+    ok(/if \(!flowPreTooBig\)/.test(fl), '流程回放跳过注定被丢弃的快照');
+  }
+
   console.log('\n=== 异步能力接入界面层断言汇总 ===');
   console.log('PASS ' + pass + ' / FAIL ' + fail);
   if (fail) console.log('失败项：\n  - ' + bad.join('\n  - '));

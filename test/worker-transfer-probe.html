@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Blob Worker 传递 ArrayBuffer 兼容性检测 · ReScrub-light</title>
+<style>
+  body{margin:0;padding:24px;font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:#1f2328;background:#f6f7f9}
+  h1{font-size:20px;margin:0 0 6px}
+  h2{font-size:16px;margin:22px 0 8px}
+  .note{color:#57606a;margin:0 0 14px}
+  .bar{margin:0 0 16px}
+  button{font:inherit;padding:6px 14px;border:1px solid #d0d7de;border-radius:6px;background:#f6f8fa;cursor:pointer}
+  button:hover{background:#eef1f4}
+  table{border-collapse:collapse;width:100%;background:#fff}
+  th,td{border:1px solid #d0d7de;padding:6px 10px;text-align:left;vertical-align:top;font-size:13px}
+  th{background:#f6f8fa;font-weight:600;width:26%}
+  .s-ok{color:#1a7f37;font-weight:600}
+  .s-no{color:#cf222e;font-weight:600}
+  .s-warn{color:#9a6700;font-weight:600}
+  .s-info{color:#57606a}
+  .verdict{background:#fff;border:1px solid #d0d7de;border-radius:8px;padding:14px 16px;margin:0 0 12px}
+  .verdict .big{font-size:15px;font-weight:600}
+  ul{margin:8px 0 0;padding-left:22px}
+  li{margin:2px 0}
+  code{background:#f6f8fa;padding:1px 5px;border-radius:4px;font-family:ui-monospace,Consolas,monospace}
+  pre{white-space:pre-wrap;word-break:break-all;background:#fff;border:1px solid #d0d7de;border-radius:8px;padding:12px}
+</style>
+</head>
+<body>
+<h1>Blob Worker 传递 ArrayBuffer 兼容性检测</h1>
+<p class="note">判定第三批「Worker 分片计算」跨线程搬运数据能否走零拷贝转移。双击本文件即可运行（<code>file://</code> 协议下同样可用），不需要服务器、不联网。检测只在本页内创建临时 Worker 与临时缓冲，不触碰工作簿数据。</p>
+<p class="bar"><button id="rerun">重新检测</button> <button id="copy">复制报告</button></p>
+
+<div id="report">
+  <p class="note">正在检测……</p>
+</div>
+
+<script>
+//<PROBE-CORE>
+/* ------------------------------------------------------------------
+   判定核心：纯函数，不引用 DOM / 浏览器全局，便于离线复算与断言。
+   入参 caps 为采集到的事实，出参为跨线程通道结论。
+------------------------------------------------------------------ */
+
+/* 填充：首字节 0xA5，尾字节 0x5A，中间按 (seed + i) 的 8 位环绕写满 */
+function fillPattern(buf, seed) {
+  var a = new Uint8Array(buf);
+  var s = (seed === undefined || seed === null ? 0x1234 : seed) & 0xffff;
+  var n = a.length;
+  if (n >= 1) a[0] = 0xA5;
+  if (n >= 2) a[n - 1] = 0x5A;
+  for (var i = 1; i < n - 1; i++) a[i] = (s + i) & 0xff;
+  return a;
+}
+
+/* 按 seed 与长度推算期望摘要（不读缓冲，纯推算），供主线程侧比对 */
+function expectedSummary(seed, len) {
+  var s = (seed === undefined || seed === null ? 0x1234 : seed) & 0xffff;
+  var sum = 0;
+  for (var i = 1; i < len - 1; i++) sum = (sum + ((s + i) & 0xff)) & 0xff;
+  return { len: len, head: len >= 1 ? 0xA5 : -1, tail: len >= 2 ? 0x5A : -1, sum: sum };
+}
+
+/* 读缓冲算摘要（与 Worker 内联实现同款读取逻辑） */
+function readSummary(buf) {
+  var a = new Uint8Array(buf);
+  var n = a.length, sum = 0;
+  for (var i = 1; i < n - 1; i++) sum = (sum + a[i]) & 0xff;
+  return { len: n, head: n >= 1 ? a[0] : -1, tail: n >= 2 ? a[n - 1] : -1, sum: sum };
+}
+
+/* 用 seed 校验缓冲内容与期望一致 */
+function verifyAgainst(buf, seed) {
+  var got = readSummary(buf);
+  var exp = expectedSummary(seed, got.len);
+  var ok = got.len === exp.len && got.head === exp.head && got.tail === exp.tail && got.sum === exp.sum;
+  return { ok: ok, got: got, exp: exp };
+}
+
+/* 跨线程通道判定：事实入参，结论 + 依据 + 落地约束 */
+function judgeTransfer(caps) {
+  caps = caps || {};
+  var reasons = [];
+  var guidance = [];
+
+  var channel, channelDetail;
+  if (caps.workerOk !== true) {
+    channel = "none";
+    channelDetail = "Blob 内联 Worker 不可构造，跨线程传递无从谈起";
+  } else if (caps.transferOk === true && caps.contentOk === true && caps.bigOk === true && caps.roundtripOk === true) {
+    channel = "transfer";
+    channelDetail = "主线程与 Worker 双向转移均生效、大缓冲亦然，可走零拷贝";
+  } else if (caps.transferOk === true) {
+    channel = "transfer-partial";
+    channelDetail = "单向转移生效，但大缓冲或回传转移存在缺口，需限定用法";
+  } else {
+    channel = "clone";
+    channelDetail = "转移未生效，跨线程只能结构化克隆（整份拷贝开销）";
+  }
+
+  /* —— 原因归集 —— */
+  if (caps.workerOk !== true) {
+    reasons.push("Blob 内联 Worker 不可构造，跨线程传递无从谈起，第三批须回退主线程分片");
+  }
+  if (caps.workerOk === true && caps.transferOk !== true) {
+    reasons.push("主线程到 Worker 的转移未生效（Worker 未收到缓冲或主线程侧未失效），跨线程只能整份结构化克隆");
+  }
+  if (caps.transferOk === true && caps.contentOk !== true) {
+    reasons.push("转移成功但内容摘要不一致，存在数据损坏风险，需按尺寸复核");
+  }
+  if (caps.transferOk === true && caps.bigOk !== true) {
+    reasons.push("大缓冲转移未生效，大块数据不宜整体转移，应按脏 Block 分片");
+  }
+  if (caps.transferOk === true && caps.roundtripOk !== true) {
+    reasons.push("Worker 回传转移未生效，双向请求-响应需另寻通道");
+  }
+  if (caps.transferOk === true && caps.viewTransferOk !== true) {
+    reasons.push("TypedArray 视图转移未生效，转移时应传底层 buffer 而非视图");
+  }
+  if (caps.transferOk === true && caps.detachedThrow !== true) {
+    reasons.push("转移后访问原缓冲未抛错，detach 语义与规范不符，生命周期处理需谨慎");
+  }
+  if (caps.badListThrows === true) {
+    reasons.push("transfer list 中的不可转移对象会抛错，构造消息前必须先过滤出可转移项");
+  }
+  if (caps.badListThrows === false) {
+    reasons.push("不可转移对象被静默忽略，误传不会报错，调用方不能依赖异常发现误传");
+  }
+
+  /* —— 落地约束 —— */
+  if (channel === "transfer") {
+    guidance.push("第三批按可转移缓冲设计：每批构造独立 ArrayBuffer（建议按脏 Block 100 行）并 transfer，转移后主线程侧立即置空、不复用同一缓冲");
+  }
+  if (channel === "transfer-partial") {
+    guidance.push("仅部分转移可用：主线程到 Worker 用 transfer，Worker 回主线程只回轻量摘要（长度 / 校验和），避免大块回传");
+  }
+  if (channel === "clone") {
+    guidance.push("只能结构化克隆：按脏 Block 分片多次克隆，避免一次性整表拷贝，大块拆成不超过 1 MiB 的块");
+  }
+  if (channel === "none") {
+    guidance.push("Worker 不可用，第三批回退主线程分片计算（切批 + 进度 + 取消）");
+  }
+  if (caps.badListThrows === false) {
+    guidance.push("调用方自行维护可转移项白名单，不要依赖抛出异常发现误传");
+  }
+
+  return {
+    channel: channel,
+    channelDetail: channelDetail,
+    reasons: reasons,
+    guidance: guidance
+  };
+}
+//</PROBE-CORE>
+
+/* ------------------------------------------------------------------
+   采集：真机事实。全部探测都带超时，任何异常都记证据、不抛出。
+------------------------------------------------------------------ */
+
+/* 内联 Worker：file:// 下唯一可行的构造方式（脚本 URL 的 origin 为 null） */
+var WORKER_SRC = [
+  "function readSummary(buf){ var a=new Uint8Array(buf),n=a.length,sum=0,i; for(i=1;i<n-1;i++)sum=(sum+a[i])&0xff; return {len:n,head:n>=1?a[0]:-1,tail:n>=2?a[n-1]:-1,sum:sum}; }",
+  "self.onmessage=function(e){",
+  "  var d=e.data||{}; var r={tag:d.tag};",
+  "  try{",
+  "    if(d.cmd==='ping'){ r.ok=1; self.postMessage(r); return; }",
+  "    if(d.cmd==='sum'){ r.summary=readSummary(d.buf); self.postMessage(r); return; }",
+  "    if(d.cmd==='sumBack'){ r.summary=readSummary(d.buf); r.buf=d.buf; if(d.buf){ self.postMessage(r,[d.buf]); } else { self.postMessage(r); } return; }",
+  "  }catch(err){ r.err=String((err&&err.name)||err)+': '+String((err&&err.message)||''); }",
+  "  self.postMessage(r);",
+  "};"
+].join("\n");
+
+function nameMsg(e) {
+  if (!e) return "未知异常";
+  return String(e.name || "Error") + ": " + String(e.message || e);
+}
+
+function now() {
+  return (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
+}
+
+function median(nums) {
+  var a = nums.slice().sort(function (x, y) { return x - y; });
+  var n = a.length;
+  if (!n) return 0;
+  return n % 2 ? a[(n - 1) / 2] : (a[n / 2 - 1] + a[n / 2]) / 2;
+}
+
+function fmtMs(v) {
+  return (Math.round(v * 1000) / 1000) + " ms";
+}
+
+function makeBlobWorker() {
+  if (typeof Worker === "undefined") return { worker: null, err: "Worker 构造函数不可用" };
+  if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+    return { worker: null, err: "URL.createObjectURL 不可用" };
+  }
+  if (typeof Blob === "undefined") return { worker: null, err: "Blob 不可用" };
+  try {
+    var url = URL.createObjectURL(new Blob([WORKER_SRC], { type: "text/javascript" }));
+    var w = new Worker(url);
+    return { worker: w, url: url };
+  } catch (e) {
+    return { worker: null, err: nameMsg(e) };
+  }
+}
+
+/* 与 Worker 往返一次；transfer 才是真转移，不传则只是结构化克隆 */
+function callWorker(w, msg, timeoutMs, transfer) {
+  return new Promise(function (res) {
+    var done = false;
+    var t = setTimeout(function () {
+      if (done) return; done = true; cleanup();
+      res({ timedOut: true });
+    }, timeoutMs || 3000);
+    function cleanup() {
+      clearTimeout(t);
+      try { w.removeEventListener("message", onm); w.removeEventListener("error", one); } catch (_) {}
+    }
+    function onm(ev) { if (done) return; done = true; cleanup(); res({ data: ev.data }); }
+    function one(ev) {
+      if (done) return; done = true; cleanup();
+      res({ error: String((ev && (ev.message || ev.type)) || "error") });
+    }
+    w.addEventListener("message", onm);
+    w.addEventListener("error", one);
+    try {
+      if (transfer && transfer.length) w.postMessage(msg, transfer);
+      else w.postMessage(msg);
+    } catch (e) {
+      if (done) return; done = true; cleanup();
+      res({ error: nameMsg(e) });
+    }
+  });
+}
+
+async function collect() {
+  var caps = {};
+  var rows = [];
+  var meta = {};
+  var SEED = 0x1234;
+
+  /* 环境 */
+  rows.push({ group: "环境", name: "协议 / 来源", status: "info", detail: location.protocol + " · origin=" + String(location.origin || "opaque") });
+  rows.push({ group: "环境", name: "User-Agent", status: "info", detail: navigator.userAgent });
+
+  /* 通道基础 */
+  var bw = makeBlobWorker();
+  caps.workerOk = false;
+  rows.push({ group: "通道基础", name: "Blob URL 内联 Worker 构造", status: bw.worker ? "ok" : "no", detail: bw.worker ? "构造成功" : bw.err });
+  if (!bw.worker) {
+    rows.push({ group: "通道基础", name: "内联 Worker 回消息", status: "no", detail: bw.err || "Worker 不可构造，未测" });
+    return { caps: caps, rows: rows, meta: meta };
+  }
+
+  var ping = await callWorker(bw.worker, { cmd: "ping", tag: "ping" });
+  caps.workerOk = !!(ping.data && ping.data.ok === 1);
+  rows.push({ group: "通道基础", name: "内联 Worker 回消息", status: caps.workerOk ? "ok" : "no", detail: caps.workerOk ? "ping 回包成功" : (ping.timedOut ? "超时未回包" : (ping.error || "未回包")) });
+  if (!caps.workerOk) {
+    try { bw.worker.terminate(); } catch (_) {}
+    return { caps: caps, rows: rows, meta: meta };
+  }
+
+  /* 空往返基线：5 次取中位数，作为「转移本身有无整份拷贝」的参照 */
+  var pingMs = [];
+  for (var k = 0; k < 5; k++) {
+    var t0 = now();
+    await callWorker(bw.worker, { cmd: "ping", tag: "ping" });
+    pingMs.push(now() - t0);
+  }
+  meta.pingMs = median(pingMs);
+  rows.push({ group: "通道基础", name: "空往返耗时（5 次中位数）", status: "info", detail: fmtMs(meta.pingMs) });
+
+  /* 多尺寸转移：每次新建缓冲，转移后主线程侧应失效（byteLength=0） */
+  var SIZES = [16, 4096, 1048576, 16777216];
+  var perSize = [];
+  var allLen = true, allContent = true;
+  for (var s = 0; s < SIZES.length; s++) {
+    var size = SIZES[s];
+    var ab = new ArrayBuffer(size);
+    fillPattern(ab, SEED);
+    var exp = expectedSummary(SEED, size);
+    var t1 = now();
+    var res = await callWorker(bw.worker, { cmd: "sum", tag: "sum", buf: ab }, 4000, [ab]);
+    var dt = now() - t1;
+    var got = res.data && res.data.summary;
+    var detached = (ab.byteLength === 0);
+    var lenOk = !!(got && got.len === size);
+    var contentOk = !!(got && got.len === exp.len && got.head === exp.head && got.tail === exp.tail && got.sum === exp.sum);
+    if (!lenOk) allLen = false;
+    if (!contentOk) allContent = false;
+    perSize.push({ size: size, ms: dt, detached: detached, lenOk: lenOk, contentOk: contentOk, err: res.error || null, got: got || null });
+    var label = size >= 1048576 ? (size / 1048576) + " MiB" : size >= 1024 ? (size / 1024) + " KB" : size + " B";
+    rows.push({
+      group: "多尺寸转移",
+      name: "转移 " + label,
+      status: (detached && lenOk && contentOk) ? "ok" : "no",
+      detail: "耗时 " + fmtMs(dt) + " · Worker 收到 " + String(got ? got.len : (res.error ? res.error : "无")) + " 字节 · 主线程侧 " + (detached ? "已失效(byteLength=0)" : "未失效(byteLength=" + ab.byteLength + ")") + " · 内容 " + (contentOk ? "一致" : "不一致")
+    });
+  }
+  meta.perSize = perSize;
+
+  var small = perSize[0];
+  var big = perSize[perSize.length - 1];
+  caps.transferOk = !!(small && small.detached && small.lenOk);
+  caps.contentOk = allLen && allContent;
+  caps.bigOk = !!(big && big.detached && big.contentOk);
+  meta.bigExtraMs = big ? (big.ms - meta.pingMs) : null;
+  rows.push({ group: "多尺寸转移", name: "16 MiB 转移相对空往返的额外耗时", status: "info", detail: fmtMs(meta.bigExtraMs === null ? 0 : meta.bigExtraMs) + "（参考值，不参与判定）" });
+
+  /* detach 语义：转移后访问原缓冲应抛错（而非静默读到空数据） */
+  var abD = new ArrayBuffer(16);
+  await callWorker(bw.worker, { cmd: "sum", tag: "det", buf: abD }, 2000, [abD]);
+  var detachedThrow = false;
+  try { new DataView(abD).getUint8(0); } catch (e2) { detachedThrow = true; }
+  caps.detachedThrow = detachedThrow;
+  rows.push({ group: "转移正确性", name: "转移后访问原缓冲抛错", status: detachedThrow ? "ok" : "warn", detail: detachedThrow ? "detach 语义符合规范：访问抛错" : "未抛错，detach 语义与规范不符，生命周期处理需谨慎" });
+
+  /* 结构化克隆对照：不传 transfer，主线程缓冲应仍有效 */
+  var abC = new ArrayBuffer(4096);
+  fillPattern(abC, SEED);
+  var resC = await callWorker(bw.worker, { cmd: "sum", tag: "clone", buf: abC });
+  var gotC = resC.data && resC.data.summary;
+  caps.cloneOk = !!(gotC && gotC.len === 4096 && abC.byteLength === 4096);
+  rows.push({ group: "对照与边界", name: "结构化克隆对照（不传 transfer）", status: caps.cloneOk ? "ok" : "no", detail: caps.cloneOk ? "主线程缓冲仍有效(4096)，Worker 收到 4096" : ("主线程 byteLength=" + abC.byteLength + "，Worker 收到 " + String(gotC ? gotC.len : "无")) });
+
+  /* TypedArray 视图转移：传底层 buffer，视图应随之失效 */
+  var v8 = new Uint8Array(16);
+  fillPattern(v8.buffer, SEED);
+  var resV = await callWorker(bw.worker, { cmd: "sum", tag: "view", buf: v8.buffer }, 2000, [v8.buffer]);
+  var gotV = resV.data && resV.data.summary;
+  caps.viewTransferOk = (v8.byteLength === 0) && !!(gotV && gotV.len === 16);
+  rows.push({ group: "对照与边界", name: "TypedArray 视图转移（传 buffer 而非视图）", status: caps.viewTransferOk ? "ok" : "no", detail: caps.viewTransferOk ? "视图随底层缓冲一并失效(byteLength=0)，Worker 收到 16" : ("视图 byteLength=" + v8.byteLength + "，Worker 收到 " + String(gotV ? gotV.len : "无")) });
+
+  /* 双向转移：Worker 读后把缓冲转移回主线程 */
+  var abR = new ArrayBuffer(1048576);
+  fillPattern(abR, SEED);
+  var resR = await callWorker(bw.worker, { cmd: "sumBack", tag: "rt", buf: abR }, 4000, [abR]);
+  var backBuf = resR.data && resR.data.buf;
+  var rtLen = (backBuf && typeof backBuf.byteLength === "number") ? backBuf.byteLength : -1;
+  var rtContent = false;
+  if (backBuf && rtLen === 1048576) rtContent = verifyAgainst(backBuf, SEED).ok;
+  caps.roundtripOk = (rtLen === 1048576) && rtContent;
+  rows.push({ group: "对照与边界", name: "双向转移（Worker 读后转移回主线程）", status: caps.roundtripOk ? "ok" : "no", detail: caps.roundtripOk ? "回到主线程 1 MiB，内容一致" : ("回到主线程 " + rtLen + " 字节，内容" + (rtContent ? "一致" : "不一致") + (resR.error ? "，错误 " + resR.error : "")) });
+
+  /* 不可转移对象进 transfer list：抛错还是被静默忽略 */
+  var plainThrows = false;
+  try { bw.worker.postMessage({ cmd: "ping", tag: "bad1" }, [{}]); } catch (e3) { plainThrows = true; }
+  var dupThrows = false;
+  try { var abX = new ArrayBuffer(8); bw.worker.postMessage({ cmd: "ping", tag: "bad2" }, [abX, abX]); } catch (e4) { dupThrows = true; }
+  caps.badListThrows = plainThrows || dupThrows;
+  rows.push({ group: "对照与边界", name: "不可转移对象进 transfer list", status: caps.badListThrows ? "ok" : "warn", detail: "普通对象：" + (plainThrows ? "抛错" : "被忽略") + "；同一缓冲传两次：" + (dupThrows ? "抛错" : "被忽略") });
+
+  try { bw.worker.terminate(); } catch (_) {}
+  if (bw.url) { try { URL.revokeObjectURL(bw.url); } catch (_) {} }
+
+  return { caps: caps, rows: rows, meta: meta };
+}
+
+/* ------------------------------------------------------------------
+   渲染
+------------------------------------------------------------------ */
+function statusText(s) {
+  return s === "ok" ? "可用" : s === "no" ? "不可用" : s === "warn" ? "受限" : "记录";
+}
+function esc(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function render(caps, rows, meta) {
+  var j = judgeTransfer(caps);
+  var chText = j.channel === "transfer" ? "零拷贝转移可用"
+    : j.channel === "transfer-partial" ? "仅部分转移可用"
+    : j.channel === "clone" ? "仅结构化克隆"
+    : j.channel === "none" ? "不可用（回退主线程）"
+    : "未判定";
+
+  var html = "";
+  html += '<div class="verdict">';
+  html += '<p class="big">跨线程通道：' + esc(chText) + '</p>';
+  html += '<p class="note" style="margin:4px 0 0">' + esc(j.channelDetail) + '</p>';
+  if (j.reasons.length) {
+    html += "<p style='margin:12px 0 0'><b>判定依据</b></p><ul>";
+    j.reasons.forEach(function (r) { html += "<li>" + esc(r) + "</li>"; });
+    html += "</ul>";
+  }
+  if (j.guidance.length) {
+    html += "<p style='margin:12px 0 0'><b>落地约束与回退</b></p><ul>";
+    j.guidance.forEach(function (r) { html += "<li>" + esc(r) + "</li>"; });
+    html += "</ul>";
+  }
+  html += "</div>";
+
+  html += "<h2>逐项实测</h2>";
+  html += "<table><tbody>";
+  var lastGroup = null;
+  rows.forEach(function (r) {
+    if (r.group !== lastGroup) {
+      lastGroup = r.group;
+      html += '<tr><td colspan="2" style="background:#eef1f4;font-weight:600">' + esc(r.group) + "</td></tr>";
+    }
+    html += "<tr><th>" + esc(r.name) + '</th><td><span class="s-' + r.status + '">' + esc(statusText(r.status)) + "</span> · " + esc(r.detail) + "</td></tr>";
+  });
+  html += "</tbody></table>";
+
+  html += "<h2>原始事实（供回贴）</h2>";
+  html += "<pre>" + esc(JSON.stringify({ caps: caps, verdict: j, meta: meta }, null, 2)) + "</pre>";
+
+  document.getElementById("report").innerHTML = html;
+}
+
+var LAST = null;
+async function run() {
+  document.getElementById("report").innerHTML = '<p class="note">正在检测……</p>';
+  try {
+    var got = await collect();
+    LAST = got;
+    render(got.caps, got.rows, got.meta);
+  } catch (e) {
+    document.getElementById("report").innerHTML = '<p class="s-no">检测过程异常：' + esc(nameMsg(e)) + "</p>";
+  }
+}
+document.getElementById("rerun").addEventListener("click", run);
+document.getElementById("copy").addEventListener("click", function () {
+  if (!LAST) return;
+  var text = JSON.stringify({ url: location.href, ua: navigator.userAgent, caps: LAST.caps, verdict: judgeTransfer(LAST.caps), meta: LAST.meta }, null, 2);
+  var done = function () { var b = document.getElementById("copy"); b.textContent = "已复制"; setTimeout(function () { b.textContent = "复制报告"; }, 1200); };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done, done);
+  } else { done(); }
+});
+run();
+</script>
+</body>
+</html>

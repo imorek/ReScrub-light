@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worker / SharedArrayBuffer 可行性检测 · ReScrub-light</title>
+<style>
+  body{margin:0;padding:24px;font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:#1f2328;background:#f6f7f9}
+  h1{font-size:20px;margin:0 0 6px}
+  h2{font-size:16px;margin:22px 0 8px}
+  .note{color:#57606a;margin:0 0 14px}
+  .bar{margin:0 0 16px}
+  button{font:inherit;padding:6px 14px;border:1px solid #d0d7de;border-radius:6px;background:#f6f8fa;cursor:pointer}
+  button:hover{background:#eef1f4}
+  table{border-collapse:collapse;width:100%;background:#fff}
+  th,td{border:1px solid #d0d7de;padding:6px 10px;text-align:left;vertical-align:top;font-size:13px}
+  th{background:#f6f8fa;font-weight:600;width:26%}
+  .s-ok{color:#1a7f37;font-weight:600}
+  .s-no{color:#cf222e;font-weight:600}
+  .s-warn{color:#9a6700;font-weight:600}
+  .s-info{color:#57606a}
+  .verdict{background:#fff;border:1px solid #d0d7de;border-radius:8px;padding:14px 16px;margin:0 0 12px}
+  .verdict .big{font-size:15px;font-weight:600}
+  ul{margin:8px 0 0;padding-left:22px}
+  li{margin:2px 0}
+  code{background:#f6f8fa;padding:1px 5px;border-radius:4px;font-family:ui-monospace,Consolas,monospace}
+  pre{white-space:pre-wrap;word-break:break-all;background:#fff;border:1px solid #d0d7de;border-radius:8px;padding:12px}
+</style>
+</head>
+<body>
+<h1>Worker / SharedArrayBuffer 可行性检测</h1>
+<p class="note">判定第三批「Worker 分片计算」能走哪条路径。双击本文件即可运行（<code>file://</code> 协议下同样可用），不需要服务器、不联网。检测全程只在本页内创建临时 Worker 与临时数据库，不触碰工作簿数据。</p>
+<p class="bar"><button id="rerun">重新检测</button> <button id="copy">复制报告</button></p>
+
+<div id="report">
+  <p class="note">正在检测……</p>
+</div>
+
+<script>
+//<PROBE-CORE>
+/* ------------------------------------------------------------------
+   能力判定核心：纯函数，不引用 DOM / 浏览器全局，便于离线复算与断言。
+   入参 caps 为采集到的事实，出参为落地路径结论。
+------------------------------------------------------------------ */
+function judgeCapabilities(caps) {
+  caps = caps || {};
+  var reasons = [];
+  var fallback = [];
+
+  /* —— 第三批：Worker 分片计算能否落地 —— */
+  var batch3, batch3Detail;
+  if (caps.blobWorker === true) {
+    batch3 = "blob-worker";
+    batch3Detail = "可构造内联 Blob URL Worker（file:// 下唯一可行构造方式）";
+  } else if (caps.scriptWorker === true) {
+    batch3 = "script-url";
+    batch3Detail = "同源脚本 URL 可直接作 Worker 脚本";
+  } else {
+    batch3 = "unavailable";
+    batch3Detail = "Worker 无法构造，第三批不落地，回退主线程分片计算";
+  }
+
+  /* —— 跨线程数据通道：能共享还是只能转移 —— */
+  var shared, sharedDetail;
+  if (caps.sabType === true && caps.sabConstruct === true) {
+    shared = "sab";
+    sharedDetail = "SharedArrayBuffer 可实例化，可用零拷贝共享视图";
+  } else if (caps.transferDetach === true) {
+    shared = "transfer";
+    sharedDetail = "SAB 不可用，改用可转移 ArrayBuffer（postMessage 第二参数转移，原缓冲失效）";
+  } else {
+    shared = "none";
+    sharedDetail = "SAB 与可转移缓冲均不可用，只剩结构化克隆，跨线程有整份拷贝开销";
+  }
+
+  /* —— 原因归集 —— */
+  if (caps.sabType === true && caps.sabConstruct !== true) {
+    reasons.push("SharedArrayBuffer 构造函数存在，但实例化抛错：跨域隔离未生效所致，不是浏览器不支持");
+  }
+  if (caps.sabType !== true) {
+    reasons.push("宿主未暴露 SharedArrayBuffer，SAB 方案整体不可用");
+  }
+  if (caps.crossOriginIsolated !== true) {
+    reasons.push("crossOriginIsolated=false：跨域隔离响应头未生效，SAB 与 Atomics.wait 被禁用");
+  }
+  if (caps.blobWorker === true && caps.scriptWorker !== true) {
+    reasons.push("同源脚本 URL 不能作 Worker 脚本（file:// 下 origin 为 null），Worker 源码必须内联或打包成字符串");
+  }
+  if (batch3 !== "unavailable" && caps.workerHasDCS === false) {
+    reasons.push("Worker 内没有 DecompressionStream，解压类任务不能直接搬进 Worker");
+  }
+  if (caps.importScriptsOk !== true && batch3 !== "unavailable") {
+    reasons.push("Worker 内 importScripts 取不到工程模块，Worker 侧无法直接复用现有 js/ 代码，需另行注入");
+  }
+
+  /* —— 回退与约束 —— */
+  if (batch3 === "unavailable") {
+    fallback.push("第三批降级为主线程分片计算：切批 + 进度 + 取消，不引入多线程");
+  }
+  if (batch3 === "blob-worker") {
+    fallback.push("Worker 用 Blob URL 内联构造，源码随主线程字符串传入，不走 new Worker(脚本路径)");
+  }
+  if (shared !== "sab") {
+    fallback.push("跨线程只传可转移 ArrayBuffer 或结构化克隆，按脏 Block 传差分，不设计 SharedArrayBuffer 依赖");
+  }
+  if (caps.transferDetach !== true && batch3 !== "unavailable") {
+    fallback.push("转移缓冲也不可用时，跨线程大块数据改为分片多次克隆，避免一次性整表拷贝");
+  }
+
+  return {
+    batch3: batch3,
+    batch3Detail: batch3Detail,
+    shared: shared,
+    sharedDetail: sharedDetail,
+    reasons: reasons,
+    fallback: fallback
+  };
+}
+//</PROBE-CORE>
+
+/* ------------------------------------------------------------------
+   采集：真机事实。全部探测都带超时，任何异常都记证据、不抛出。
+------------------------------------------------------------------ */
+var WORKER_SRC = [
+  "self.onmessage=function(e){",
+  "var d=e.data||{}, r={tag:d.tag};",
+  "try{",
+  "  if(d.cmd==='ping'){",
+  "    r.ok=1;",
+  "    r.hasSABType=(typeof SharedArrayBuffer!=='undefined');",
+  "    r.coi=(self.crossOriginIsolated===true);",
+  "    r.hasAtomics=(typeof Atomics!=='undefined');",
+  "    r.hasDCS=(typeof DecompressionStream!=='undefined');",
+  "  }else if(d.cmd==='sab'){",
+  "    var b=new SharedArrayBuffer(16); r.sabOk=1;",
+  "  }else if(d.cmd==='transfer'){",
+  "    r.byteLength=(d.buf?d.buf.byteLength:-1);",
+  "  }else if(d.cmd==='import'){",
+  "    importScripts('js/core.js'); r.imported=1;",
+  "  }",
+  "}catch(err){",
+  "  r.err=String((err&&err.name)||err)+': '+String((err&&err.message)||'');",
+  "}",
+  "self.postMessage(r);",
+  "};"
+].join("\n");
+
+function nameMsg(e) {
+  if (!e) return "未知异常";
+  return String(e.name || "Error") + ": " + String(e.message || e);
+}
+
+function makeBlobWorker() {
+  if (typeof Worker === "undefined") return { worker: null, err: "Worker 构造函数不可用" };
+  if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+    return { worker: null, err: "URL.createObjectURL 不可用" };
+  }
+  if (typeof Blob === "undefined") return { worker: null, err: "Blob 不可用" };
+  try {
+    var url = URL.createObjectURL(new Blob([WORKER_SRC], { type: "text/javascript" }));
+    var w = new Worker(url);
+    return { worker: w, url: url };
+  } catch (e) {
+    return { worker: null, err: nameMsg(e) };
+  }
+}
+
+function callWorker(w, msg, timeoutMs, transfer) {
+  return new Promise(function (res) {
+    var done = false;
+    var t = setTimeout(function () {
+      if (done) return; done = true; cleanup();
+      res({ timedOut: true });
+    }, timeoutMs || 3000);
+    function cleanup() {
+      clearTimeout(t);
+      try { w.removeEventListener("message", onm); w.removeEventListener("error", one); } catch (_) {}
+    }
+    function onm(ev) { if (done) return; done = true; cleanup(); res({ data: ev.data }); }
+    function one(ev) {
+      if (done) return; done = true; cleanup();
+      res({ error: String((ev && (ev.message || ev.type)) || "error") });
+    }
+    w.addEventListener("message", onm);
+    w.addEventListener("error", one);
+    if (transfer && transfer.length) w.postMessage(msg, transfer);
+    else w.postMessage(msg);
+  });
+}
+
+function probeScriptWorker() {
+  var out = { construct: false, err: "", note: "" };
+  if (typeof Worker === "undefined") { out.err = "Worker 构造函数不可用"; return out; }
+  try {
+    var w = new Worker("js/core.js");
+    out.construct = true;
+    out.note = "构造未抛错；脚本能否作 Worker 使用需另验（构造抛错才是安全限制）";
+    try { w.terminate(); } catch (_) {}
+  } catch (e) {
+    out.err = nameMsg(e);
+  }
+  return out;
+}
+
+function probeSAB() {
+  var out = { type: typeof SharedArrayBuffer, construct: false, atomics: false, err: "", readBack: null };
+  try {
+    var s = new SharedArrayBuffer(16);
+    out.construct = true;
+    if (typeof Atomics !== "undefined") {
+      var ia = new Int32Array(s);
+      Atomics.store(ia, 0, 0x5A5A);
+      out.readBack = Atomics.load(ia, 0);
+      out.atomics = out.readBack === 0x5A5A;
+    }
+  } catch (e) {
+    out.err = nameMsg(e);
+  }
+  return out;
+}
+
+async function probeLocks() {
+  if (!navigator || !navigator.locks || typeof navigator.locks.request !== "function") return { ok: false, detail: "navigator.locks 不可用" };
+  try {
+    await navigator.locks.request("rs-probe-lock", { mode: "exclusive" }, function () {});
+    return { ok: true, detail: "可申请写锁" };
+  } catch (e) {
+    return { ok: false, detail: nameMsg(e) };
+  }
+}
+
+function probeBroadcast() {
+  return new Promise(function (res) {
+    if (typeof BroadcastChannel === "undefined") return res({ ok: false, detail: "BroadcastChannel 不可用" });
+    var got = false;
+    var bc;
+    try { bc = new BroadcastChannel("rs-probe-bc"); }
+    catch (e) { return res({ ok: false, detail: nameMsg(e) }); }
+    var t = setTimeout(function () {
+      if (got) return;
+      try { bc.close(); } catch (_) {}
+      res({ ok: false, detail: "本页自收未回，构造可用但跨标签能力需两标签页实测" });
+    }, 1200);
+    bc.onmessage = function () {
+      got = true; clearTimeout(t);
+      try { bc.close(); } catch (_) {}
+      res({ ok: true, detail: "本页自收成功，可构造；跨标签能力需两标签页实测" });
+    };
+    try { bc.postMessage(1); }
+    catch (e) { clearTimeout(t); res({ ok: false, detail: nameMsg(e) }); }
+  });
+}
+
+function probeIdb() {
+  return new Promise(function (res) {
+    if (typeof indexedDB === "undefined") return res({ ok: false, detail: "indexedDB 不可用" });
+    var req;
+    try { req = indexedDB.open("rs-probe-db", 1); }
+    catch (e) { return res({ ok: false, detail: nameMsg(e) }); }
+    var settled = false;
+    var t = setTimeout(function () {
+      if (settled) return; settled = true;
+      res({ ok: false, detail: "打开超时（可能被无痕模式或策略阻止）" });
+    }, 1500);
+    req.onsuccess = function () {
+      if (settled) return; settled = true; clearTimeout(t);
+      try { req.result.close(); } catch (_) {}
+      try { indexedDB.deleteDatabase("rs-probe-db"); } catch (_) {}
+      res({ ok: true, detail: "可打开并删除测试库" });
+    };
+    req.onerror = function () {
+      if (settled) return; settled = true; clearTimeout(t);
+      res({ ok: false, detail: nameMsg(req.error) });
+    };
+    req.onblocked = function () {
+      if (settled) return; settled = true; clearTimeout(t);
+      res({ ok: false, detail: "被其它标签页锁定（blocked）" });
+    };
+  });
+}
+
+async function collect() {
+  var caps = {};
+  var rows = [];
+
+  /* 环境 */
+  var proto = location.protocol;
+  var coi = (typeof self !== "undefined" && self.crossOriginIsolated === true);
+  caps.crossOriginIsolated = coi;
+  rows.push({ group: "环境", name: "协议 / 来源", status: "info", detail: proto + " · origin=" + String(location.origin || "opaque") });
+  rows.push({ group: "环境", name: "crossOriginIsolated", status: coi ? "ok" : "warn", detail: coi ? "已跨域隔离，SAB 可用" : "未跨域隔离，SAB 被禁用" });
+  rows.push({ group: "环境", name: "User-Agent", status: "info", detail: navigator.userAgent });
+
+  /* SharedArrayBuffer */
+  var sab = probeSAB();
+  caps.sabType = sab.type === "function" || sab.type === "object";
+  caps.sabConstruct = sab.construct;
+  rows.push({ group: "SharedArrayBuffer", name: "构造函数存在", status: caps.sabType ? "ok" : "no", detail: "typeof SharedArrayBuffer = " + sab.type });
+  rows.push({ group: "SharedArrayBuffer", name: "可实例化 new SharedArrayBuffer(16)", status: sab.construct ? "ok" : "no", detail: sab.construct ? "成功" : (sab.err || "失败") });
+  rows.push({ group: "SharedArrayBuffer", name: "Atomics 读写", status: sab.atomics ? "ok" : (sab.construct ? "no" : "info"), detail: sab.construct ? ("写 0x5A5A 读回 " + String(sab.readBack)) : "SAB 不可实例化，Atomics 无法在同块上验证" });
+
+  /* 同源脚本 Worker */
+  var sw = probeScriptWorker();
+  caps.scriptWorker = sw.construct;
+  rows.push({ group: "Worker", name: "new Worker('js/core.js') 构造", status: sw.construct ? "ok" : "no", detail: sw.construct ? sw.note : sw.err });
+
+  /* Blob 内联 Worker */
+  var bw = makeBlobWorker();
+  caps.blobWorker = false;
+  rows.push({ group: "Worker", name: "Blob URL 内联 Worker 构造", status: bw.worker ? "ok" : "no", detail: bw.worker ? "构造成功" : bw.err });
+
+  if (bw.worker) {
+    var ping = await callWorker(bw.worker, { cmd: "ping", tag: "ping" });
+    if (ping.data && ping.data.ok === 1) {
+      caps.blobWorker = true;
+      rows.push({ group: "Worker", name: "内联 Worker 回消息", status: "ok", detail: "ping 回包成功" });
+      caps.workerHasDCS = ping.data.hasDCS === true;
+      rows.push({ group: "Worker", name: "Worker 内 DecompressionStream", status: caps.workerHasDCS ? "ok" : "warn", detail: caps.workerHasDCS ? "可用" : "不可用，解压任务不能搬进 Worker" });
+      rows.push({ group: "Worker", name: "Worker 内 crossOriginIsolated", status: ping.data.coi ? "ok" : "warn", detail: String(ping.data.coi) });
+      rows.push({ group: "Worker", name: "Worker 内 SharedArrayBuffer 构造", status: "info", detail: "待下一步实测" });
+    } else {
+      rows.push({ group: "Worker", name: "内联 Worker 回消息", status: "no", detail: ping.timedOut ? "超时未回包" : (ping.error || "未回包") });
+    }
+    if (ping.data && ping.data.ok === 1) {
+      var wsab = await callWorker(bw.worker, { cmd: "sab", tag: "sab" });
+      rows.push({ group: "Worker", name: "Worker 内 SharedArrayBuffer 实例化", status: (wsab.data && wsab.data.sabOk === 1) ? "ok" : "no", detail: (wsab.data && wsab.data.sabOk === 1) ? "成功" : ((wsab.data && wsab.data.err) || wsab.error || "失败") });
+
+      /* 可转移 ArrayBuffer：必须真的传 transfer list，否则测的只是结构化克隆 */
+      var ab = new ArrayBuffer(16);
+      var tb = await callWorker(bw.worker, { cmd: "transfer", tag: "transfer", buf: ab }, 2000, [ab]);
+      if (tb.data && typeof tb.data.byteLength === "number") {
+        tb.data.__detached = (ab.byteLength === 0);
+      }
+      caps.transferDetach = !!(tb.data && tb.data.byteLength === 16 && ab.byteLength === 0);
+      rows.push({ group: "Worker", name: "postMessage 转移 ArrayBuffer", status: caps.transferDetach ? "ok" : "no", detail: caps.transferDetach ? "Worker 收到 16 字节，主线程侧缓冲已失效（byteLength=0）" : ("Worker 收到 " + String(tb.data && tb.data.byteLength) + " 字节，主线程侧 byteLength=" + String(ab.byteLength)) });
+
+      /* importScripts 取工程模块 */
+      var imp = await callWorker(bw.worker, { cmd: "import", tag: "import" }, 2500);
+      caps.importScriptsOk = !!(imp.data && imp.data.imported === 1);
+      rows.push({ group: "Worker", name: "Worker 内 importScripts('js/core.js')", status: caps.importScriptsOk ? "ok" : "no", detail: caps.importScriptsOk ? "取到工程模块" : ((imp.data && imp.data.err) || imp.error || "失败") });
+    }
+    try { bw.worker.terminate(); } catch (_) {}
+    if (bw.url) { try { URL.revokeObjectURL(bw.url); } catch (_) {} }
+  }
+
+  /* 相关能力：第五批跨标签页协调前置 */
+  var lk = await probeLocks();
+  caps.locksOk = lk.ok;
+  rows.push({ group: "相关能力", name: "Web Locks", status: lk.ok ? "ok" : "warn", detail: lk.detail });
+  var bc = await probeBroadcast();
+  caps.bcOk = bc.ok;
+  rows.push({ group: "相关能力", name: "BroadcastChannel", status: bc.ok ? "warn" : "no", detail: bc.detail });
+  var idb = await probeIdb();
+  caps.idbOk = idb.ok;
+  rows.push({ group: "相关能力", name: "IndexedDB", status: idb.ok ? "ok" : "warn", detail: idb.detail });
+
+  return { caps: caps, rows: rows };
+}
+
+/* ------------------------------------------------------------------
+   渲染
+------------------------------------------------------------------ */
+function statusText(s) {
+  return s === "ok" ? "可用" : s === "no" ? "不可用" : s === "warn" ? "受限" : "记录";
+}
+function esc(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function render(caps, rows) {
+  var j = judgeCapabilities(caps);
+  var batch3Text = j.batch3 === "unavailable" ? "不可落地（回退主线程）"
+    : j.batch3 === "script-url" ? "可落地（同源脚本 URL）" : "可落地（Blob URL 内联）";
+  var sharedText = j.shared === "sab" ? "可共享内存" : j.shared === "transfer" ? "仅可转移缓冲" : "仅可克隆";
+
+  var html = "";
+  html += '<div class="verdict">';
+  html += '<p class="big">第三批 Worker 分片计算：' + esc(batch3Text) + '</p>';
+  html += '<p class="note" style="margin:4px 0 0">' + esc(j.batch3Detail) + '</p>';
+  html += '<p class="big" style="margin-top:10px">跨线程数据通道：' + esc(sharedText) + '</p>';
+  html += '<p class="note" style="margin:4px 0 0">' + esc(j.sharedDetail) + '</p>';
+  if (j.reasons.length) {
+    html += "<p style='margin:12px 0 0'><b>判定依据</b></p><ul>";
+    j.reasons.forEach(function (r) { html += "<li>" + esc(r) + "</li>"; });
+    html += "</ul>";
+  }
+  if (j.fallback.length) {
+    html += "<p style='margin:12px 0 0'><b>落地约束与回退</b></p><ul>";
+    j.fallback.forEach(function (r) { html += "<li>" + esc(r) + "</li>"; });
+    html += "</ul>";
+  }
+  html += "</div>";
+
+  html += "<h2>逐项实测</h2>";
+  html += "<table><tbody>";
+  var lastGroup = null;
+  rows.forEach(function (r) {
+    if (r.group !== lastGroup) {
+      lastGroup = r.group;
+      html += '<tr><td colspan="2" style="background:#eef1f4;font-weight:600">' + esc(r.group) + "</td></tr>";
+    }
+    html += "<tr><th>" + esc(r.name) + '</th><td><span class="s-' + r.status + '">' + esc(statusText(r.status)) + "</span> · " + esc(r.detail) + "</td></tr>";
+  });
+  html += "</tbody></table>";
+
+  html += "<h2>原始事实（供回贴）</h2>";
+  html += "<pre>" + esc(JSON.stringify({ caps: caps, verdict: j }, null, 2)) + "</pre>";
+
+  document.getElementById("report").innerHTML = html;
+}
+
+var LAST = null;
+async function run() {
+  document.getElementById("report").innerHTML = '<p class="note">正在检测……</p>';
+  try {
+    var got = await collect();
+    LAST = got;
+    render(got.caps, got.rows);
+  } catch (e) {
+    document.getElementById("report").innerHTML = '<p class="s-no">检测过程异常：' + esc(nameMsg(e)) + "</p>";
+  }
+}
+document.getElementById("rerun").addEventListener("click", run);
+document.getElementById("copy").addEventListener("click", function () {
+  if (!LAST) return;
+  var text = JSON.stringify({ url: location.href, ua: navigator.userAgent, caps: LAST.caps, verdict: judgeCapabilities(LAST.caps) }, null, 2);
+  var done = function () { var b = document.getElementById("copy"); b.textContent = "已复制"; setTimeout(function () { b.textContent = "复制报告"; }, 1200); };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done, done);
+  } else { done(); }
+});
+run();
+</script>
+</body>
+</html>

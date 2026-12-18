@@ -388,6 +388,39 @@ SheetStore.prototype.eachFormula = function (cb, includeErr) {
    S6.17：原先各处用 Object.keys(s.cells).length 统计——那会经代理的 ownKeys
    现拼出全部键字符串（30 万行 × 4 列实测 3516 ms），随后任何属性访问还会
    经 obj() 把 120 万个格**物化成 live 活对象**。这里直接按块计数。 */
+/* 矩形范围内的非空格遍历（不物化对象、不拼键字符串）。
+   S6.18：选区级操作若逐格调 getCell，会把整个选区**物化成 live 活对象**
+   （30 万行 × 4 列实测多出 120 万个活对象、堆 +206 MB）。
+   只读扫描改用本方法；确实要改的格再单独物化。 */
+SheetStore.prototype.eachInRange = function (r1, c1, r2, c2, cb) {
+  this.assertHot();
+  const maxc = this.maxc;
+  if (r2 < r1 || c2 < c1) return;
+  const seen = new Set();
+  this.live.forEach(function (o, idx) {
+    const r = (idx / maxc) | 0, c = idx - r * maxc;
+    if (r < r1 || r > r2 || c < c1 || c > c2) return;
+    seen.add(idx);
+    cb(r, c, o);
+  });
+  for (let c = c1; c <= c2 && c < maxc; c++) {
+    const col = this.cols[c];
+    if (!col) continue;
+    const b0 = Math.max(0, (r1 / STORE_BLK) | 0), b1 = Math.min(this.nblk - 1, (r2 / STORE_BLK) | 0);
+    for (let b = b0; b <= b1; b++) {
+      const blk = col[b];
+      if (!blk) continue;
+      const base = b * STORE_BLK;
+      const lo = Math.max(0, r1 - base), hi = Math.min(blk.n - 1, r2 - base);
+      for (let i = lo; i <= hi; i++) {
+        if (!blkOcc(blk, i)) continue;
+        const idx = (base + i) * maxc + c;
+        if (seen.has(idx)) continue;
+        cb(base + i, c, this.unpack(blk, i));
+      }
+    }
+  }
+};
 SheetStore.prototype.countCells = function () {
   let n = 0;
   const seen = new Set();

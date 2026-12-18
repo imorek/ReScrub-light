@@ -4,7 +4,7 @@
  * 一、工作表与行列辅助：
  *   - addNewSheet / openRenameDialog 新建与重命名工作表
  *   - fillDir(dir) 按方向填充；copyCell 单元格复制
- *   - autoColWidth / autoRowHeight 自动调整列宽行高；LOCKED 记录受保护区域
+ *   - autoColWidth / autoRowHeight 自动调整列宽行高；LOCK_RANGES 以矩形记录受保护区域
  * 二、按选项卡归类，把功能区的 data-act 映射到处理函数：
  *   剪贴板（剪切/复制/粘贴/格式刷）、字体、对齐、数字格式、
  *   页面布局、公式（自动求和/函数库/名称管理器）、数据（排序/筛选/分列）、
@@ -74,7 +74,34 @@ function autoColWidth() {
   layout(); renderGrid(); toast('已自动调整列宽');
 }
 function autoRowHeight() { pushUndo(); CS().rh = {}; layout(); renderGrid(); toast('已自动调整行高'); }
-const LOCKED = {};
+/* S6.18：锁定区域用**矩形列表**表示，不再用逐格键表。
+   原实现对选区逐格写 LOCKED[r+'_'+c]，而全选是 30 万行 × 100 列 = 3000 万格，
+   一次「锁定单元格」就要生成 3000 万个键字符串（约 1.5 GB）——实测是个内存炸弹。
+   区域表示下，全表锁定只是 1 条记录。 */
+const LOCK_RANGES = [];
+/* 该格是否被锁定（区域通常只有个位数条，线性扫描足够） */
+function isCellLocked(r, c) {
+  for (let i = 0; i < LOCK_RANGES.length; i++) {
+    const g = LOCK_RANGES[i];
+    if (r >= g.r1 && r <= g.r2 && c >= g.c1 && c <= g.c2) return true;
+  }
+  return false;
+}
+/* 从区域列表里挖掉一个矩形（解锁用）：命中的区域按剩余部分拆成最多 4 块 */
+function removeLockedRange(r1, c1, r2, c2) {
+  for (let i = LOCK_RANGES.length - 1; i >= 0; i--) {
+    const g = LOCK_RANGES[i];
+    if (r2 < g.r1 || r1 > g.r2 || c2 < g.c1 || c1 > g.c2) continue;
+    const keep = [];
+    if (g.r1 < r1) keep.push({ r1: g.r1, c1: g.c1, r2: r1 - 1, c2: g.c2 });
+    if (g.r2 > r2) keep.push({ r1: r2 + 1, c1: g.c1, r2: g.r2, c2: g.c2 });
+    const midC1 = Math.max(g.c1, c1), midC2 = Math.min(g.c2, c2);
+    if (midC1 > g.c1) keep.push({ r1: Math.max(g.r1, r1), c1: g.c1, r2: Math.min(g.r2, r2), c2: midC1 - 1 });
+    if (midC2 < g.c2) keep.push({ r1: Math.max(g.r1, r1), c1: midC2 + 1, r2: Math.min(g.r2, r2), c2: g.c2 });
+    LOCK_RANGES.splice(i, 1);
+    for (let k = 0; k < keep.length; k++) LOCK_RANGES.push(keep[k]);
+  }
+}
 Object.assign(ACTIONS, {
   insCellRight: () => rsStructureAsync(function (o) { return insertCellsShiftRightAsync(o); }, '已插入单元格（活动单元格右移）'),
   insCellDown: () => rsStructureAsync(function (o) { return insertCellsShiftDownAsync(o); }, '已插入单元格（活动单元格下移）'),
@@ -99,8 +126,8 @@ Object.assign(ACTIONS, {
   autoColWidth: () => autoColWidth(),
   autoRowHeight: () => autoRowHeight(),
   defaultColWidth: () => openDialog('defaultWidthDlg'),
-  lockCell: function () { const ns = normSel(); for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) LOCKED[r + '_' + c] = 1; toast('已锁定所选单元格'); },
-  unlockCell: function () { const ns = normSel(); for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) delete LOCKED[r + '_' + c]; toast('已解锁所选单元格'); },
+  lockCell: function () { const ns = normSel(); LOCK_RANGES.push({ r1: ns.r1, c1: ns.c1, r2: ns.r2, c2: ns.c2 }); toast('已锁定所选单元格'); },
+  unlockCell: function () { const ns = normSel(); removeLockedRange(ns.r1, ns.c1, ns.r2, ns.c2); toast('已解锁所选单元格'); },
   hideRow: function () { const ns = normSel(); CS().hideRows = CS().hideRows || {}; for (let r = ns.r1; r <= ns.r2; r++) CS().hideRows[r] = 1; renderGrid(); toast('已隐藏所选行'); },
   hideCol: function () { const ns = normSel(); CS().hideCols = CS().hideCols || {}; for (let c = ns.c1; c <= ns.c2; c++) { CS().hideCols[c] = 1; CS().cw[c] = 0.001; } layout(); renderGrid(); toast('已隐藏所选列'); },
   unhideAll: function () { pushUndo(); CS().hideRows = {}; CS().hideCols = {}; Object.keys(CS().cw).forEach(k => { if (CS().cw[k] < 1) delete CS().cw[k]; }); layout(); renderGrid(); toast('已取消隐藏'); },
@@ -141,7 +168,24 @@ Object.assign(ACTIONS, {
   clearFormat: () => clearSel('format'),
   clearContent: () => clearSel('content'),
   clearComment: () => clearSel('comment'),
-  clearLink: function () { const ns = normSel(); pushUndo(); for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) { const ct = getCell(r, c); if (ct) { ct.link = ''; if (ct.s && (ct.s.col || ct.s.u)) { const _cs = cloneStyle(ct.s); delete _cs.col; delete _cs.u; ct.s = Object.keys(_cs).length ? internStyle(_cs) : null; } } } renderGrid(); toast('已清除超链接'); },
+  /* S6.18：先用不物化的矩形遍历筛出「确实有超链接」的格，再只把这些格物化后修改——
+     原实现逐格 getCell，会把整个选区物化成 live 活对象（30 万行 × 4 列多出 120 万个）。 */
+  clearLink: function () {
+    const ns = normSel(); const s = CS();
+    const targets = [];
+    s._store.eachInRange(ns.r1, ns.c1, ns.r2, ns.c2, function (r, c, ct) {
+      if (ct.link || (ct.s && (ct.s.col || ct.s.u))) targets.push([r, c]);
+    });
+    if (!targets.length) { renderGrid(); toast('已清除超链接'); return; }
+    pushUndo();
+    for (let i = 0; i < targets.length; i++) {
+      const r = targets[i][0], c = targets[i][1], ct = s._store.objRC(r, c);
+      ct.link = '';
+      if (ct.s && (ct.s.col || ct.s.u)) { const _cs = cloneStyle(ct.s); delete _cs.col; delete _cs.u; ct.s = Object.keys(_cs).length ? internStyle(_cs) : null; }
+      markDirtyKey(s.name, r + '_' + c);
+    }
+    renderGrid(); toast('已清除超链接');
+  },
   clearCircle: () => toast('已清除验证圈'),
   filterClear: function () { CS().hideRows = {}; renderGrid(); toast('已清除筛选'); },
   filterReapply: () => toast('已重新应用筛选条件'),

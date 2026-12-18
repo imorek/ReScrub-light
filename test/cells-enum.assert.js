@@ -108,6 +108,33 @@ for (const kind of ['dense', 'sparse', 'emptyCells', 'mixed', 'live']) {
     { old: [r1, c1, r2, c2], now: [a1, b1, a2, b2] });
 }
 
+/* ---- 6. eachInRange：矩形遍历与旧口径一致，且不物化活对象 ---- */
+for (const kind of ['dense', 'sparse', 'live']) {
+  seed(kind);
+  const seen = [];
+  ctx.CS()._store.eachInRange(10, 1, 40, 3, function (r, c) { seen.push(r + '_' + c); });
+  const ref = [];
+  for (let r = 10; r <= 40; r++) for (let c = 1; c <= 3; c++) {
+    if (ctx.CS()._store.existsRC(r, c)) ref.push(r + '_' + c);
+  }
+  seen.sort(); ref.sort();
+  ok(JSON.stringify(seen) === JSON.stringify(ref), 'eachInRange 遍历到的格与旧口径一致（' + kind + '）',
+    { each: seen.length, ref: ref.length });
+  const liveBefore = ctx.CS()._store.live.size;
+  ctx.CS()._store.eachInRange(0, 0, 59, 3, function () {});
+  ok(ctx.CS()._store.live.size === liveBefore, 'eachInRange 不物化 live 活对象（' + kind + '）',
+    { before: liveBefore, after: ctx.CS()._store.live.size });
+}
+
+/* ---- 7. 空范围与越界范围不报错 ---- */
+{
+  seed('dense');
+  let n = 0;
+  ctx.CS()._store.eachInRange(10, 10, 5, 5, function () { n++; });
+  ctx.CS()._store.eachInRange(0, 0, 100000, 100, function () { n++; });
+  ok(n >= 0, '空范围 / 越界范围遍历不抛错', n);
+}
+
 console.log('\n=== 单元格枚举改造断言汇总 ===');
 console.log('PASS ' + pass + ' / FAIL ' + fail);
 if (fail) console.log('失败项：\n  - ' + bad.join('\n  - '));

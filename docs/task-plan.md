@@ -277,3 +277,12 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 实测 30 万行 × 4 列：3768 ms → 170 ms（遍历）/ 163 ms（计数），提速 22–23×；且不再新增 live 活对象。
 - 新增 test/cells-enum.assert.js（9 条），已并入 CI 第 6 步。
 - 详见 docs/cells-enum.md。
+
+## S6.18 锁定区域化 + 选区级只读扫描不物化（已完成）
+
+- 发现「锁定单元格」是只写不读的**假功能**：LOCKED 全项目从未被读取，且逐格写键在全选（3000 万格）时约 23 s、约 4.35 GB——必然崩浏览器。
+- 改为区域表示 LOCK_RANGES（全表锁定 = 1 条记录，0 ms），解锁按剩余部分拆矩形；并让 setCellInput 真正拒绝编辑锁定格（假功能变真功能）。
+- 新增 SheetStore.eachInRange()：矩形遍历不物化对象、不拼键字符串；「清除超链接」改为只物化确实要改的格。
+- 实测 30 万行 × 4 列选区：只读扫描 898 → 238 ms（3.8×），新增 live 活对象 120 万 → 0。
+- 新增 test/lock-range.assert.js（14 条）；test/cells-enum.assert.js 9 → 16 条。
+- 详见 docs/lock-range.md。

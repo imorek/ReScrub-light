@@ -719,6 +719,10 @@ async function recalcWorkbookAll() {
 function setCellInput(r, c, text) {
   /* S6.11：全表异步操作进行中时拒绝编辑（否则会被排序/写回覆盖） */
   if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return; }
+  /* S6.18：锁定格拒改——此前「锁定单元格」只往一个只写不读的表里塞键，
+     实际既没锁住任何东西，又在全选时生成 3000 万个键（内存炸弹）。
+     现在锁定以区域表示并且真正生效。 */
+  if (typeof isCellLocked === 'function' && isCellLocked(r, c)) { toast('该单元格已锁定，请先解锁'); return; }
   const s = CS(), st = s._store;
   const ct = ensureCell(r, c);
   const idx = r * st.maxc + c, txt = String(text);

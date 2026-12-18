@@ -391,3 +391,12 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 合并计算删掉 setCellInput 之后的冗余 recalcAll（10 万公式格实测多等 421 ms）。
 - test/async-ui-wiring.assert.js 21 → 24 条；smoke/formula/recalc 无回归。
 - 详见 docs/ui-residual-sync.md。
+
+## S6.33 多格改动后的全量重算改异步（已完成）
+
+- 新增统一出口 rsRecalcThen(then, opts)：置闸门 → 异步全量重算 → 释放闸门 → 续接回调。
+- 清除内容/格式、粘贴、文本↔表格转换三类命令接入（clearSel / pasteClip 现在**返回 Promise**，需要重算后的值可 await）。
+- 效果：10 万公式格的全量重算从「独占主线程 421 ms」变为分片让出。
+- 记录一个真实行为变化：命令返回时公式值尚未重算完（异步化的固有代价）；以及闸门导致「紧接着的第二个粘贴被正确拒绝」。
+- async-ui-wiring 24 → 29 条；bulk-writes / paste-bulk 改为 await 返回的 Promise；完整 CI 全绿。
+- 详见 docs/recalc-async-cmds.md。

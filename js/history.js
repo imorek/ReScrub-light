@@ -535,7 +535,9 @@ function clearSel(mode) {
     out.v = v; out.f = f; out.s = s; out.cmt = cmt; out.err = err; out.link = link;
     st.putBulkOverride(r, c, out);
   }
-  recalcAll(); renderGrid();
+  /* S6.33：多格改动后的全量重算改异步（原先同步独占主线程，10 万公式格约 421 ms）。
+     返回 Promise，调用方需要「重算后的值」时可以 await（本函数的返回值语义由此明确）。 */
+  return rsRecalcThen(function () { renderGrid(); });
 }
 function pasteClip() {
   /* S6.27：全表异步操作进行中时拒绝本命令——
@@ -574,10 +576,11 @@ function pasteClip() {
         markDirtyKey(s.name, r + '_' + c);
       }
     }
-    recalcAll(); renderGrid();
-    toast('已粘贴');
+    /* S6.33：同 clearSel —— 全量重算改异步 */
+    return rsRecalcThen(function () { renderGrid(); toast('已粘贴'); });
   }
-  if (clipData) apply(clipData);
+  /* S6.33：返回 Promise（重算已异步），调用方可 await */
+  if (clipData) return apply(clipData);
   else if (navigator.clipboard && navigator.clipboard.readText) {
     navigator.clipboard.readText().then(txt => {
       if (!txt) { toast('剪贴板为空'); return; }

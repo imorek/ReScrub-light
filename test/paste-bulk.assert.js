@@ -69,6 +69,9 @@ function dump() {
   return out.join('\n');
 }
 
+/* S6.33：粘贴后的全量重算改异步（粘贴返回 Promise），
+   所以测试体放进 async IIFE（顶层 await 会让 Node 把文件当 ESM）。 */
+(async () => {
 /* ---- 1. 新旧写法结果逐格一致 ---- */
 {
   seed();
@@ -98,7 +101,7 @@ function dump() {
   const oldLive = ctx.CS()._store.live.size;
   seed();
   run('clipData = ' + JSON.stringify(makeSnap()) + ';');
-  ctx.pasteClip();
+  await ctx.pasteClip();   /* S6.33：粘贴后的全量重算是异步的 */
   const newState = dump();
   const newLive = ctx.CS()._store.live.size;
   ok(oldState === newState, '粘贴：新旧写法结果逐格一致（含公式平移、样式、批注/链接保留、错误重置）',
@@ -110,7 +113,7 @@ function dump() {
 {
   seed();
   run('clipData = ' + JSON.stringify(makeSnap()) + ';');
-  ctx.pasteClip();
+  await ctx.pasteClip();   /* S6.33：重算是异步的，必须 await，否则闸门仍占用、下一次粘贴会被正确拒绝 */
   const st = ctx.CS()._store;
   ok(st.readV(5, 1) === 'src0_0' || st.readV(5, 1) === '' || st.readV(5, 1) === 12,
     '粘贴区首格的值为粘贴内容', st.readV(5, 1));
@@ -123,7 +126,7 @@ function dump() {
   seed();
   const before = dump();
   run('clipData = ' + JSON.stringify(makeSnap()) + ';');
-  ctx.pasteClip();
+  await ctx.pasteClip();   /* S6.33：重算是异步的 */
   const after = dump();
   ok(before !== after, '粘贴确实改变了内容');
   ctx.undo();
@@ -136,3 +139,4 @@ console.log('\n=== 粘贴直写列块断言汇总 ===');
 console.log('PASS ' + pass + ' / FAIL ' + fail);
 if (fail) console.log('失败项：\n  - ' + bad.join('\n  - '));
 process.exit(fail ? 1 : 0);
+})().catch(function (e) { console.error(e && e.stack ? e.stack : e); process.exit(1); });

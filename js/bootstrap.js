@@ -104,7 +104,8 @@ Object.assign(ACTIONS, {
       if (!ct || !ct.v) continue;
       String(ct.v).split(/\s*,\s*|\t/).forEach((p, i) => setCellInput(r, ns.c1 + i, p));
     }
-    recalcAll(); renderGrid(); toast('文本已转换为表格');
+    /* S6.33：全量重算改异步 */
+    rsRecalcThen(function () { renderGrid(); toast('文本已转换为表格'); });
   },
   table2text: function () {
     const ns = normSel(); pushUndo();
@@ -113,7 +114,8 @@ Object.assign(ACTIONS, {
       for (let c = ns.c1; c <= ns.c2; c++) { const ct = getCell(r, c); if (ct && ct.v !== '') vals.push(String(ct.v)); }
       if (vals.length) setCellInput(r, ns.c1, vals.join(','));
     }
-    recalcAll(); renderGrid(); toast('表格已转换为文本');
+    /* S6.33：全量重算改异步 */
+    rsRecalcThen(function () { renderGrid(); toast('表格已转换为文本'); });
   },
   pluginCenter: () => toast('已打开插件中心'),
   addinMenu: () => showMenuFrom(document.querySelector('[data-menu="mAddin"]') || document.querySelector('.rb'), 'mAddin'),

@@ -145,6 +145,26 @@ function seed(rows, cols) {
       '合并计算不再在单格编辑后冗余全量重算');
   }
 
+  /* ---- 7. 多格改动后的全量重算改异步 ---- */
+  {
+    /* 源码级检查：三个命令不再直接调同步 recalcAll() */
+    const hs = fs.readFileSync(path.join(ROOT, 'js', 'history.js'), 'utf8');
+    const bs2 = fs.readFileSync(path.join(ROOT, 'js', 'bootstrap.js'), 'utf8');
+    const clearSel = hs.slice(hs.indexOf('function clearSel'), hs.indexOf('function pasteClip'));
+    ok(clearSel.indexOf('rsRecalcThen(') >= 0 && clearSel.indexOf('recalcAll();') < 0,
+      '「清除内容/格式」的全量重算已改异步');
+    const paste = hs.slice(hs.indexOf('function pasteClip'), hs.indexOf('function pasteClip') + 2000);
+    ok(paste.indexOf('rsRecalcThen(') >= 0, '「粘贴」后的全量重算已改异步');
+    ok(bs2.indexOf('文本已转换为表格') >= 0 && /rsRecalcThen\(/.test(bs2),
+      '「文本↔表格转换」的全量重算已改异步');
+    /* 封装本身：闸门在重算期间为忙碌，结束后恢复 */
+    let during = false;
+    const p = ctx.rsRecalcThen(function () { during = ctx.rsIsBusy(); });
+    ok(ctx.rsIsBusy() === true, 'rsRecalcThen 执行期间闸门为忙碌');
+    await p;
+    ok(ctx.rsIsBusy() === false, 'rsRecalcThen 结束后闸门恢复', { during });
+  }
+
   console.log('\n=== 异步能力接入界面层断言汇总 ===');
   console.log('PASS ' + pass + ' / FAIL ' + fail);
   if (fail) console.log('失败项：\n  - ' + bad.join('\n  - '));

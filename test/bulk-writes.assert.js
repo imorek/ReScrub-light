@@ -58,6 +58,12 @@ function dump() {
 }
 
 /* ---- 1. clearSel 三种模式：新旧结果一致，且不新增 live ---- */
+/* S6.33：clearSel 的全量重算改异步并返回 Promise —— 旧写法同步重算，
+   新写法要 await 之后才有「重算后的值」，因此把新写法的结果收集起来，最后统一比对。 */
+/* S6.33：clearSel 的全量重算改异步并返回 Promise —— 旧写法同步重算，
+   新写法要 await 之后才有「重算后的值」，因此把新写法的结果收集起来，最后统一比对。
+   整个测试体放进 async IIFE（顶层 await 会让 Node 把文件当 ESM）。 */
+(async () => {
 for (const mode of ['content', 'format', 'all']) {
   seed();
   run(`(function(){
@@ -74,7 +80,8 @@ for (const mode of ['content', 'format', 'all']) {
   })()`);
   const oldState = dump();
   seed();
-  ctx.clearSel(mode);
+  /* S6.33：新写法的全量重算是异步的，必须 await 之后才有「重算后的值」 */
+  await ctx.clearSel(mode);
   const newState = dump();
   ok(oldState === newState, 'clearSel(' + mode + ')：新旧写法结果完全一致',
     { oldLen: oldState.length, newLen: newState.length });
@@ -150,3 +157,4 @@ console.log('\n=== 选区级写操作断言汇总 ===');
 console.log('PASS ' + pass + ' / FAIL ' + fail);
 if (fail) console.log('失败项：\n  - ' + bad.join('\n  - '));
 process.exit(fail ? 1 : 0);
+})().catch(function (e) { console.error(e && e.stack ? e.stack : e); process.exit(1); });

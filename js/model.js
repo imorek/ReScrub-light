@@ -968,6 +968,40 @@ function rsBusyEnter() { rsBusyCount++; }
 function rsBusyLeave() { if (rsBusyCount > 0) rsBusyCount--; }
 /* 兼容旧调用点：true = 进入，false = 离开 */
 function rsSetBusy(v) { if (v) rsBusyEnter(); else rsBusyLeave(); }
+/* 改了多个格、必须全量重算的命令的统一出口：
+   置忙碌闸门 → 异步全量重算（不独占主线程）→ 释放闸门 → 续接回调。
+   S6.33：原先这些命令直接调同步 recalcAll()，在 10 万公式格的工作簿上
+   每次都独占主线程约 421 ms；改异步后界面可继续响应。
+   续接回调在闸门释放**之后**执行（渲染时用户已可继续操作）。 */
+function rsRecalcThen(then, opts) {
+  if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return Promise.resolve(); }
+  if (typeof rsBusyEnter === 'function') rsBusyEnter();
+  const p = typeof recalcAllAsync === 'function' ? recalcAllAsync(opts || {}) : Promise.resolve(recalcAll());
+  return p.then(function () {
+    if (typeof rsBusyLeave === 'function') rsBusyLeave();
+    if (then) then();
+  }, function (e) {
+    if (typeof rsBusyLeave === 'function') rsBusyLeave();
+    throw e;
+  });
+}
+/* 改了多个格、必须全量重算的命令的统一出口：
+   置忙碌闸门 → 异步全量重算（不独占主线程）→ 释放闸门 → 续接回调。
+   S6.33：原先这些命令直接调同步 recalcAll()，在 10 万公式格的工作簿上
+   每次都独占主线程约 421 ms；改异步后界面可继续响应。
+   续接回调在闸门释放**之后**执行（渲染时用户已可继续操作）。 */
+function rsRecalcThen(then, opts) {
+  if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return Promise.resolve(); }
+  if (typeof rsBusyEnter === 'function') rsBusyEnter();
+  const p = typeof recalcAllAsync === 'function' ? recalcAllAsync(opts || {}) : Promise.resolve(recalcAll());
+  return p.then(function () {
+    if (typeof rsBusyLeave === 'function') rsBusyLeave();
+    if (then) then();
+  }, function (e) {
+    if (typeof rsBusyLeave === 'function') rsBusyLeave();
+    throw e;
+  });
+}
 function rsIsBusy() { return rsBusyCount > 0; }
 function CS() { return sheets[curSheet]; }
 /* ---------------------------------------------------------------------------

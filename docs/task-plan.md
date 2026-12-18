@@ -241,3 +241,11 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 门禁：bash test/ci.sh 全部通过（含 5 个新断言脚本）；基线对比 PASS。
 - 未验证项：真实浏览器中的 Worker 通道行为（本机无浏览器），不宣称已验证。
 - 详见 docs/cross-review-engineering-1bf49f9.md。
+
+## S6.14 紧凑快照 v2 稀疏层按列块直读（已完成）
+
+- 新增 snapshotV2LiveRows() + snapshotV2ColumnCursor()：稀疏层改为按「列 × 块」推进，整块无字段索引时整块跳过，块内直读字段索引数组，不再逐格调 6 次访问器。
+- 存在性口径不变（live 优先 + blkOcc，含「存在但全空」的 empty 位）；同步版与异步版共用同一游标。
+- 实测 30 万行 × 4 列：同步 568 → 149 ms（−74%），异步 924 → 166 ms（−82%），异步化代价由 +63% 降到 +11%。
+- 正确性：文件级 A/B 对拍 3 组随机数据集 0 差异；测试内固化旧算法做永久对拍（test/snapshot-v2.assert.js 12 → 21 条）。
+- 详见 docs/snapshot-v2-extras.md。

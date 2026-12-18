@@ -48,7 +48,7 @@
 | `snapshot-async.assert.js` | 异步分片快照：字节一致、事件循环让出、进度、取消 15 条 | 无 |
 | `block-batch.assert.js` | 批量写块：一次 putMany、回退逐条、v1/v2 记录与失败保数据 8 条 | 无 |
 | `mem-watch.assert.js` | 内存水位与自动换出：触发/节流/热区保护/失败降级 11 条 | 无 |
-| `snapshot-v2.assert.js` | 紧凑快照 v2：往返等价、稀疏字段、体积与解析成本 12 条 | 无 |
+| `snapshot-v2.assert.js` | 紧凑快照 v2：往返等价、稀疏字段、体积与解析成本、异步版逐字节一致、稀疏层与旧口径对拍 21 条 | 无 |
 | `restore-bulk.assert.js` | restore() 批量直写：取值等价、容量同步、快照往返与复杂度 11 条 | 无 |
 | `bench-baseline.assert.js` | S5 基线门禁机制自检（13 条，小规模，可进 --quick） | 无 |
 | `verify-bench-stability.js` | 30 万行基准连续 N 次判定，汇总最小/最大/比值 | 无 |
@@ -111,7 +111,7 @@ node test/bench.js --save test/bench-baseline.json   # 重建基线
 node test/bench.js --baseline test/bench-baseline.json # 与基线对比，劣化即失败
 node test/bench-baseline.assert.js         # 13 条基线门禁机制自检
 node test/restore-bulk.assert.js            # 11 条 restore 批量直写断言
-node test/snapshot-v2.assert.js            # 12 条紧凑快照 v2 断言
+node test/snapshot-v2.assert.js            # 21 条紧凑快照 v2 断言
 node test/mem-watch.assert.js              # 12 条内存水位与自动换出断言
 node test/block-batch.assert.js            # 8 条批量写块断言
 node test/snapshot-async.assert.js          # 15 条异步分片快照断言

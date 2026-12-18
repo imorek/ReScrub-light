@@ -23,6 +23,117 @@
 /* 单元格字段默认值：与 v1 的 cellJsonText 判定一致（空串 / null）。 */
 const SNAP_V2_DEFAULTS = { f: '', s: null, cmt: '', err: null, link: '' };
 
+/* ===========================================================================
+   稀疏层扫描（按列块直读，避免每格 6 次访问器调用）
+   ---------------------------------------------------------------------------
+   旧实现对列内每一行都调 existsRC + readV/readF/readS/readCmt/readErr/readLink，
+   120 万格就是约 720 万次跨层调用；而绝大多数格**没有任何**稀疏字段。
+   这里改成按「列 × 块」推进：
+     · 整块都没有任何字段索引数组（f/s/cmt/err/link/empty 全为 null）时，
+       该块内不可能有稀疏字段——整块跳过；
+     · 块内逐行直读字段索引数组取值，不再经过访问器；
+     · live 独占的行（不在任何块的有效范围内）按行序单独并入。
+   存在性口径与旧实现一致：live 里有该格就算存在；块内用 blkOcc 判定。
+   =========================================================================== */
+/* live 里的行按列分桶（每列行号升序）：live 可能有百万级，只遍历一次。 */
+function snapshotV2LiveRows(st) {
+  const byCol = new Map();
+  st.live.forEach(function (o, idx) {
+    const r = (idx / st.maxc) | 0, c = idx - r * st.maxc;
+    let list = byCol.get(c);
+    if (!list) { list = []; byCol.set(c, list); }
+    list.push(r);
+  });
+  byCol.forEach(function (list) { list.sort(function (a, b) { return a - b; }); });
+  return byCol;
+}
+/* 一列的稀疏字段扫描游标：每次 step() 处理一个块（或一批 live 独占行）。 */
+function snapshotV2ColumnCursor(st, c, n, liveRows, extras, fields) {
+  const col = st.cols[c] || [];
+  const maxc = st.maxc;
+  /* live 行按块区间切分：落在块有效范围内的行随块一起处理，块外的单独成批。 */
+  const liveSet = liveRows ? new Set(liveRows) : null;
+  let bi = 0, li = 0;
+  const liveBeyond = liveRows ? liveRows.filter(function (r) {
+    const b = (r / STORE_BLK) | 0, blk = col[b];
+    return !blk || r >= b * STORE_BLK + blk.n;
+  }) : [];
+  function pushField(key, val, row) {
+    const def = SNAP_V2_DEFAULTS[key];
+    if (val === def || val === undefined) return;
+    if (key === 's' && val === null) return;
+    extras[key].push([c, row, val]);
+  }
+  return {
+    step: function () {
+      if (bi < col.length) {
+        const blk = col[bi];
+        const base = bi * STORE_BLK;
+        bi++;
+        if (!blk) return true;
+        const hasF = blk.f !== null, hasS = blk.s !== null, hasCmt = blk.cmt !== null,
+          hasErr = blk.err !== null, hasLink = blk.link !== null, hasEmpty = blk.empty !== null;
+        const liveInBlk = liveRows ? liveRows.filter(function (rr) {
+          return rr >= base && rr < base + blk.n;
+        }) : [];
+        /* 整块无任何字段索引、且块内没有 live 行 → 整块跳过 */
+        if (!hasF && !hasS && !hasCmt && !hasErr && !hasLink && !hasEmpty && !liveInBlk.length) return true;
+        const cnt = blk.n;
+        for (let i = 0; i < cnt; i++) {
+          const r = base + i;
+          if (r >= n && !liveSet) break;
+          const live = st.live.get(r * maxc + c);
+          if (live !== undefined) {
+            /* live 独占：字段直接取自活对象 */
+            if (r >= n) continue;
+            const v0 = live.v;
+            pushField('f', live.f || '', r);
+            pushField('s', live.s === undefined ? null : live.s, r);
+            pushField('cmt', live.cmt || '', r);
+            pushField('err', live.err === undefined ? null : live.err, r);
+            pushField('link', live.link || '', r);
+            const allEmpty = (v0 === '' || v0 === null || v0 === undefined) && !live.f && !live.s && !live.cmt && !live.err && !live.link;
+            if (allEmpty) extras.empty.push([c, r]);
+            continue;
+          }
+          if (r >= n) continue;
+          const occ = blkOcc(blk, i);
+          if (!occ) continue;
+          const v0 = blk.tag[i] === 1 ? blk.num[i] : (blk.tag[i] === 2 ? st.strTab[blk.vstr[i]] : '');
+          const f0 = hasF && blk.f[i] >= 0 ? st.strTab[blk.f[i]] : '';
+          const s0 = hasS ? styleAtId(blk.s[i]) : null;
+          const cmt0 = hasCmt && blk.cmt[i] >= 0 ? st.strTab[blk.cmt[i]] : '';
+          const err0 = hasErr && blk.err[i] >= 0 ? st.strTab[blk.err[i]] : null;
+          const link0 = hasLink && blk.link[i] >= 0 ? st.strTab[blk.link[i]] : '';
+          pushField('f', f0, r);
+          pushField('s', s0, r);
+          pushField('cmt', cmt0, r);
+          pushField('err', err0, r);
+          pushField('link', link0, r);
+          const allEmpty = (v0 === '' || v0 === null || v0 === undefined) && !f0 && !s0 && !cmt0 && !err0 && !link0;
+          if (allEmpty) extras.empty.push([c, r]);
+        }
+        return true;
+      }
+      if (li < liveBeyond.length) {
+        const r = liveBeyond[li++];
+        if (r >= n) return true;
+        const live = st.live.get(r * maxc + c);
+        if (live === undefined) return true;
+        const v0 = live.v;
+        pushField('f', live.f || '', r);
+        pushField('s', live.s === undefined ? null : live.s, r);
+        pushField('cmt', live.cmt || '', r);
+        pushField('err', live.err === undefined ? null : live.err, r);
+        pushField('link', live.link || '', r);
+        const allEmpty = (v0 === '' || v0 === null || v0 === undefined) && !live.f && !live.s && !live.cmt && !live.err && !live.link;
+        if (allEmpty) extras.empty.push([c, r]);
+        return true;
+      }
+      return false;
+    }
+  };
+}
 /* 一张表的紧凑 JSON 片段。meta 字段沿用 v1 的 for..in 规则（跳过 _ 前缀与 cells）。 */
 function sheetCompactJsonInto(parts, sh) {
   const st = sh._store;
@@ -98,26 +209,11 @@ function sheetCompactJsonInto(parts, sh) {
      empty 单独记「存在但各字段全空」的格——列数组里的 "" 无法区分「空值格」与「不存在」。 */
   const extras = { f: [], s: [], cmt: [], err: [], link: [], empty: [] };
   const fields = ['f', 's', 'cmt', 'err', 'link'];
+  const liveByCol = snapshotV2LiveRows(st);
   for (let ci = 0; ci < colIndex.length; ci++) {
     const c = colIndex[ci], n = colLen[ci];
-    for (let r = 0; r < n; r++) {
-      /* 存在性用 existsRC：readStruct 对「存在但全空」的格返回 null，会漏掉它。
-         existsRC 本身已把 live 计入，所以 live 与列块两种状态都覆盖。 */
-      if (!st.existsRC(r, c)) continue;
-      const val0 = st.readV(r, c), f0 = st.readF(r, c), s0 = st.readS(r, c),
-        cmt0 = st.readCmt(r, c), err0 = st.readErr(r, c), link0 = st.readLink(r, c);
-      const vals = { f: f0, s: s0, cmt: cmt0, err: err0, link: link0 };
-      for (let fi = 0; fi < fields.length; fi++) {
-        const key = fields[fi], val = vals[key];
-        const def = SNAP_V2_DEFAULTS[key];
-        if (val === def || val === undefined) continue;
-        if (key === 's' && val === null) continue;
-        extras[key].push([c, r, val]);
-      }
-      /* 全空判定与 blkOcc 一致：值、公式、样式、批注、错误、链接都为空 */
-      const allEmpty = (val0 === '' || val0 === null || val0 === undefined) && !f0 && !s0 && !cmt0 && !err0 && !link0;
-      if (allEmpty) extras.empty.push([c, r]);
-    }
+    const cur = snapshotV2ColumnCursor(st, c, n, liveByCol.get(c), extras, fields);
+    while (cur.step()) { /* 排干游标 */ }
   }
   const hasExtras = fields.concat(['empty']).some(function (k) { return extras[k].length > 0; });
   if (hasExtras) {
@@ -235,26 +331,12 @@ async function sheetCompactJsonIntoAsync(parts, sh, opts) {
   /* 阶段 C：稀疏字段覆盖层（按列、按行块切分；各字段仍按列序再行序排列） */
   const extras = { f: [], s: [], cmt: [], err: [], link: [], empty: [] };
   const fields = ['f', 's', 'cmt', 'err', 'link'];
+  const liveByCol = snapshotV2LiveRows(st);
   for (let ci = 0; ci < colIndex.length; ci++) {
     const c = colIndex[ci], n = colLen[ci];
+    const cur = snapshotV2ColumnCursor(st, c, n, liveByCol.get(c), extras, fields);
     let sliceStart = Date.now();
-    for (let r = 0; r < n; r++) {
-      if (!st.existsRC(r, c)) {
-        if (Date.now() - sliceStart >= sliceMs) { await yieldTo(); sliceStart = Date.now(); }
-        continue;
-      }
-      const val0 = st.readV(r, c), f0 = st.readF(r, c), s0 = st.readS(r, c),
-        cmt0 = st.readCmt(r, c), err0 = st.readErr(r, c), link0 = st.readLink(r, c);
-      const vals = { f: f0, s: s0, cmt: cmt0, err: err0, link: link0 };
-      for (let fi = 0; fi < fields.length; fi++) {
-        const key = fields[fi], val = vals[key];
-        const def = SNAP_V2_DEFAULTS[key];
-        if (val === def || val === undefined) continue;
-        if (key === 's' && val === null) continue;
-        extras[key].push([c, r, val]);
-      }
-      const allEmpty = (val0 === '' || val0 === null || val0 === undefined) && !f0 && !s0 && !cmt0 && !err0 && !link0;
-      if (allEmpty) extras.empty.push([c, r]);
+    while (cur.step()) {
       if (Date.now() - sliceStart >= sliceMs) {
         if (signal && signal.aborted) throw new Error('快照已取消');
         await yieldTo();

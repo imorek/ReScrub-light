@@ -136,6 +136,75 @@ async function testCompactAsync() {
   try { await c.snapshotCompactAsync({ signal: signal, sliceMs: 0.001 }); } catch (e) { rejected = e; }
   ok(rejected !== null && /取消/.test(rejected.message), '异步紧凑快照的取消给出明确取消消息', rejected && rejected.message);
 }
+/* S6.14：稀疏层按列块直读后，必须与旧「逐格访问器」口径逐字节一致。
+   这里把旧算法原样写在测试里做对拍——比对着快照文件更稳（旧实现会随仓库演进消失）。 */
+function legacyExtras(st) {
+  const extras = { f: [], s: [], cmt: [], err: [], link: [], empty: [] };
+  const fields = ['f', 's', 'cmt', 'err', 'link'];
+  for (let c = 0; c < st.maxc; c++) {
+    for (let r = 0; r < st.maxr; r++) {
+      if (!st.existsRC(r, c)) continue;
+      const val0 = st.readV(r, c), f0 = st.readF(r, c), s0 = st.readS(r, c),
+        cmt0 = st.readCmt(r, c), err0 = st.readErr(r, c), link0 = st.readLink(r, c);
+      const vals = { f: f0, s: s0, cmt: cmt0, err: err0, link: link0 };
+      for (let fi = 0; fi < fields.length; fi++) {
+        const key = fields[fi], val = vals[key];
+        const def = { f: '', s: null, cmt: '', err: null, link: '' }[key];   /* 与 SNAP_V2_DEFAULTS 一致 */
+        if (val === def || val === undefined) continue;
+        if (key === 's' && val === null) continue;
+        extras[key].push([c, r, val]);
+      }
+      const allEmpty = (val0 === '' || val0 === null || val0 === undefined) && !f0 && !s0 && !cmt0 && !err0 && !link0;
+      if (allEmpty) extras.empty.push([c, r]);
+    }
+  }
+  return extras;
+}
+function testExtrasParity() {
+  let seed = 20261218;
+  const R = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  for (const cfg of [{ rows: 60, cols: 5, sheets: ['S'] }, { rows: 200, cols: 4, sheets: ['A', 'B'] }]) {
+    seed = 20261218;
+    run('sheets=[' + cfg.sheets.map(n => 'mkSheet("' + n + '")').join(',') + '];curSheet=0;');
+    c.setGridRows(cfg.rows + 2);
+    for (let si = 0; si < cfg.sheets.length; si++) {
+      run('curSheet=' + si + ';');
+      for (let r = 0; r < cfg.rows; r++) for (let cc = 0; cc < cfg.cols; cc++) {
+        const k = R();
+        if (k < 0.25) continue;
+        const o = c.ensureCell(r, cc); o.f = '';
+        if (k < 0.45) o.v = '';
+        else if (k < 0.65) o.v = String((R() * 1000) | 0);
+        else o.v = '文本' + r + '_' + cc;
+        if (k > 0.80) o.f = '=A' + (r + 1) + '*2';
+        if (k > 0.88) o.s = c.internStyle({ bg: '#ff0', b: 1 });
+        if (k > 0.94) o.cmt = '批注"引号"';
+        if (k > 0.97) o.link = 'https://x.test/?a=1&b=2';
+        if (k > 0.985) o.err = '#N/A';
+      }
+      c.CS()._store.compact();
+    }
+    const legacy = JSON.stringify(legacyExtras(c.CS()._store));
+    const now = JSON.parse(run('snapshotCompact()')).sheets.map(s => s.extras || {});
+    const rebuilt = JSON.parse(run('snapshotCompact()')).sheets.map(s => s.extras || {});
+    ok(JSON.stringify(now) === JSON.stringify(rebuilt), '稀疏层两次采集结果一致（' + cfg.sheets.length + ' 表）');
+    /* 逐表与旧算法对拍 */
+    let allSame = true;
+    for (let si = 0; si < cfg.sheets.length; si++) {
+      run('curSheet=' + si + ';');
+      const oldOne = legacyExtras(c.CS()._store);
+      const newOne = now[si] || {};
+      /* 真实输出会省略空数组的键，因此按键比对（而不是整对象 stringify） */
+      for (const k of ['f', 's', 'cmt', 'err', 'link', 'empty']) {
+        if (JSON.stringify(oldOne[k] || []) !== JSON.stringify(newOne[k] || [])) { allSame = false; break; }
+      }
+      if (!allSame) break;
+    }
+    ok(allSame, '稀疏层与旧「逐格访问器」口径逐字节一致（' + cfg.sheets.length + ' 表）');
+  }
+}
+
+testExtrasParity();
 testCompactAsync().then(function () {
   console.log('\n=== 紧凑快照 v2 断言汇总 ===');
   console.log('PASS ' + pass + ' / FAIL ' + fail);

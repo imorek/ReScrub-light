@@ -972,6 +972,9 @@ function sysCfgBody() {
     sec('编辑',
       row('回车后移动', '<select class="sel" id="cfgEnter">' + dlgOpts([['down', '向下'], ['up', '向上'], ['right', '向右'], ['none', '不动']], c.enterMove) + '</select>') +
       '<div>' + ck('cfgWarn', '覆盖前提示', c.warnOverwrite) + '</div>') +
+    sec('计算',
+      '<div>' + ck('cfgCalcWorker', '大范围计算交给后台线程（排序 / 大选区统计）', c.calcWorker) +
+      '<span class="hint" style="margin-left:10px">（不可用时自动回退主线程，不影响结果）</span></div>') +
     sec('保存与备份',
       '<div>' + ck('cfgAutoSave', '启用自动保存', c.autoSave) +
       '<span class="hint" style="margin-left:10px">（演示环境只在内存中保存，此项仅记录设置）</span></div>' +
@@ -991,6 +994,7 @@ function collectSysCfg(dlg) {
   SYS_CFG.showZero = on('cfgShowZero'); SYS_CFG.wrapText = on('cfgWrap'); SYS_CFG.anim = on('cfgAnim');
   SYS_CFG.zoomMode = v('cfgZoom'); SYS_CFG.enterMove = v('cfgEnter'); SYS_CFG.warnOverwrite = on('cfgWarn');
   SYS_CFG.autoSave = on('cfgAutoSave');
+  SYS_CFG.calcWorker = on('cfgCalcWorker');
   const m = parseInt(v('cfgMin'), 10); if (!isNaN(m)) SYS_CFG.autoSaveMin = m;
   SYS_CFG.backupPath = v('cfgBackup') || SYS_CFG.backupPath;
   return SYS_CFG;
@@ -1003,6 +1007,7 @@ function resetSysCfg() {
   SYS_CFG.wrapText = false; SYS_CFG.showZero = true; SYS_CFG.warnOverwrite = true;
   SYS_CFG.autoSave = false; SYS_CFG.autoSaveMin = 10; SYS_CFG.backupPath = 'C:\\Users\\WPS\\Backup';
   SYS_CFG.lang = '中文（简体）'; SYS_CFG.startup = '开始页'; SYS_CFG.anim = true;
+  SYS_CFG.calcWorker = true;
   applySysCfg();
   return SYS_CFG;
 }

@@ -103,22 +103,41 @@ async function doSortAsync(colIdx, desc, hasHeader, ns, opts) {
   const s = CS();
   const start = hasHeader ? ns.r1 + 1 : ns.r1;
   const total = ns.r2 - start + 1;
-  const rows = [];
-  /* 阶段 1：提取排序键与行快照 */
+  const rows = [], keys = [];
+  /* 阶段 1：提取排序键与行快照（键一次扁平化，主线程与后台内核共用同一批键） */
   for (let base = start; base <= ns.r2; base += rowChunk) {
     const end = Math.min(ns.r2, base + rowChunk - 1);
     for (let r = base; r <= end; r++) {
       const row = [];
       for (let c = ns.c1; c <= ns.c2; c++) { const g = getCell(r, c); row.push(g ? Object.assign({}, g) : null); }
-      rows.push({ key: sortValOf(cellSortValue(colIdx, r)), row: row });
+      const key = sortValOf(cellSortValue(colIdx, r));
+      rows.push({ key: key, row: row });
+      keys.push(key);
     }
     if (onProgress) onProgress({ phase: 'extract', done: end - start + 1, total: total });
     if (signal && signal.aborted) throw new Error('排序已取消');
     await yieldTo();
   }
-  /* 阶段 2：排序（原生 sort，实测 24 ms，不需分片） */
-  rows.sort(function (a, b) { return sortValCmp(a.key, b.key, desc); });
-  if (onProgress) onProgress({ phase: 'sorted', done: total, total: total });
+  /* 阶段 2：排序。
+     小规模（< CALC_WORKER_MIN_ROWS）直接主线程直算——消息往返本身有成本，
+     几十行的排序交给后台反而更慢。
+     大规模把「次序计算」交后台内核：内核与主线程是同一套比较口径
+     （见 js/calc-kernel.js 与 test/sort.assert.js 的跨实现对拍），
+     结果逐元素相同；通道不可用 / 超时 / 出错一律自动回退主线程直算。
+     注意：行快照仍在主线程提取（要跨线程传的只是键数组，不是单元格数据）。 */
+  const offload = typeof CalcWorker !== 'undefined' && CalcWorker.enabled &&
+    typeof CALC_WORKER_MIN_ROWS === 'number' && keys.length >= CALC_WORKER_MIN_ROWS;
+  const order = [];
+  if (offload) {
+    const idx = await CalcWorker.run('sortIndex', { keys: keys, desc: !!desc });
+    for (let i = 0; i < idx.length; i++) order.push(rows[idx[i]]);
+  } else {
+    const idx = rows.map(function (_, i) { return i; });
+    idx.sort(function (a, b) { const r = sortValCmp(keys[a], keys[b], desc); return r !== 0 ? r : a - b; });
+    for (let i = 0; i < idx.length; i++) order.push(rows[idx[i]]);
+  }
+  rows.length = 0;
+  if (onProgress) onProgress({ phase: 'sorted', done: total, total: total, offload: !!offload });
   /* 阶段 3：清空原区域（与 doSort 同序：pushUndo 在排序之后、清空之前） */
   /* pushUndo 的结算与基线构建也分片让出（S6.10），否则这里会独占 2 s 以上 */
   if (typeof pushUndoAsync === 'function') await pushUndoAsync({ yieldTo: yieldTo, signal: signal });
@@ -131,10 +150,10 @@ async function doSortAsync(colIdx, desc, hasHeader, ns, opts) {
     await yieldTo();
   }
   /* 阶段 4：写回 */
-  for (let i = 0; i < rows.length; i += rowChunk) {
-    const end = Math.min(rows.length, i + rowChunk);
+  for (let i = 0; i < order.length; i += rowChunk) {
+    const end = Math.min(order.length, i + rowChunk);
     for (let k = i; k < end; k++) {
-      const r = start + k, src = rows[k].row;
+      const r = start + k, src = order[k].row;
       for (let j = 0; j < src.length; j++) {
         const cell = src[j];
         if (!cell) continue;
@@ -143,7 +162,7 @@ async function doSortAsync(colIdx, desc, hasHeader, ns, opts) {
         if (t.f) computeCell(r, ns.c1 + j);
       }
     }
-    if (onProgress) onProgress({ phase: 'write', done: end, total: rows.length });
+    if (onProgress) onProgress({ phase: 'write', done: end, total: order.length });
     if (signal && signal.aborted) throw new Error('排序已取消');
     await yieldTo();
   }

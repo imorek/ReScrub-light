@@ -225,11 +225,39 @@ function colTexts(ns) {
   }
   return n;
 }
+/* 状态栏统计的代数令牌：选区变化时丢弃在途结果，避免旧选区的数字盖住新选区。 */
+let statusStatToken = 0;
+function statHTML(count, sum, min, max) {
+  return '<span>平均值: <b>' + (count ? (sum / count).toFixed(2) : '0') + '</b></span>' +
+    '<span>计数: <b>' + count + '</b></span>' +
+    '<span>数值计数: <b>' + count + '</b></span>' +
+    '<span>最小值: <b>' + (count ? min : '0') + '</b></span>' +
+    '<span>最大值: <b>' + (count ? max : '0') + '</b></span>' +
+    '<span>求和: <b>' + sum.toFixed(2) + '</b></span>';
+}
 function updateStatusStat() {
   const ns = normSel(), st = $id('statInfo');
   if (typeof blockOverflowHasColdRange === 'function' &&
       blockOverflowHasColdRange(CS(), ns.r1, ns.r2, ns.c1, ns.c2)) {
     st.innerHTML = '<span>选区包含未加载 Block</span>';
+    return;
+  }
+  const token = ++statusStatToken;
+  const cells = (ns.r2 - ns.r1 + 1) * (ns.c2 - ns.c1 + 1);
+  /* 大选区（≥ CALC_WORKER_MIN_CELLS 格）把规约交后台内核，避免一次框选
+     就在主线程上扫完整个选区；通道不可用 / 超时 / 出错自动回退主线程直算。
+     先给「统计中…」占位，结果回来再回填。 */
+  const MIN = (typeof CALC_WORKER_MIN_CELLS === 'number') ? CALC_WORKER_MIN_CELLS : 20000;
+  if (cells >= MIN && typeof CalcWorker !== 'undefined' && CalcWorker.enabled) {
+    st.innerHTML = '<span>统计中…</span>';
+    const nums = colValues(ns);
+    CalcWorker.run('aggregate', { nums: nums }).then(function (agg) {
+      if (token !== statusStatToken) return;   /* 选区已变：在途结果作废 */
+      st.innerHTML = statHTML(agg.count, agg.sum, agg.min === null ? 0 : agg.min, agg.max === null ? 0 : agg.max);
+    }, function () {
+      if (token !== statusStatToken) return;
+      st.innerHTML = '<span>统计失败</span>';
+    });
     return;
   }
   const nums = colValues(ns), cnt = colTexts(ns);
@@ -243,14 +271,7 @@ function updateStatusStat() {
     if (min === null || v < min) min = v;
     if (max === null || v > max) max = v;
   }
-  const cntNum = nums.length;
-  let s = '<span>平均值: <b>' + (cntNum ? (sum / cntNum).toFixed(2) : '0') + '</b></span>' +
-    '<span>计数: <b>' + cntNum + '</b></span>' +
-    '<span>数值计数: <b>' + cntNum + '</b></span>' +
-    '<span>最小值: <b>' + (cntNum ? min : '0') + '</b></span>' +
-    '<span>最大值: <b>' + (cntNum ? max : '0') + '</b></span>' +
-    '<span>求和: <b>' + sum.toFixed(2) + '</b></span>';
-  st.innerHTML = s;
+  st.innerHTML = statHTML(nums.length, sum, min === null ? 0 : min, max === null ? 0 : max);
 }
 /* 公式栏同步 */
 function syncFxBar(force) {

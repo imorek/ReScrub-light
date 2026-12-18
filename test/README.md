@@ -37,6 +37,11 @@
 | `recorder-truncate.assert.js` | 记录面板删除步骤截断与误删撤回 32 条 | jsdom |
 | `singlefile-sync.assert.js` | 单文件版与工程版逐段一致（未构建时跳过） | 无 |
 | `fileio.bench.js` | 5000×10 xlsx 解析耗时/内存基准 | 无 |
+| `calc-worker.assert.js` | 后台分片计算通道（Worker）：内核口径、回退、超时、取消 36 条 | 无 |
+| `calc-shard.assert.js` | 后台分片内核（aggregate / 分片合并） 16 条 | 无 |
+| `worker-probe.assert.js` | Worker 可行性探针（file:// 下 Blob 内联通道） 49 条 | 无 |
+| `worker-transfer-probe.assert.js` | ArrayBuffer 传递兼容性探针 60 条 | 无 |
+| `nodecanvas-tools.assert.js` | 节点画布便捷工具：对齐/分布/多选/剪贴板/画布撤销 53 条 | 无 |
 | `async-ui-wiring.assert.js` | 异步接入界面：忙碌闸门挡住编辑/撤销、入口切异步 20 条 | 无 |
 | `sort-async.assert.js` | 异步分片排序：结果一致、让出、阶段、取消、撤销、公式 15 条 | 无 |
 | `recalc-async.assert.js` | 异步分片重算：结果一致、让出、拓扑、取消、循环依赖 12 条 | 无 |
@@ -112,7 +117,12 @@ node test/block-batch.assert.js            # 8 条批量写块断言
 node test/snapshot-async.assert.js          # 15 条异步分片快照断言
 node test/recalc-async.assert.js             # 12 条异步分片重算断言
 node test/sort-async.assert.js               # 15 条异步分片排序断言
-node test/async-ui-wiring.assert.js           # 20 条异步接入界面层断言
+node test/async-ui-wiring.assert.js           # 21 条异步接入界面层断言
+node test/calc-worker.assert.js               # 36 条后台分片计算通道断言
+node test/calc-shard.assert.js                # 16 条后台分片内核断言
+node test/worker-probe.assert.js              # 49 条 Worker 可行性探针断言
+node test/worker-transfer-probe.assert.js      # 60 条 ArrayBuffer 传递兼容性探针断言
+node test/nodecanvas-tools.assert.js          # 53 条节点画布便捷工具断言
 bash test/rebuild-bench-baseline.sh        # 换机后重建基线
 node test/verify-bench-stability.js --runs 3 # 连续 3 次稳定性验证
 node test/bench.js --save baseline.json   # 建基线

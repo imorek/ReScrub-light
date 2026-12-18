@@ -31,7 +31,8 @@ const SYS_CFG = {
   defaultFont: '微软雅黑', defaultSize: '11',
   enterMove: 'down', wrapText: false, showZero: true, warnOverwrite: true,
   autoSave: false, autoSaveMin: 10, backupPath: 'C:\\Users\\WPS\\Backup',
-  lang: '中文（简体）', startup: '开始页', anim: true
+  lang: '中文（简体）', startup: '开始页', anim: true,
+  calcWorker: true                           /* 大范围计算交给后台线程（排序 / 大选区统计）；不可用自动回退主线程 */
 };
 function applyAdaptiveScale() {
   const wps = document.querySelector('.wps');
@@ -79,6 +80,8 @@ function applySysCfg() {
   const sbar = document.querySelector('.sbar'); if (sbar) sbar.style.display = SYS_CFG.statusbar ? 'flex' : 'none';
   const rb = document.querySelector('.rbwrap'); if (rb) rb.style.display = SYS_CFG.ribbon ? '' : 'none';
   const tb = document.querySelector('.tabbar'); if (tb) tb.style.display = SYS_CFG.tabs ? '' : 'none';
+  /* 后台计算通道开关（calc-worker.js 在本段之前加载） */
+  if (typeof CalcWorker !== 'undefined') CalcWorker.enabled = SYS_CFG.calcWorker;
   layout(); renderGrid();
   updateAdaptiveBadge();
 }

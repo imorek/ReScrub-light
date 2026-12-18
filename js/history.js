@@ -533,7 +533,11 @@ function pasteClip() {
       const r = base.r + i, c = base.c + j;
       if (r >= MAXR || c >= MAXC) continue;
       const src = snap.rows[i][j];
-      const t = ensureCell(r, c);
+      const st = s._store;
+      /* S6.21：目标格改用 putBulkOverride 直写列块，不再逐格 ensureCell
+         （那会把整个粘贴区域物化成 live 活对象）。
+         语义照搬旧实现：只写 v/f/s/err，目标的批注与链接保持原样。 */
+      const keepCmt = st.readCmt(r, c), keepLink = st.readLink(r, c);
       if (src) {
         if (src.f) {
           let f = src.f;
@@ -542,9 +546,17 @@ function pasteClip() {
             const nr = d2 ? row : (parseInt(row, 10) + i);
             return d1 + nc + d2 + nr;
           });
-          t.f = f; t.v = src.v; t.s = src.s; computeCell(r, c);
-        } else { t.f = ''; t.v = src.v; t.err = null; t.s = src.s; }
-      } else { t.v = ''; t.f = ''; t.s = null; }
+          st.putBulkOverride(r, c, { v: src.v, f: f, s: src.s, cmt: keepCmt, err: st.readErr(r, c), link: keepLink });
+          markDirtyKey(s.name, r + '_' + c);
+          computeCell(r, c);
+        } else {
+          st.putBulkOverride(r, c, { v: src.v, f: '', s: src.s, cmt: keepCmt, err: null, link: keepLink });
+          markDirtyKey(s.name, r + '_' + c);
+        }
+      } else {
+        st.putBulkOverride(r, c, { v: '', f: '', s: null, cmt: keepCmt, err: st.readErr(r, c), link: keepLink });
+        markDirtyKey(s.name, r + '_' + c);
+      }
     }
     recalcAll(); renderGrid();
     toast('已粘贴');

@@ -304,3 +304,11 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 实测 2000 行 × 4 列：三种 clearSel 模式新旧结果完全一致，live 新增 1045/5650/0 → 全部 0。
 - 新增 test/bulk-writes.assert.js（8 条），已并入 CI 第 6 步。
 - 详见 docs/bulk-writes.md。
+
+## S6.21 粘贴直写列块（已完成）
+
+- pasteClip() 的目标格改用 putBulkOverride 直写列块，不再逐格 ensureCell 把粘贴区塞进 live。
+- 语义逐条照搬旧实现：公式平移后重算、无公式时 err=null、空源时 err 不重置、目标的批注/链接保持原样。
+- 实测 20 行 × 3 列粘贴：结果逐格一致；新增 live 活对象 60 → 6（只剩公式格）。
+- 新增 test/paste-bulk.assert.js（6 条），已并入 CI 第 6 步。
+- 详见 docs/paste-bulk.md。

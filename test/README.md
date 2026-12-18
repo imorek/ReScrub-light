@@ -45,6 +45,7 @@
 | `async-ui-wiring.assert.js` | 异步接入界面：忙碌闸门挡住编辑/撤销、入口切异步 20 条 | 无 |
 | `sort-async.assert.js` | 异步分片排序：结果一致、让出、阶段、取消、撤销、公式 15 条 | 无 |
 | `recalc-async.assert.js` | 异步分片重算：结果一致、让出、拓扑、取消、循环依赖 12 条 | 无 |
+| `paste-bulk.assert.js` | 粘贴直写列块：新旧结果逐格一致、live 不暴涨、可撤销 6 条 | 无 |
 | `bulk-writes.assert.js` | 选区级写操作：清除/简繁/填充新旧写法结果一致且不物化 8 条 | 无 |
 | `format-bulk.assert.js` | 选区级格式写入：与旧口径逐格一致、不物化活对象、可撤销 8 条 | 无 |
 | `lock-range.assert.js` | 锁定区域化 + 真正生效：区域判定、拒改、解锁、O(1) 全表锁 14 条 | 无 |
@@ -127,6 +128,7 @@ node test/cells-enum.assert.js                # 16 条单元格枚举改造断�
 node test/lock-range.assert.js               # 14 条锁定区域化断言
 node test/format-bulk.assert.js              # 8 条选区级格式写入断言
 node test/bulk-writes.assert.js               # 8 条选区级写操作断言
+node test/paste-bulk.assert.js                # 6 条粘贴直写列块断言
 node test/recalc-async.assert.js             # 12 条异步分片重算断言
 node test/sort-async.assert.js               # 15 条异步分片排序断言
 node test/async-ui-wiring.assert.js           # 21 条异步接入界面层断言

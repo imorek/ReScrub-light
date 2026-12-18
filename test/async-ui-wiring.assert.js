@@ -130,6 +130,21 @@ function seed(rows, cols) {
     ok(/recalcAllAsync/.test(be), 'JSON 导入后的重算已切到异步版本');
   }
 
+  /* ---- 6. 界面层不再有「同步的重操作 + 冗余全量重算」残留 ---- */
+  {
+    const bs = fs.readFileSync(path.join(ROOT, 'js', 'bootstrap.js'), 'utf8');
+    /* 分类汇总原本调同步 insertRows（整表重建，30 万行时约 2.9 s 独占）→ 改异步 */
+    ok(!/\binsertRows\(/.test(bs) && !/\bdeleteRows\(/.test(bs),
+      '界面层不再有同步的插入/删除行调用（分类汇总已改异步）');
+    ok(/insertRowsAsync\(/.test(bs), '分类汇总改走 insertRowsAsync');
+    /* 合并计算原本 setCellInput 之后又全量重算：
+       setCellInput 内部已做「该格 + 依赖闭包」的增量重算，全量重算是多余的
+       （10 万公式格实测多等 421 ms）。 */
+    const sub = bs.slice(bs.indexOf('consolidateDlg'), bs.indexOf('subtotalDlg'));
+    ok(sub.indexOf('setCellInput') >= 0 && sub.indexOf('recalcAll()') < 0,
+      '合并计算不再在单格编辑后冗余全量重算');
+  }
+
   console.log('\n=== 异步能力接入界面层断言汇总 ===');
   console.log('PASS ' + pass + ' / FAIL ' + fail);
   if (fail) console.log('失败项：\n  - ' + bad.join('\n  - '));

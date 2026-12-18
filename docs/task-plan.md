@@ -383,3 +383,11 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 效果：20 个公式 3190 → 11 ms（−290×）；evalFormula 140 620 → 136；24 个从跑不完变 32 ms。
 - 语义未变：formula 178 条（含自引用用例）/ recalc 16 / incremental 17 / 差拍 7 全绿；新增 test/legacy-memo.assert.js（3 条）。
 - 详见 docs/legacy-memo.md。
+
+## S6.32 界面层残留：同步结构操作 + 冗余全量重算（已完成）
+
+- 审计界面层残留：47 处 recalcAll() 逐个分类，只有 1 处冗余（单格编辑后）；分类汇总仍用同步 insertRows（整表重建约 2.9 s 独占）。
+- 分类汇总改走 rsStructureAsync + insertRowsAsync（含后续 setCellInput 与重算，提示统一发一次）。
+- 合并计算删掉 setCellInput 之后的冗余 recalcAll（10 万公式格实测多等 421 ms）。
+- test/async-ui-wiring.assert.js 21 → 24 条；smoke/formula/recalc 无回归。
+- 详见 docs/ui-residual-sync.md。

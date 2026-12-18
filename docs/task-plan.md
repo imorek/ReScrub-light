@@ -295,3 +295,12 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 第一版「读 6 字段 + 整体重写」慢 92%，改为只写样式索引后回到持平。
 - 新增 test/format-bulk.assert.js（8 条），已并入 CI 第 6 步。
 - 详见 docs/format-bulk.md。
+
+## S6.20 选区级写操作不物化活对象（已完成）
+
+- clearSel（清除内容/格式/全部）、convertChars（简繁转换）、copyCell（填充）改为「不物化的矩形遍历 + 存储层写入」。
+- putBulkOverride 语义：直写列块前先清掉该格的 live 覆盖（读路径 live 优先，否则写进去读不出来）。
+- 判定口径与旧实现逐字一致（err/link 不计入「全空」判定）；copyCell 只复制 v/f/s 的语义也照搬。
+- 实测 2000 行 × 4 列：三种 clearSel 模式新旧结果完全一致，live 新增 1045/5650/0 → 全部 0。
+- 新增 test/bulk-writes.assert.js（8 条），已并入 CI 第 6 步。
+- 详见 docs/bulk-writes.md。

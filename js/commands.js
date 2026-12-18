@@ -53,10 +53,21 @@ function fillDir(dir) {
 }
 function copyCell(sr, sc, tr, tc) {
   const src = getCell(sr, sc);
-  const t = ensureCell(tr, tc);
-  if (!src) { t.v = ''; t.f = ''; t.s = null; return; }
-  t.v = src.v; t.f = src.f; t.s = internStyle(src.s);
-  if (t.f) computeCell(tr, tc);
+  const sh = CS(), st = sh._store;
+  /* S6.20：目标格改为直写列块（putBulkOverride 会清掉该格的 live 覆盖），
+     不再逐格 ensureCell 把整个填充区域物化成 live 活对象。
+     注意：旧实现只复制 v/f/s，目标的批注/错误/链接保持原样，这里照搬该语义。 */
+  if (!src) {
+    st.putBulkOverride(tr, tc, { v: '', f: '', s: null, cmt: st.readCmt(tr, tc), err: st.readErr(tr, tc), link: st.readLink(tr, tc) });
+    markDirtyKey(sh.name, tr + '_' + tc);
+    return;
+  }
+  st.putBulkOverride(tr, tc, {
+    v: src.v, f: src.f, s: internStyle(src.s),
+    cmt: st.readCmt(tr, tc), err: st.readErr(tr, tc), link: st.readLink(tr, tc)
+  });
+  markDirtyKey(sh.name, tr + '_' + tc);
+  if (src.f) computeCell(tr, tc);
 }
 function autoColWidth() {
   const ns = normSel(); pushUndo();

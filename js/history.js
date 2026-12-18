@@ -503,15 +503,25 @@ function copySel(cut) {
   if (cut) clearSel('content');
 }
 function clearSel(mode) {
-  const ns = normSel();
+  const ns = normSel(), sh = CS(), st = sh._store;
   pushUndo();
-  for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) {
-    const ct = getCell(r, c);
-    if (!ct) continue;
-    if (mode === 'content' || mode === 'all') { ct.v = ''; ct.f = ''; ct.err = null; }
-    if (mode === 'format' || mode === 'all') ct.s = null;
-    if (mode === 'comment' || mode === 'all') ct.cmt = '';
-    if (!ct.v && !ct.f && !ct.s && !ct.cmt) delete CS().cells[r + '_' + c];
+  /* S6.20：改用不物化的矩形遍历 + 存储层写入。
+     原实现逐格 getCell——那会把整个选区物化成 live 活对象
+     （30 万行 × 4 列实测多出 120 万个、堆 +206 MB），而且清除后这些格还在 live 里。 */
+  const targets = [];
+  st.eachInRange(ns.r1, ns.c1, ns.r2, ns.c2, function (r, c, ct) {
+    targets.push([r, c, ct.v, ct.f, ct.s, ct.cmt, ct.err, ct.link]);
+    markDirtyKey(sh.name, r + '_' + c);
+  });
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i], r = t[0], c = t[1];
+    let v = t[2], f = t[3], s = t[4], cmt = t[5], err = t[6], link = t[7];
+    if (mode === 'content' || mode === 'all') { v = ''; f = ''; err = null; }
+    if (mode === 'format' || mode === 'all') s = null;
+    if (mode === 'comment' || mode === 'all') cmt = '';
+    /* 与旧实现同一判定：v/f/s/cmt 全空即整格删除（注意 err/link 不计入，旧行为如此） */
+    if (!v && !f && !s && !cmt) { st.remove(r * st.maxc + c); continue; }
+    st.putBulkOverride(r, c, { v: v, f: f, s: s, cmt: cmt, err: err, link: link });
   }
   recalcAll(); renderGrid();
 }

@@ -225,3 +225,9 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - saveWorkbookIDB() 接入异步快照，并在保存期间置忙碌闸门（否则用户编辑会与快照不一致），闸门在成功/失败都恢复。
 - test/snapshot-v2.assert.js 由 12 条增至 17 条。
 - 详见 docs/save-async.md。
+
+## S6.13 收尾审计（已完成）
+
+- docs/audit-s6.md：逐条核对本轮所有对外声明与实测证据，列出未达标/未做/被阻塞项与替代验证的边界。
+- 结论：主线程独占整体从 1139/1387/568/5966 ms 降到 23/29/24/70 ms；整簿快照 ≤300 ms 的总量目标仍未达标（异步化只解决独占）。
+- 浏览器环境是当前最大瓶颈：同时卡住多标签页写入协调、真实 IndexedDB 复测、自动换出默认打开三项。

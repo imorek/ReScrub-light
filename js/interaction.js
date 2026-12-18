@@ -147,6 +147,7 @@ document.addEventListener('mouseup', function (e) {
   dragMode = null;
 });
 function doFill(p, opt) {
+  if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return Promise.resolve(); }
   /* 交给 fill.js 的智能填充引擎（序列识别、公式平移、填充选项按钮）；
      该模块因故缺失时退回下方的基础复制逻辑。 */
   if (typeof fillHandleRelease === 'function') return fillHandleRelease(p, opt || {});
@@ -181,8 +182,9 @@ function doFill(p, opt) {
       if (src) { t.v = src.v; t.f = src.f || ''; t.s = internStyle(src.s); if (t.f) computeCell(r, c); }
     }
   }
-  recalcAll();
-  renderGrid();
+  return rsRecalcThen(function () {
+    renderGrid();
+  });
 }
 function shiftRef(ref, d) {
   const m = /^([A-Z]*)([0-9]+)$/.exec(ref);

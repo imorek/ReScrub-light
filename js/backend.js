@@ -104,6 +104,7 @@ function beUsedRows() {
   return { rows: rows, r1: r1, c1: c1 };
 }
 function beWrite(r0, c0, rows) {
+  if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return Promise.resolve(); }
   pushUndo();
   for (let i = 0; i < rows.length; i++) {
     for (let j = 0; j < rows[i].length; j++) {
@@ -114,10 +115,11 @@ function beWrite(r0, c0, rows) {
       else setCellInput(r, c, String(v == null ? '' : v));
     }
   }
-  recalcAll();
-  renderGrid();
-  syncFxBar();
-  autoSaveHint();
+  return rsRecalcThen(function () {
+    renderGrid();
+    syncFxBar();
+    autoSaveHint();
+  });
 }
 function beCsvCell(v) {
   const t = String(v == null ? '' : v);
@@ -268,6 +270,7 @@ function beShowTable(dlg, headers, rows, note) {
 }
 function beShowText(dlg, text) { dlg.querySelector('.be-out').innerHTML = '<div class="empty">' + esc(text) + '</div>'; }
 function beImportCsvStream(text, ns) {
+  if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return Promise.resolve({ rows: 0, cells: 0 }); }
   const store = CS()._store, sc = csvScanner(null);
   pushUndo();
   const opts = { dirty: true, sheetName: CS().name };
@@ -275,8 +278,11 @@ function beImportCsvStream(text, ns) {
   function feed(chunk) { rows += storeWriteRows(store, rows, 0, sc.feed(chunk), opts); }
   function finish() {
     rows += storeWriteRows(store, rows, 0, sc.end(), opts);
-    recalcAll(); renderGrid(); syncFxBar();
-    return { rows: rows, cells: store.keys().length };
+    return rsRecalcThen(function () {
+      renderGrid(); syncFxBar();
+    }).then(function () {
+      return { rows: rows, cells: store.keys().length };
+    });
   }
   if (text.chunks && typeof Symbol !== 'undefined' && Symbol.asyncIterator &&
       typeof text.chunks[Symbol.asyncIterator] === 'function') {
@@ -318,8 +324,10 @@ function beRun(cmd, dlg) {
   if (cmd === 'loadBlocks') {
     beShowText(dlg, '正在加载全部冷 Block…');
     blockOverflowLoadAll().then(function () {
-      recalcAll(); renderGrid();
-      beShowText(dlg, '全部冷 Block 已换入，可以执行全表同步操作。');
+      return rsRecalcThen(function () {
+        renderGrid();
+        beShowText(dlg, '全部冷 Block 已换入，可以执行全表同步操作。');
+      });
     }).catch(function (e) { beShowText(dlg, 'Block 加载失败：' + e.message); });
     return;
   }
@@ -360,8 +368,9 @@ function beRun(cmd, dlg) {
       if (err || !j || !j.ok) { beShowText(dlg, '透视失败：' + (err ? err.message : '服务返回异常')); return; }
       beShowTable(dlg, j.headers, j.rows);
       const out = [j.headers].concat(j.rows);
-      beWrite(ns.r1, ns.c2 + 2, out);
-      toast('已把透视结果写到 ' + refOf(ns.r1, ns.c2 + 2) + ' 右侧');
+      return beWrite(ns.r1, ns.c2 + 2, out).then(function () {
+        toast('已把透视结果写到 ' + refOf(ns.r1, ns.c2 + 2) + ' 右侧');
+      });
     });
     return;
   }
@@ -369,8 +378,9 @@ function beRun(cmd, dlg) {
     const body = cmd === 'sort' ? { rows: rows, col: 0, desc: false, numeric: true, hasHeader: false } : { rows: rows, cols: null };
     beCall(cmd === 'sort' ? '/api/sort' : '/api/dedup', body, function (err, j) {
       if (err || !j || !j.ok) { beShowText(dlg, '处理失败：' + (err ? err.message : '服务返回异常')); return; }
-      beWrite(ns.r1, ns.c1, j.rows);
-      beShowTable(dlg, null, j.rows.slice(0, 30), cmd === 'sort' ? '已按首列升序重排选区' : '已删除重复行');
+      return beWrite(ns.r1, ns.c1, j.rows).then(function () {
+        beShowTable(dlg, null, j.rows.slice(0, 30), cmd === 'sort' ? '已按首列升序重排选区' : '已删除重复行');
+      });
     });
     return;
   }
@@ -507,8 +517,9 @@ function openDataBoostDlg() {
         beCall('/api/csv/parse', { text: text.chunks.join('') }, function (err, j) {
           if (err || !j || !j.ok) { beShowText(dlg, '解析失败：' + (err ? err.message : '服务返回异常')); return; }
           const ns = normSel();
-          beWrite(ns.r1, ns.c1, j.rows);
-          beShowTable(dlg, null, j.rows.slice(0, 30), '已导入 ' + j.rows.length + ' 行到 ' + refOf(ns.r1, ns.c1) + '（后端解析）');
+          return beWrite(ns.r1, ns.c1, j.rows).then(function () {
+            beShowTable(dlg, null, j.rows.slice(0, 30), '已导入 ' + j.rows.length + ' 行到 ' + refOf(ns.r1, ns.c1) + '（后端解析）');
+          });
         });
       } else if (typeof importWorkbookTextStream === 'function') {
         const isJson = /\.json$/i.test(f.name || '') || /^\s*\{\s*"sheets"/.test(localStream ? firstText : (text.chunks[0] || ''));
@@ -555,8 +566,9 @@ function openDataBoostDlg() {
       } else {
         const rows = beParseCsv(text);
         const ns = normSel();
-        beWrite(ns.r1, ns.c1, rows);
-        beShowTable(dlg, null, rows.slice(0, 30), '已导入 ' + rows.length + ' 行到 ' + refOf(ns.r1, ns.c1));
+        return beWrite(ns.r1, ns.c1, rows).then(function () {
+          beShowTable(dlg, null, rows.slice(0, 30), '已导入 ' + rows.length + ' 行到 ' + refOf(ns.r1, ns.c1));
+        });
       }
   });
   beSyncDlg(dlg);
@@ -617,8 +629,9 @@ function dbcRun(cmd, dlg) {
     const ns = normSel(), all = [];
     if (DBC_ST.heads.length) all.push(DBC_ST.heads.slice());
     DBC_ST.rows.forEach(function (r) { all.push(r.slice()); });
-    beWrite(ns.r1, ns.c1, all);
-    dbcNote(dlg, '已写入 ' + DBC_ST.rows.length + ' 行到 ' + refOf(ns.r1, ns.c1), 'ok');
+    return beWrite(ns.r1, ns.c1, all).then(function () {
+      dbcNote(dlg, '已写入 ' + DBC_ST.rows.length + ' 行到 ' + refOf(ns.r1, ns.c1), 'ok');
+    });
     return;
   }
   const cfg = dbcCfg(dlg);

@@ -382,6 +382,7 @@ function fillRerunMode(mode) {
    八、序列对话框（等差 / 等比 / 日期 / 自动填充 + 步长 + 终止值）
    ======================================================================= */
 function fillSeriesRun(axis, type, step, endRaw) {
+  if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return false; }
   const ns = normSel();
   const first = axis === 'col' ? getCell(ns.r1, ns.c1) : getCell(ns.r1, ns.c1);
   const startRaw = first && first.v !== undefined && first.v !== null ? first.v : '';
@@ -419,9 +420,10 @@ function fillSeriesRun(axis, type, step, endRaw) {
     });
     markDirtyKey(CS().name, r + '_' + c);
   }
-  recalcAll(); renderGrid();
-  toast('已填充' + ({ arith: '等差数列', geo: '等比数列', date: '日期序列' })[type]);
-  return true;
+  return rsRecalcThen(function () {
+    renderGrid();
+    toast('已填充' + ({ arith: '等差数列', geo: '等比数列', date: '日期序列' })[type]);
+  }).then(function () { return true; });
 }
 Object.assign(DIALOGS, {
   seriesDlg: {

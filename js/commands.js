@@ -41,7 +41,13 @@ function openRenameDialog(i) {
     pushUndo(); sheets[i].name = v; renderSheetTabs(); closeDialog(mask);
   };
 }
-function fillDir(dir) {
+/* 多格写命令在异步全量重算期间不得与其它全表操作交错。 */
+function rsRecalcCmdBusy() {
+  if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return true; }
+  return false;
+}
+function fillDir(dir, extraMsg) {
+  if (rsRecalcCmdBusy()) return Promise.resolve();
   const ns = normSel();
   if (ns.r1 === ns.r2 && ns.c1 === ns.c2) { toast('请先选择包含源数据的区域'); return; }
   pushUndo();
@@ -52,6 +58,7 @@ function fillDir(dir) {
   return rsRecalcThen(function () {
     renderGrid();
     toast('已' + ({ down: '向下', up: '向上', left: '向左', right: '向右' })[dir] + '填充');
+    if (extraMsg) toast(extraMsg);
   });
 }
 function copyCell(sr, sc, tr, tc) {
@@ -124,8 +131,8 @@ Object.assign(ACTIONS, {
   insRange: () => openDialog('insRangeDlg'),
   insSheet: () => addNewSheet(),
   insertChart: () => openDialog('chartDlg'),
-  delCellUp: function () { const ns = normSel(); pushUndo(); for (let c = ns.c1; c <= ns.c2; c++) for (let r = ns.r1; r <= ns.r2; r++) copyCell(r + (ns.r2 - ns.r1 + 1), c, r, c); return rsRecalcThen(function () { renderGrid(); toast('已删除单元格，下方单元格上移'); }); },
-  delCellLeft: function () { const ns = normSel(); pushUndo(); for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) copyCell(r, c + (ns.c2 - ns.c1 + 1), r, c); return rsRecalcThen(function () { renderGrid(); toast('已删除单元格，右侧单元格左移'); }); },
+  delCellUp: function () { if (rsRecalcCmdBusy()) return Promise.resolve(); const ns = normSel(); pushUndo(); for (let c = ns.c1; c <= ns.c2; c++) for (let r = ns.r1; r <= ns.r2; r++) copyCell(r + (ns.r2 - ns.r1 + 1), c, r, c); return rsRecalcThen(function () { renderGrid(); toast('已删除单元格，下方单元格上移'); }); },
+  delCellLeft: function () { if (rsRecalcCmdBusy()) return Promise.resolve(); const ns = normSel(); pushUndo(); for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) copyCell(r, c + (ns.c2 - ns.c1 + 1), r, c); return rsRecalcThen(function () { renderGrid(); toast('已删除单元格，右侧单元格左移'); }); },
   delRow: function () { const ns = normSel(); const at = ns.r1, n = ns.r2 - ns.r1 + 1; rsStructureAsync(function (o) { return deleteRowsAsync(at, n, o); }, '已删除所选行'); },
   delCol: function () { const ns = normSel(); const at = ns.c1, n = ns.c2 - ns.c1 + 1; rsStructureAsync(function (o) { return deleteColsAsync(at, n, o); }, '已删除所选列'); },
   delSelRows: function () { const ns = normSel(); const at = ns.r1, n = ns.r2 - ns.r1 + 1; rsStructureAsync(function (o) { return deleteRowsAsync(at, n, o); }, '已删除所选行'); },
@@ -153,8 +160,9 @@ Object.assign(ACTIONS, {
   fillLeft: () => fillDir('left'),
   fillRight: () => fillDir('right'),
   fillSeries: () => openDialog('seriesDlg'),
-  fillDateSeries: function () { toast('已按日期序列填充'); fillDir('down'); },
+  fillDateSeries: function () { toast('已按日期序列填充'); return fillDir('down'); },
   fillArith: function () {
+    if (rsRecalcCmdBusy()) return Promise.resolve();
     const ns = normSel(); pushUndo();
     for (let r = ns.r1 + 1; r <= ns.r2; r++) {
       const a = asNum((getCell(r - 1, ns.c1) || {}).v) || 0;
@@ -163,6 +171,7 @@ Object.assign(ACTIONS, {
     return rsRecalcThen(function () { renderGrid(); toast('已填充等差数列'); });
   },
   fillGeo: function () {
+    if (rsRecalcCmdBusy()) return Promise.resolve();
     const ns = normSel(); pushUndo();
     for (let r = ns.r1 + 1; r <= ns.r2; r++) {
       const a = asNum((getCell(r - 1, ns.c1) || {}).v) || 1;
@@ -173,11 +182,11 @@ Object.assign(ACTIONS, {
   flashFill: function () {
     const ns = normSel();
     if (ns.r2 === ns.r1) { toast('请先输入示例数据，选择两个及以上单元格'); return; }
-    fillDir('down'); toast('智能填充：已按上方示例填充所选区域');
+    return fillDir('down', '智能填充：已按上方示例填充所选区域');
   },
   fillJustify: () => toast('已应用两端对齐填充'),
   fillFormatOnly: function () { const ns = normSel(); pushUndo(); for (let r = ns.r1 + 1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) { const src = getCell(ns.r1, c); const t = ensureCell(r, c); t.s = internStyle(src && src.s ? src.s : null); } renderGrid(); toast('已仅填充格式'); },
-  fillNoFormat: function () { const ns = normSel(); pushUndo(); for (let r = ns.r1 + 1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) { const src = getCell(ns.r1, c); const t = ensureCell(r, c); t.v = src ? src.v : ''; t.f = src ? src.f : ''; if (t.f) computeCell(r, c); } return rsRecalcThen(function () { renderGrid(); toast('已不带格式填充'); }); },
+  fillNoFormat: function () { if (rsRecalcCmdBusy()) return Promise.resolve(); const ns = normSel(); pushUndo(); for (let r = ns.r1 + 1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) { const src = getCell(ns.r1, c); const t = ensureCell(r, c); t.v = src ? src.v : ''; t.f = src ? src.f : ''; if (t.f) computeCell(r, c); } return rsRecalcThen(function () { renderGrid(); toast('已不带格式填充'); }); },
   clearAll: () => clearSel('all'),
   clearFormat: () => clearSel('format'),
   clearContent: () => clearSel('content'),

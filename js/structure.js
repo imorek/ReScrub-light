@@ -13,6 +13,10 @@
    cells 现为存储视图，不能整体替换成普通对象，改为建一个新存储按目标坐标搬过去。 */
 function relayoutCells(fn) {
   const s = CS(), old = s._store, nst = new SheetStore(MAXR, MAXC);
+  /* S6.36：共享字符串表。整表搬移把每个格的字符串重新 addStr 进新表，
+     120 万格就是 120 万次 Map 查找 + 数组增长（实测 putBulk 一段就要 520 ms）；
+     搬移后旧表整体被丢弃，新表正好需要旧表的全部字符串 —— 直接共用同一份表即可。 */
+  nst.strTab = old.strTab; nst.strMap = old.strMap;
   old.each(function (r, c, o) {
     markDirtyKey(s.name, r + '_' + c);
     const np = fn(r, c);
@@ -40,6 +44,8 @@ async function relayoutCellsAsync(fn, opts) {
   const yieldTo = typeof o.yieldTo === 'function' ? o.yieldTo : defaultYieldToMain;
   const signal = o.signal || null;
   const s = CS(), old = s._store, nst = new SheetStore(MAXR, MAXC);
+  /* S6.36：与同步版一致 —— 共享字符串表，避免整表搬移时重新驻留 120 万个字符串 */
+  nst.strTab = old.strTab; nst.strMap = old.strMap;
   const cursor = old.eachCursor(function (r, c, cell) {
     markDirtyKey(s.name, r + '_' + c);
     const np = fn(r, c);

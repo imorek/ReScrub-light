@@ -771,6 +771,7 @@ const DIALOGS = {
           sepRe = new RegExp(ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g');
         }
         if (!dlg.querySelector('#tcMerge').checked) sepRe = new RegExp(sepRe.source.replace('+', ''), 'g');
+        if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return false; }
         const ns = normSel();
         let n = 0, cells = 0;
         pushUndo();
@@ -789,8 +790,10 @@ const DIALOGS = {
           });
           n++;
         }
-        recalcAll(); renderGrid();
-        toast(n ? '已拆分 ' + n + ' 个单元格，新增 ' + cells + ' 个数据格' : '没有找到可拆分的内容');
+        return rsRecalcThen(function () {
+          renderGrid();
+          toast(n ? '已拆分 ' + n + ' 个单元格，新增 ' + cells + ' 个数据格' : '没有找到可拆分的内容');
+        });
       }
     }]
   },

@@ -179,6 +179,35 @@ function seed(rows, cols) {
     ok(/if \(!flowPreTooBig\)/.test(fl), '流程回放跳过注定被丢弃的快照');
   }
 
+  /* ---- 9. 多格写命令的全量重算已改异步（S6.34） ---- */
+  {
+    /* 逐站点做源码级检查：这些命令里不应再有裸的同步 recalcAll(); */
+    const checks = [
+      ['js/commands.js', 'fillDir'], ['js/commands.js', 'delCellUp'], ['js/commands.js', 'delCellLeft'],
+      ['js/commands.js', 'fillArith'], ['js/commands.js', 'fillGeo'], ['js/commands.js', 'fillNoFormat'],
+      ['js/commands.js', 'calcSheetNow'], ['js/commands.js', 'calcNow'],
+      ['js/charts.js', 'doPasteValues'], ['js/charts.js', 'doPasteTranspose'],
+      ['js/dialogs.js', 'dlg'], ['js/interaction.js', 'fillHandleRelease'],
+      ['js/backend.js', 'beRun']
+    ];
+    let remaining = [];
+    for (const [file, fn] of checks) {
+      const src = fs.readFileSync(path.join(ROOT, file), 'utf8');
+      const at = src.indexOf('function ' + fn);
+      if (at < 0) continue;
+      const body = src.slice(at, at + 1200);
+      if (/recalcAll\(\);/.test(body) && !/recalcAllAsync/.test(body)) remaining.push(file + ':' + fn);
+    }
+    ok(remaining.length === 0, '多格写命令不再有裸的同步 recalcAll()', remaining);
+    /* 转换后的命令统一走 rsRecalcThen（异步重算 + 续接回调） */
+    const cmds = fs.readFileSync(path.join(ROOT, 'js', 'commands.js'), 'utf8');
+    ok((cmds.match(/rsRecalcThen\(/g) || []).length >= 7, '命令层的全量重算统一走 rsRecalcThen',
+      (cmds.match(/rsRecalcThen\(/g) || []).length);
+    /* 写命令在动数据之前就要查闸门：rsRecalcThen 是「写完之后」才查，
+       若那时才发现忙，命令已经改了数据却没重算 → 状态不一致。 */
+    ok(/rsRecalcCmdBusy/.test(cmds), '命令层在写入前先查忙碌闸门');
+  }
+
   console.log('\n=== 异步能力接入界面层断言汇总 ===');
   console.log('PASS ' + pass + ' / FAIL ' + fail);
   if (fail) console.log('失败项：\n  - ' + bad.join('\n  - '));

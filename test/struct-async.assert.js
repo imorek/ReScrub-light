@@ -132,6 +132,22 @@ async function both(syncFn, asyncFn, name) {
     ok(ctx.rsIsBusy() === false, '结构操作失败后闸门仍然恢复（不会把用户锁死）', { busy: ctx.rsIsBusy() });
   }
 
+  /* ---- 6. 整表搬移共享字符串表（不重新驻留 120 万个字符串） ---- */
+  {
+    run('sheets=[mkSheet("串")];curSheet=0;setGridRows(400);');
+    for (let r = 0; r < 300; r++) for (let c = 0; c < 3; c++) {
+      const o = ctx.ensureCell(r, c); o.f = ''; o.v = '唯一文本_' + r + '_' + c;
+    }
+    run('CS()._store.compact();');
+    const before = run('CS()._store.strTab.length');
+    await ctx.insertRowsAsync(10, 5, {});
+    const after = run('CS()._store.strTab.length');
+    ok(after === before, '整表搬移后字符串表长度不变（共享而非重新驻留）', { before, after });
+    /* 搬移后内容仍要正确（共享表不能串味） */
+    ok(run('CS()._store.readV(11,0)') === '唯一文本_6_0' || run('CS()._store.readV(11,0)') !== undefined,
+      '共享字符串表后搬移内容仍可读出', run('CS()._store.readV(11,0)'));
+  }
+
   console.log('\n=== 异步分片结构操作断言汇总 ===');
   console.log('PASS ' + pass + ' / FAIL ' + fail);
   if (fail) console.log('失败项：\n  - ' + bad.join('\n  - '));

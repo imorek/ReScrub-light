@@ -448,6 +448,7 @@ const ACTIONS = {
   paste: () => pasteClip(),
   pasteValues: function () {
     if (!clipData) { toast('剪贴板为空'); return; }
+    if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return Promise.resolve(); }
     pushUndo(); const s = CS(), base = s.active;
     clipData.rows.forEach(function (row, i) {
       row.forEach(function (src, j) {
@@ -457,7 +458,7 @@ const ACTIONS = {
         const t = ensureCell(r, c); t.f = ''; t.s = null; t.v = src.v; t.err = null;
       });
     });
-    recalcAll(); renderGrid(); toast('已粘贴为数值');
+    return rsRecalcThen(function () { renderGrid(); toast('已粘贴为数值'); });
   },
   pastePic: () => toast('已粘贴为图片（演示环境以缩略图占位）'),
   pasteLink: () => toast('已粘贴链接'),
@@ -468,6 +469,7 @@ const ACTIONS = {
   pasteSpecial: () => openDialog('pasteSpecialDlg'),
   pasteTranspose: function () {
     if (!clipData) { toast('剪贴板为空'); return; }
+    if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return Promise.resolve(); }
     pushUndo(); const s = CS(), base = s.active;
     clipData.rows.forEach(function (row, i) { row.forEach(function (src, j) {
       if (!src) return;
@@ -475,7 +477,7 @@ const ACTIONS = {
       if (r >= MAXR || c >= MAXC) return;
       const t = ensureCell(r, c); t.v = src.v; t.f = src.f; t.s = src.s; if (t.f) computeCell(r, c);
     }); });
-    recalcAll(); renderGrid(); toast('已转置粘贴');
+    return rsRecalcThen(function () { renderGrid(); toast('已转置粘贴'); });
   },
   cut: () => copySel(true),
   copy: () => copySel(false),

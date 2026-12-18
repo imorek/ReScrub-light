@@ -407,3 +407,20 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 改为：首次发现超限就置标志，之后直接跳过（Recorder.clear() / 流程开始时复位）。
 - 实测 10 步 × 10 万格：1425 ms → 143 ms（10×）；记录器侧同理（S6.15 已把 v1 换成 v2，149 ms/步）。
 - async-ui-wiring 29 → 33 条（源码级检查）；recorder-truncate 32 / smoke 11 无回归。
+
+## S6.36 结构操作：共享字符串表 + 差分预检早退（已完成）
+
+- 剖析 3.4 s 结构操作：整表搬移 1337 ms（其中 putBulk +520 ms 是最大头：120 万次字符串重新驻留）+ 建撤销基线 1197 ms。
+- 搬移后旧表整体被丢弃、新表需要的字符串集合相同 → 新旧表**共享 strTab/strMap**。
+- 同步版 opsFromDirty 的超限预检改 forEach+return → 可 break 的 for（原来确认超限后仍要走完 230 万个键）。
+- 效果：整表搬移 1337 → 970 ms（−27%），insertRowsAsync 整体 3402 → 2870 ms（−16%）。
+- struct-async 13 → 15 条（新增「字符串表长度不变」「共享后内容仍可读出」）。
+- 详见 docs/struct-strtab.md。
+
+## S6.34 多格写命令的全量重算改异步（已完成）
+
+- 11 处多格写命令（填充/删除单元格/数列填充/不带格式填充/重新计算/粘贴为数值/转置粘贴/对话框 foot/拖拽填充落定/后端面板写入）改走 rsRecalcThen。
+- 逐站点判断调用方是否会在返回后读被重算的格子；fillExec（调用方紧接着 snapshot）、flows、bootstrap、sidepanel 三处按理由**不转**。
+- 关键补充：命令层在**动数据之前**先查闸门（rsRecalcCmdBusy）——rsRecalcThen 是写完之后才查，忙时若照改就会「改了数据却没重算」。
+- async-ui-wiring 33 → 36 条；完整 CI 全绿。
+- 详见 docs/recalc-async-cmds2.md。

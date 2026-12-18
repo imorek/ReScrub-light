@@ -45,6 +45,7 @@
 | `async-ui-wiring.assert.js` | 异步接入界面：忙碌闸门挡住编辑/撤销、入口切异步 20 条 | 无 |
 | `sort-async.assert.js` | 异步分片排序：结果一致、让出、阶段、取消、撤销、公式 15 条 | 无 |
 | `recalc-async.assert.js` | 异步分片重算：结果一致、让出、拓扑、取消、循环依赖 12 条 | 无 |
+| `struct-async.assert.js` | 异步分片结构操作：与同步逐格一致、让出、撤销、列式存储、闸门 13 条 | 无 |
 | `snapshot-diff-parity.assert.js` | 快照差分格式无关（v1/v2/混排三路径一致） 18 条 | 无 |
 | `snapshot-async.assert.js` | 异步分片快照：字节一致、事件循环让出、进度、取消 15 条 | 无 |
 | `block-batch.assert.js` | 批量写块：一次 putMany、回退逐条、v1/v2 记录与失败保数据 8 条 | 无 |
@@ -117,6 +118,7 @@ node test/mem-watch.assert.js              # 12 条内存水位与自动换出�
 node test/block-batch.assert.js            # 8 条批量写块断言
 node test/snapshot-async.assert.js          # 15 条异步分片快照断言
 node test/snapshot-diff-parity.assert.js      # 18 条快照差分格式无关性断言
+node test/struct-async.assert.js               # 13 条异步分片结构操作断言
 node test/recalc-async.assert.js             # 12 条异步分片重算断言
 node test/sort-async.assert.js               # 15 条异步分片排序断言
 node test/async-ui-wiring.assert.js           # 21 条异步接入界面层断言

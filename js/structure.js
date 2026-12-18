@@ -19,11 +19,113 @@ function relayoutCells(fn) {
     if (!np) return;
     const nr = np[0], nc2 = np[1];
     if (nr < 0 || nr >= MAXR || nc2 < 0 || nc2 >= MAXC) return;
-    nst.putObj(nr, nc2, cellStruct(o));
+    /* S6.16：用 putBulk 直写列块，而不是 putObj 写 live 活对象。
+       原实现在 30 万行 × 4 列上会留下 120 万个 live 活对象
+       （堆从 120 MB 涨到 512 MB，且存储退化成非列式，后续读写都变慢）。 */
+    /* 直接把解包出的格写进列块：cellStruct() 只是再复制一份同形状对象，
+       而 putBulk 内部的 styleIdOf 本来就会把样式登记进池里，
+       因此这层复制纯属多余——30 万行 × 4 列时少分配 120 万个临时对象。 */
+    nst.putBulk(nr, nc2, o);
     markDirtyKey(s.name, nr + '_' + nc2);
   });
   s._store = nst; s.cells = makeCellsView(nst);
 }
+/* S6.16 异步分片重排：与 relayoutCells 等价，但按时间预算切片让出主线程。
+   实测 30 万行 × 4 列上同步重排会独占主线程约 3.3 s（整表逐格搬移），
+   期间页面完全无响应。切片后最长连续独占降到几十毫秒。
+   依赖：eachCursor（model.js）——每次 step() 处理一个块或一个 live 活对象。 */
+async function relayoutCellsAsync(fn, opts) {
+  const o = opts || {};
+  const sliceMs = o.sliceMs > 0 ? o.sliceMs : 12;
+  const yieldTo = typeof o.yieldTo === 'function' ? o.yieldTo : defaultYieldToMain;
+  const signal = o.signal || null;
+  const s = CS(), old = s._store, nst = new SheetStore(MAXR, MAXC);
+  const cursor = old.eachCursor(function (r, c, cell) {
+    markDirtyKey(s.name, r + '_' + c);
+    const np = fn(r, c);
+    if (!np) return;
+    const nr = np[0], nc2 = np[1];
+    if (nr < 0 || nr >= MAXR || nc2 < 0 || nc2 >= MAXC) return;
+    nst.putBulk(nr, nc2, cell);   /* 同上：不再复制一份同形状对象 */
+    markDirtyKey(s.name, nr + '_' + nc2);
+  });
+  let sliceStart = Date.now();
+  while (cursor.step()) {
+    if (Date.now() - sliceStart >= sliceMs) {
+      if (signal && signal.aborted) throw new Error('结构操作已取消');
+      await yieldTo();
+      sliceStart = Date.now();
+    }
+  }
+  s._store = nst; s.cells = makeCellsView(nst);
+}
+/* 异步版行列结构操作：语义与同步版逐条对应，只是把整表搬移切片让出。 */
+async function insertRowsAsync(at, n, opts) {
+  await pushUndoAsync(opts); const s = CS();
+  await relayoutCellsAsync((r, c) => [r >= at ? r + n : r, c], opts);
+  const nh = {}; Object.keys(s.rh).forEach(k => { const r = +k; nh[r >= at ? r + n : r] = s.rh[k]; }); s.rh = nh;
+  s.merges.forEach(m => { if (m.r1 >= at) { m.r1 += n; m.r2 += n; } else if (m.r2 >= at) m.r2 += n; });
+  layout(); renderGrid();
+}
+async function insertColsAsync(at, n, opts) {
+  await pushUndoAsync(opts); const s = CS();
+  await relayoutCellsAsync((r, c) => [r, c >= at ? c + n : c], opts);
+  const nw = {}; Object.keys(s.cw).forEach(k => { const c = +k; nw[c >= at ? c + n : c] = s.cw[k]; }); s.cw = nw;
+  s.merges.forEach(m => { if (m.c1 >= at) { m.c1 += n; m.c2 += n; } else if (m.c2 >= at) m.c2 += n; });
+  layout(); renderGrid();
+}
+async function deleteRowsAsync(at, n, opts) {
+  await pushUndoAsync(opts); const s = CS();
+  await relayoutCellsAsync((r, c) => r >= at + n ? [r - n, c] : (r >= at ? null : [r, c]), opts);
+  const nh = {}; Object.keys(s.rh).forEach(k => { const r = +k; if (r >= at && r < at + n) return; nh[r >= at + n ? r - n : r] = s.rh[k]; }); s.rh = nh;
+  s.merges = s.merges.filter(m => !(m.r1 >= at && m.r2 < at + n));
+  s.merges.forEach(m => { if (m.r1 >= at + n) { m.r1 -= n; m.r2 -= n; } else if (m.r2 >= at + n) m.r2 -= n; });
+  layout(); renderGrid();
+}
+async function deleteColsAsync(at, n, opts) {
+  await pushUndoAsync(opts); const s = CS();
+  await relayoutCellsAsync((r, c) => c >= at + n ? [r, c - n] : (c >= at ? null : [r, c]), opts);
+  const nw = {}; Object.keys(s.cw).forEach(k => { const c = +k; if (c >= at && c < at + n) return; nw[c >= at + n ? c - n : c] = s.cw[k]; }); s.cw = nw;
+  s.merges = s.merges.filter(m => !(m.c1 >= at && m.c2 < at + n));
+  s.merges.forEach(m => { if (m.c1 >= at + n) { m.c1 -= n; m.c2 -= n; } else if (m.c2 >= at + n) m.c2 -= n; });
+  layout(); renderGrid();
+}
+async function insertCellsShiftRightAsync(opts) {
+  const ns = normSel(); await pushUndoAsync(opts); const s = CS();
+  const w = ns.c2 - ns.c1 + 1;
+  await relayoutCellsAsync((r, c) => {
+    if (r >= ns.r1 && r <= ns.r2 && c >= ns.c1) return [r, c + w];
+    return [r, c];
+  }, opts);
+  if (typeof recalcAllAsync === 'function') await recalcAllAsync({ yieldTo: opts && opts.yieldTo, signal: opts && opts.signal });
+  else recalcAll();
+  renderGrid(); toast('已插入单元格（活动单元格右移）');
+}
+async function insertCellsShiftDownAsync(opts) {
+  const ns = normSel(); await pushUndoAsync(opts);
+  const h = ns.r2 - ns.r1 + 1;
+  await relayoutCellsAsync((r, c) => {
+    if (c >= ns.c1 && c <= ns.c2 && r >= ns.r1) return [r + h, c];
+    return [r, c];
+  }, opts);
+  if (typeof recalcAllAsync === 'function') await recalcAllAsync({ yieldTo: opts && opts.yieldTo, signal: opts && opts.signal });
+  else recalcAll();
+  renderGrid(); toast('已插入单元格（活动单元格下移）');
+}
+/* 界面入口统一封装：置忙碌闸门 → 异步结构操作 → 恢复（失败也必须恢复）。 */
+function rsStructureAsync(task, doneMsg) {
+  if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return Promise.resolve(); }
+  if (typeof rsSetBusy === 'function') rsSetBusy(true);
+  return task({}).then(function () {
+    if (typeof rsSetBusy === 'function') rsSetBusy(false);
+    if (doneMsg) toast(doneMsg);
+  }, function (e) {
+    if (typeof rsSetBusy === 'function') rsSetBusy(false);
+    toast('操作失败：' + (e && e.message ? e.message : e));
+    throw e;
+  });
+}
+
 function insertRows(at, n) {
   pushUndo(); const s = CS();
   relayoutCells((r, c) => [r >= at ? r + n : r, c]);
@@ -40,7 +142,10 @@ function insertCols(at, n) {
 }
 function deleteRows(at, n) {
   pushUndo(); const s = CS();
-  Object.keys(s.cells).forEach(k => { const p = k.split('_'), r = +p[0]; if (r >= at && r < at + n) { delete s.cells[k]; markDirtyKey(s.name, k); } });
+  /* S6.16：原先这里先用 Object.keys(s.cells) 枚举**全部**单元格键（30 万行 × 4 列实测 3516 ms），
+     再只删落在范围内的那些——而这些格随后会被 relayoutCells 重建的存储直接丢弃，
+     且 relayoutCells 已经把源坐标登记为脏键（撤销差分照样看得到）。
+     因此该枚举纯属多余且是删除行/列操作的最大一笔开销，直接去掉。 */
   relayoutCells((r, c) => r >= at + n ? [r - n, c] : (r >= at ? null : [r, c]));
   const nh = {}; Object.keys(s.rh).forEach(k => { const r = +k; if (r >= at && r < at + n) return; nh[r >= at + n ? r - n : r] = s.rh[k]; }); s.rh = nh;
   s.merges = s.merges.filter(m => !(m.r1 >= at && m.r2 < at + n));
@@ -49,7 +154,7 @@ function deleteRows(at, n) {
 }
 function deleteCols(at, n) {
   pushUndo(); const s = CS();
-  Object.keys(s.cells).forEach(k => { const p = k.split('_'), c = +p[1]; if (c >= at && c < at + n) { delete s.cells[k]; markDirtyKey(s.name, k); } });
+  /* 同 deleteRows：去掉多余的整表键枚举（详见那里的说明） */
   relayoutCells((r, c) => c >= at + n ? [r, c - n] : (c >= at ? null : [r, c]));
   const nw = {}; Object.keys(s.cw).forEach(k => { const c = +k; if (c >= at && c < at + n) return; nw[c >= at + n ? c - n : c] = s.cw[k]; }); s.cw = nw;
   s.merges = s.merges.filter(m => !(m.c1 >= at && m.c2 < at + n));

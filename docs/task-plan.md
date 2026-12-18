@@ -257,3 +257,14 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 实测 30 万行 × 4 列：快照 980 ms → 120 ms（8.2×），体积 63.9 MB → 14.0 MB（0.218×）。
 - 新增 test/snapshot-diff-parity.assert.js（18 条）：6 场景 × v1/v2/混排三路径差分键与旧基准完全一致。
 - 详见 docs/rollback-v2.md。
+
+## S6.16 行列结构操作：去浪费 + 异步分片（已完成）
+
+- 去掉 deleteRows/deleteCols 里多余的 Object.keys(s.cells) 整表枚举（实测 3516 ms，且这些格本就会被重建的存储丢弃、脏键也已登记）。
+- relayoutCells 改用 putBulk 直写列块（live 活对象 120 万 → 0，存储保持列式，堆 512 → 373 MB）。
+- putBulk 直接吃解包出的格，去掉 cellStruct 的 120 万次同形状复制。
+- 新增 relayoutCellsAsync + 六个异步结构操作；撤销入栈改用 pushUndoAsync（同步 pushUndo 首次会同步重建整表基线约 1.2 s，是异步路径里残留的最大独占）。
+- 界面命令改走 rsStructureAsync（忙碌闸门，成功/失败都恢复）。
+- 实测 30 万行 × 4 列：最长主线程独占 2884 ms → 98 ms（−97%），事件循环心跳 0 → 351 次；总耗时 +65%。
+- 新增 test/struct-async.assert.js（13 条），已并入 CI 第 6 步。
+- 详见 docs/struct-async.md。

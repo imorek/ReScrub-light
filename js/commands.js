@@ -76,19 +76,19 @@ function autoColWidth() {
 function autoRowHeight() { pushUndo(); CS().rh = {}; layout(); renderGrid(); toast('已自动调整行高'); }
 const LOCKED = {};
 Object.assign(ACTIONS, {
-  insCellRight: () => insertCellsShiftRight(),
-  insCellDown: () => insertCellsShiftDown(),
-  insRow: function () { insertRows(normSel().r1, 1); toast('已插入 1 行'); },
-  insCol: function () { insertCols(normSel().c1, 1); toast('已插入 1 列'); },
+  insCellRight: () => rsStructureAsync(function (o) { return insertCellsShiftRightAsync(o); }, '已插入单元格（活动单元格右移）'),
+  insCellDown: () => rsStructureAsync(function (o) { return insertCellsShiftDownAsync(o); }, '已插入单元格（活动单元格下移）'),
+  insRow: function () { const at = normSel().r1; rsStructureAsync(function (o) { return insertRowsAsync(at, 1, o); }, '已插入 1 行'); },
+  insCol: function () { const at = normSel().c1; rsStructureAsync(function (o) { return insertColsAsync(at, 1, o); }, '已插入 1 列'); },
   insRange: () => openDialog('insRangeDlg'),
   insSheet: () => addNewSheet(),
   insertChart: () => openDialog('chartDlg'),
   delCellUp: function () { const ns = normSel(); pushUndo(); for (let c = ns.c1; c <= ns.c2; c++) for (let r = ns.r1; r <= ns.r2; r++) copyCell(r + (ns.r2 - ns.r1 + 1), c, r, c); recalcAll(); renderGrid(); toast('已删除单元格，下方单元格上移'); },
   delCellLeft: function () { const ns = normSel(); pushUndo(); for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) copyCell(r, c + (ns.c2 - ns.c1 + 1), r, c); recalcAll(); renderGrid(); toast('已删除单元格，右侧单元格左移'); },
-  delRow: function () { deleteRows(normSel().r1, normSel().r2 - normSel().r1 + 1); toast('已删除所选行'); },
-  delCol: function () { deleteCols(normSel().c1, normSel().c2 - normSel().c1 + 1); toast('已删除所选列'); },
-  delSelRows: function () { const ns = normSel(); deleteRows(ns.r1, ns.r2 - ns.r1 + 1); toast('已删除所选行'); },
-  delSelCols: function () { const ns = normSel(); deleteCols(ns.c1, ns.c2 - ns.c1 + 1); toast('已删除所选列'); },
+  delRow: function () { const ns = normSel(); const at = ns.r1, n = ns.r2 - ns.r1 + 1; rsStructureAsync(function (o) { return deleteRowsAsync(at, n, o); }, '已删除所选行'); },
+  delCol: function () { const ns = normSel(); const at = ns.c1, n = ns.c2 - ns.c1 + 1; rsStructureAsync(function (o) { return deleteColsAsync(at, n, o); }, '已删除所选列'); },
+  delSelRows: function () { const ns = normSel(); const at = ns.r1, n = ns.r2 - ns.r1 + 1; rsStructureAsync(function (o) { return deleteRowsAsync(at, n, o); }, '已删除所选行'); },
+  delSelCols: function () { const ns = normSel(); const at = ns.c1, n = ns.c2 - ns.c1 + 1; rsStructureAsync(function (o) { return deleteColsAsync(at, n, o); }, '已删除所选列'); },
   delSheet: function () {
     if (sheets.length <= 1) { toast('工作簿中至少需要保留一张工作表'); return; }
     pushUndo(); sheets.splice(curSheet, 1);

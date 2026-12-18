@@ -281,27 +281,49 @@ SheetStore.prototype.putObj = function (r, c, o) {
   this.live.set(idx, o);
 };
 /* 遍历所有非空格：cb(r, c, obj)；先活对象、后缓冲区，避免重复。 */
-SheetStore.prototype.each = function (cb) {
+/* S6.10 分片游标版：把「遍历所有非空格」拆成可推进的单元——
+   live 活对象阶段每格一个单元，块阶段每个（列, 块）一个单元。
+   顺序与原 each 完全一致（live 先、然后列序、块序、行序）。 */
+SheetStore.prototype.eachCursor = function (cb) {
   this.assertHot();
+  const maxc = this.maxc, self = this, nblk = this.nblk;
   const seen = new Set();
-  this.live.forEach(function (o, idx) {
-    seen.add(idx);
-    cb((idx / this.maxc) | 0, idx - ((idx / this.maxc) | 0) * this.maxc, o);
-  }, this);
-  for (let c = 0; c < this.maxc; c++) {
-    const col = this.cols[c];
-    for (let b = 0; b < this.nblk; b++) {
-      const blk = col[b];
-      if (!blk) continue;
-      const base = b * STORE_BLK, n = blk.n;
-      for (let i = 0; i < n; i++) {
-        if (!blkOcc(blk, i)) continue;
-        const r = base + i, idx = r * this.maxc + c;
-        if (seen.has(idx)) continue;
-        cb(r, c, this.unpack(blk, i));
+  const liveList = [];
+  this.live.forEach(function (o, idx) { seen.add(idx); liveList.push(idx); }, this);
+  let phase = 0, li = 0, c = 0, b = 0;
+  return {
+    step: function () {
+      if (phase === 0) {
+        if (li >= liveList.length) { phase = 1; return true; }
+        const idx = liveList[li++], r = (idx / maxc) | 0;
+        cb(r, idx - r * maxc, self.live.get(idx));
+        return true;
       }
+      if (phase === 2) return false;
+      while (c < maxc) {
+        const col = self.cols[c];
+        if (b >= nblk) { c++; b = 0; continue; }
+        const blk = col ? col[b] : null;
+        const base = b * STORE_BLK;
+        b++;
+        if (!blk) continue;
+        const n = blk.n;
+        for (let i = 0; i < n; i++) {
+          if (!blkOcc(blk, i)) continue;
+          const r = base + i, idx = r * maxc + c;
+          if (seen.has(idx)) continue;
+          cb(r, c, self.unpack(blk, i));
+        }
+        return true;                        /* 一个块为一个工作单元 */
+      }
+      phase = 2;
+      return false;
     }
-  }
+  };
+};
+SheetStore.prototype.each = function (cb) {
+  const cur = this.eachCursor(cb);
+  while (cur.step()) { /* 排干游标：与改造前逐格一致 */ }
 };
 /* 遍历所有「公式格」（cb(r, c, idx)；includeErr 为真时把只有错误码的格子也算上）。
    与 each() 的区别是它不需要把某格解包成对象——批量重算（recalcGraphAll / recalcAllLegacy）
@@ -1103,6 +1125,30 @@ function structOfSheets() {
   }
   return m;
 }
+/* S6.10 异步版差分基线：按时间预算切片让出主线程。
+   30 万行 × 4 列的全量基线构建约 2.2 s，是排序等全表操作里最大的单次独占。
+   注意：必须用「时间预算」而不是「每个单元让出一次」——
+   live 活对象可能有百万级（整表改动后全在 live 里），逐单元让出会慢到不可用。 */
+async function structOfSheetsAsync(opts) {
+  const o = opts || {};
+  const sliceMs = o.sliceMs > 0 ? o.sliceMs : 12;
+  const yieldTo = typeof o.yieldTo === 'function' ? o.yieldTo : defaultYieldToMain;
+  const signal = o.signal || null;
+  const m = new Map();
+  for (let i = 0; i < sheets.length; i++) {
+    const sh = sheets[i];
+    const cursor = sh._store.eachCursor(function (r, c, cell) { m.set(sh.name + '\u0001' + r + '_' + c, cellStruct(cell)); });
+    let sliceStart = Date.now();
+    while (cursor.step()) {
+      if (Date.now() - sliceStart >= sliceMs) {
+        if (signal && signal.aborted) throw new Error('基线构建已取消');
+        await yieldTo();
+        sliceStart = Date.now();
+      }
+    }
+  }
+  return m;
+}
 /* 由「脏集 + 增量基线」算出本次操作的差分（history.js 的 settleTop 调用它）。
    keys：getCell / ensureCell 在「pushUndo 到结算」窗口内登记过的「工作表名\u0001单元格键」；
    byName：工作表名 → 工作表对象或 cells 视图。顺带把基线更新到本次操作之后，供下一次结算使用。 */
@@ -1137,6 +1183,61 @@ function opsFromDirty(base, keys, byName, limit) {
   });
   return limit == null ? ops : { ops: ops, degraded: false };
 }
+/* S6.10 异步版差分计算：与 opsFromDirty 同语义，但逐键循环分片让出主线程。 */
+async function opsFromDirtyAsync(base, keys, byName, limit, opts) {
+  const o = opts || {};
+  const sliceMs = o.sliceMs > 0 ? o.sliceMs : 12;
+  const yieldTo = typeof o.yieldTo === 'function' ? o.yieldTo : defaultYieldToMain;
+  const signal = o.signal || null;
+  function afterOf(k) {
+    const cut = k.indexOf('\u0001'), nm = k.slice(0, cut), key = k.slice(cut + 1);
+    const sc = byName[nm];
+    if (!sc) return null;
+    if (sc._store) return sc._store.readStruct(+key.slice(0, key.indexOf('_')), +key.slice(key.indexOf('_') + 1));
+    const cell = sc[key];
+    return cell ? cellStruct(cell) : null;
+  }
+  /* 直接用迭代器遍历脏键集：避免 Array.from 复制百万级键（实测 240 万键要多占约 20 MB） */
+  const total = keys.size;
+  /* 超限预检：与同步版同样先无分配地核对真实差异 */
+  if (limit != null && total > limit) {
+    let changed = 0, sliceStart = Date.now();
+    const it0 = keys.values();
+    for (let i = 0; i < total; i++) {
+      const k = it0.next().value;
+      const before = base.get(k) || null, after = afterOf(k);
+      if ((before === null && after !== null) || (before !== null && after === null) ||
+          (before !== null && after !== null && !sameStruct(before, after))) changed++;
+      if (changed > limit) break;
+      if (Date.now() - sliceStart >= sliceMs) {
+        if (signal && signal.aborted) throw new Error('差分结算已取消');
+        await yieldTo();
+        sliceStart = Date.now();
+      }
+    }
+    if (changed > limit) return { ops: [], degraded: true, discardBase: true };
+  }
+  const ops = [];
+  let sliceStart = Date.now();
+  const it = keys.values();
+  for (let i = 0; i < total; i++) {
+    /* 让出检查必须在 continue 之前：否则「未变化的键」会把让出点整个跳过，
+       整轮差分退化成一个同步大块（实测百万级脏键时独占 1 s 以上）。 */
+    if (Date.now() - sliceStart >= sliceMs) {
+      if (signal && signal.aborted) throw new Error('差分结算已取消');
+      await yieldTo();
+      sliceStart = Date.now();
+    }
+    const k = it.next().value;
+    const before = base.get(k) || null, after = afterOf(k);
+    if (before === null && after === null) continue;
+    if (before !== null && after !== null && sameStruct(before, after)) continue;
+    ops.push({ k: k, before: before ? copyStruct(before) : null, after: after ? copyStruct(after) : null });
+    if (after !== null) base.set(k, cellStruct(after)); else base.delete(k);
+  }
+  return limit == null ? ops : { ops: ops, degraded: false };
+}
+
 /* 复合撤销必须先预检所有目标块，避免热格已改、冷格抛错形成部分操作。 */
 function assertCellOpsLoaded(ops) {
   for (let i = 0; i < ops.length; i++) {

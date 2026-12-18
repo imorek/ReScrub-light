@@ -196,3 +196,13 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 实测 40 万单元格单表 JSON：导入期间峰值 heap 131.2 MB → 58.3 MB（−55.6%），耗时持平（3005 → 3022 ms）。
 - test/stream-import.assert.js 由 119 条增至 127 条（既有断言零修改）。
 - 详见 docs/json-lazy-import.md。
+
+## S6.10 异步分片排序（已完成）
+
+- 新增 doSortAsync()：提取/清空/写回三阶段按行块让出主线程；原生 sort 仅 24 ms 不分片；末尾复用 recalcAllAsync。
+- 撤销侧同步分片：eachCursor()、structOfSheetsAsync()、opsFromDirtyAsync()、settleTopAsync()、pushUndoAsync()。
+- 实测 30 万行 × 4 列：最长主线程独占 ≈5966 ms（整个过程 0 次事件循环心跳）→ 70 ms（658 次心跳）；总耗时 +32%。
+- 修正两个实现坑：continue 会跳过后续的让出检查（必须前置）；不能每单元让出一次（live 百万级时基线构建会慢到 16 s），必须用时间预算。
+- 修掉一个数据丢失缺陷：排序带表头时表头行被删且无处写回（同步路径同样存在），清空范围改为从 start 开始。
+- 新增 test/sort-async.assert.js（15 条），已并入 CI 第 6 步。
+- 详见 docs/sort-async.md。

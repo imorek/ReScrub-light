@@ -246,6 +246,64 @@ function pushUndo() {
   redoStack.length = 0;
   updateUndoBtns(); autoSaveHint();
 }
+/* S6.10 异步版 pushUndo：结算上一次操作与重建基线都分片让出主线程。
+   全量基线构建（30 万行 × 4 列约 2.2 s）是排序等全表操作里最大的单次独占。 */
+async function pushUndoAsync(opts) {
+  const o = opts || {};
+  const yieldTo = typeof o.yieldTo === 'function' ? o.yieldTo : defaultYieldToMain;
+  const signal = o.signal || null;
+  await settleTopAsync({ yieldTo: yieldTo, signal: signal });
+  if (baseStruct === null) {
+    baseStruct = await structOfSheetsAsync({ yieldTo: yieldTo, signal: signal });
+    baseSheets = sheets.map(s => s.name).join('\u0001');
+  }
+  dirtyKeys = new Set();
+  const beforeMeta = metaStr();
+  if (beforeMeta.length > UNDO_META_MAX) {
+    undoStack.push({ ops: [], beforeMeta: null, afterMeta: null, settled: true, degraded: true, mode: 'diff' });
+  } else {
+    undoStack.push({ ops: [], beforeMeta: beforeMeta, afterMeta: null, settled: false, degraded: false, mode: null });
+  }
+  if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+  redoStack.length = 0;
+  updateUndoBtns(); autoSaveHint();
+}
+/* S6.10 异步结算：把 settleTop 的脏键差分循环分片让出主线程。
+   脏键集可达百万级（整表改动），逐键求 before/after 是同步大循环。 */
+async function settleTopAsync(opts) {
+  const o = opts || {};
+  const yieldTo = typeof o.yieldTo === 'function' ? o.yieldTo : defaultYieldToMain;
+  const signal = o.signal || null;
+  const n = undoStack.length;
+  if (!n) return;
+  const L = undoStack[n - 1];
+  if (L.settled) return;
+  const curNames = sheets.map(s => s.name).join('\u0001');
+  const keys = dirtyKeys;
+  dirtyKeys = null;
+  const byName = {};
+  for (let i = 0; i < sheets.length; i++) byName[sheets[i].name] = sheets[i];
+  if (baseStruct === null || keys === null) {
+    L.ops = []; L.mode = 'diff'; L.degraded = true;
+    baseStruct = await structOfSheetsAsync({ yieldTo: yieldTo, signal: signal });
+    baseSheets = curNames;
+  } else {
+    if (curNames !== baseSheets) {
+      baseStruct.forEach(function (v, k) { if (!(k.slice(0, k.indexOf('\u0001')) in byName)) keys.add(k); });
+    }
+    const result = await opsFromDirtyAsync(baseStruct, keys, byName, UNDO_OPS_MAX, { yieldTo: yieldTo, signal: signal });
+    if (result.degraded) {
+      L.ops = []; L.degraded = true;
+      if (result.discardBase) { baseStruct = null; baseSheets = ''; }
+    } else L.ops = result.ops;
+    L.mode = 'diff';
+    baseSheets = curNames;
+  }
+  L.afterMeta = metaStr();
+  L.settled = true;
+  if (L.degraded) toast('本次操作改动过大，已超出单步撤销上限，这一步将无法回退');
+}
+
 /* 撤销 / 重做时同步把增量基线滚到对应一侧，免得下次 pushUndo 又整表重建 */
 function rollBase(ops, dir) {
   if (baseStruct === null) return;

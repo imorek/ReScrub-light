@@ -171,3 +171,12 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - installBlockRecord 同时接受 v1/v2，校验先于写入；清单缺失兜底恢复同步兼容 v2。
 - 新增 test/block-batch.assert.js（8 条），已并入 CI 第 6 步。
 - 详见 docs/block-batch.md。
+
+## S6.7 异步分片快照（已完成）
+
+- SheetStore.jsonCellsCursor()：把整簿快照的大循环拆成按行块推进的游标；jsonCellsInto() 排干游标，输出逐字节不变。
+- 新增 snapshotAsync(opts)：按时间预算（sliceMs，默认 12 ms）切片让出主线程，支持进度回调与取消。
+- 实测 30 万行 × 4 列：最长主线程独占 1139 ms → 23 ms（单元格遍历），总耗时 1057 → 1048 ms（无劣化），输出逐字节一致。
+- 残余 122 ms 为最终字符串物化（O(体积)，对外契约为单个字符串，无法再拆）。
+- 新增 test/snapshot-async.assert.js（15 条），已并入 CI 第 6 步。
+- 详见 docs/snapshot-async.md。

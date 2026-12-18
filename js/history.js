@@ -35,6 +35,12 @@ let baseSheets = '';                /* 基线时的工作表名单，用于识�
 function snapshot() {
   return snapshotJSON(sheets, curSheet);
 }
+/* S6.7 异步分片快照：输出与 snapshot() 逐字节一致，但会分片让出主线程，
+   避免大工作簿保存时独占线程 1 秒以上（实测 30 万行 × 4 列：同步 1210 ms 独占）。
+   opts: {chunkBlocks, onProgress, yieldTo, signal}，详见 model.js 的 snapshotJSONAsync。 */
+function snapshotAsync(opts) {
+  return snapshotJSONAsync(sheets, curSheet, opts);
+}
 /* 整簿字符串恢复（外部低频调用）。注意：恢复后差分基线作废，下一次 pushUndo 会自动重建。 */
 /* 紧凑快照（v2）：列式值 + 稀疏字段覆盖层。体积约为 v1 的 1/5，JSON.parse 也快一个量级。
    仅供内部显式使用；对外的 snapshot() 仍是 v1 字符串契约（流程包 / 记录器依赖它）。 */

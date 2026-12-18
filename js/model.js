@@ -384,7 +384,10 @@ function jsonTextOf(s) {
  * 不变式：readV/readF/readS/readCmt/readErr/readLink 只返回 ''、数字、字符串、null 或
  *   池内冻结样式对象，不会是 undefined，故每个字段都能按 JSON.stringify 的语义安全序列化。
  */
-SheetStore.prototype.jsonCellsInto = function (parts, styleCache) {
+/* S6.7 分片游标：把上面的单次大循环拆成「每次一行块（STORE_BLK 行）」的可推进游标。
+   同步路径直接排干（输出逐字节不变），异步路径每 N 块让出一次主线程，
+   避免整簿快照一次性独占线程 1 秒以上（实测 30 万行 × 4 列：snapshot() 阻塞 1210 ms）。 */
+SheetStore.prototype.jsonCellsCursor = function (parts, styleCache) {
   this.assertHot();
   const maxc = this.maxc, maxr = this.maxr, nblk = this.nblk;
   const scratch = { v: '', f: '', s: null, cmt: '', err: null, link: '' };
@@ -395,25 +398,38 @@ SheetStore.prototype.jsonCellsInto = function (parts, styleCache) {
     liveIdx.sort(function (a, b) { return a - b; });
   }
   /* 平铺进外部数组时不靠 join 的分隔符，逗号由本函数自己插入（首个片段前不加） */
-  let first = true;
-  for (let b = 0; b < nblk; b++) {
-    const base = b * STORE_BLK, bn = Math.min(STORE_BLK, maxr - base);
-    for (let i = 0; i < bn; i++) {
-      const r = base + i, rowBase = r * maxc;
-      for (let c = 0; c < maxc; c++) {
-        const idx = rowBase + c;
-        let o;
-        if (liveIdx !== null && li < liveIdx.length && liveIdx[li] === idx) { o = this.live.get(idx); li++; }
-        else {
-          const blk = this.cols[c][b];
-          if (!blk || !blkOcc(blk, i)) continue;
-          o = this.unpackInto(blk, i, scratch);
+  let first = true, b = 0;
+  const self = this;
+  return {
+    totalBlocks: nblk,
+    /* 处理下一个行块；返回 true 表示后面还有块 */
+    step: function () {
+      if (b >= nblk) return false;
+      const base = b * STORE_BLK, bn = Math.min(STORE_BLK, maxr - base);
+      for (let i = 0; i < bn; i++) {
+        const r = base + i, rowBase = r * maxc;
+        for (let c = 0; c < maxc; c++) {
+          const idx = rowBase + c;
+          let o;
+          if (liveIdx !== null && li < liveIdx.length && liveIdx[li] === idx) { o = self.live.get(idx); li++; }
+          else {
+            const blk = self.cols[c][b];
+            if (!blk || !blkOcc(blk, i)) continue;
+            o = self.unpackInto(blk, i, scratch);
+          }
+          if (first) first = false; else parts.push(',');
+          parts.push(cellJsonText(r, c, o, styleCache));
         }
-        if (first) first = false; else parts.push(',');
-        parts.push(cellJsonText(r, c, o, styleCache));
       }
-    }
-  }
+      b++;
+      return b < nblk;
+    },
+    done: function () { return b >= nblk; }
+  };
+};
+SheetStore.prototype.jsonCellsInto = function (parts, styleCache) {
+  const cur = this.jsonCellsCursor(parts, styleCache);
+  while (cur.step()) { /* 排干游标：与改造前逐字节一致 */ }
 };
 /* 单表 cells 的 JSON（自持 styleCache，供断言与外部单独取用）。整簿快照走 jsonCellsInto 平铺。 */
 SheetStore.prototype.jsonCells = function () {
@@ -473,6 +489,102 @@ function snapshotJSON(arr, cur) {
   }
   parts.push('],"cur":' + JSON.stringify(cur) + '}');
   return parts.join('');
+}
+/* S6.7 异步分片整簿快照：与 snapshotJSON 输出逐字节一致，但每 N 个行块让出一次主线程。
+   opts:
+     chunkBlocks  每让出一次处理多少行块（默认 8；一个行块 = STORE_BLK 行）
+     onProgress   进度回调 ({done, total, phase})，phase 为 'cells' / 'final'
+     yieldTo      自定义让出实现（默认 setTimeout 0；测试可注入计数实现）
+     signal       取消信号（只需有 .aborted 布尔字段）
+   为什么要分片：实测 30 万行 × 4 列时同步 snapshot() 会独占主线程 1210 ms，
+   期间浏览器无法重绘、滚动或响应点击。分片后单元格遍历被拆成小段，
+   仅最后的「字符串物化」（parts.join）仍是一次 O(体积) 的操作——那一步无法拆，
+   因为对外契约就是「一个完整 JSON 字符串」。 */
+/* 让出主线程：优先 MessageChannel（浏览器里延迟最低，约 0.1 ms），
+   Node 下用 setImmediate，均远快于 setTimeout(0)（浏览器嵌套 5 次后被钳到 4 ms）。 */
+function defaultYieldToMain() {
+  if (typeof MessageChannel === 'function') {
+    if (!defaultYieldToMain._mc) {
+      const mc = new MessageChannel();
+      defaultYieldToMain._mc = mc;
+      defaultYieldToMain._waiters = [];
+      mc.port1.onmessage = function () {
+        const w = defaultYieldToMain._waiters.shift();
+        if (w) w();
+      };
+    }
+    return new Promise(function (resolve) {
+      defaultYieldToMain._waiters.push(resolve);
+      defaultYieldToMain._mc.port2.postMessage(0);
+    });
+  }
+  if (typeof setImmediate === 'function') return new Promise(function (resolve) { setImmediate(resolve); });
+  return new Promise(function (resolve) { setTimeout(resolve, 0); });
+}
+/* S6.7 异步分片整簿快照：与 snapshotJSON 输出逐字节一致，但按时间预算切片让出主线程。
+   opts:
+     sliceMs      单个切片的时长预算（默认 12 ms）；到达预算即让出
+     chunkBlocks   单个切片最多处理多少行块（默认 64，防止小块表频繁让出）
+     onProgress   进度回调 ({done, total, phase})，phase 为 'cells' / 'final'
+     yieldTo      自定义让出实现（默认见 defaultYieldToMain；测试可注入计数实现）
+     signal       取消信号（只需有 .aborted 布尔字段）
+   为什么要分片：实测 30 万行 × 4 列时同步 snapshot() 会独占主线程 1210 ms，
+   期间浏览器无法重绘、滚动或响应点击。分片后单元格遍历被拆成小段，
+   仅最后的「字符串物化」（parts.join）仍是一次 O(体积) 的操作——那一步无法拆，
+   因为对外契约就是「一个完整 JSON 字符串」。
+   为什么用时间预算而不是固定块数：固定块数在快机器上会让出过于频繁
+   （实测 375 次 setTimeout 让出使总耗时 +43%），时间预算能自适应机器速度。 */
+async function snapshotJSONAsync(arr, cur, opts) {
+  const o = opts || {};
+  const sliceMs = o.sliceMs > 0 ? o.sliceMs : 12;
+  const maxBlocks = o.chunkBlocks > 0 ? o.chunkBlocks : 64;
+  const onProgress = typeof o.onProgress === 'function' ? o.onProgress : null;
+  const yieldTo = typeof o.yieldTo === 'function' ? o.yieldTo : defaultYieldToMain;
+  const signal = o.signal || null;
+  const styleCache = new Map();
+  let totalBlocks = 0;
+  for (let i = 0; i < arr.length; i++) totalBlocks += arr[i]._store.nblk;
+  let blocksDone = 0;
+  const parts = ['{"sheets":['];
+  for (let i = 0; i < arr.length; i++) {
+    if (i) parts.push(',');
+    const sh = arr[i];
+    /* 先输出该表元数据（与 sheetJsonInto 同序），再逐行块输出 cells */
+    let first = true;
+    parts.push('{');
+    for (const k in sh) {
+      if (k === 'cells' || k.charAt(0) === '_') continue;
+      const val = sh[k];
+      if (val === undefined || typeof val === 'function') continue;
+      if (!first) parts.push(',');
+      parts.push(JSON.stringify(k) + ':' + JSON.stringify(val));
+      first = false;
+    }
+    if (!first) parts.push(',');
+    parts.push('"cells":{');
+    const cursor = sh._store.jsonCellsCursor(parts, styleCache);
+    let sliceStart = Date.now(), blocksInSlice = 0;
+    while (cursor.step()) {
+      blocksDone++; blocksInSlice++;
+      if (blocksInSlice >= maxBlocks || Date.now() - sliceStart >= sliceMs) {
+        blocksInSlice = 0;
+        if (onProgress) onProgress({ done: blocksDone, total: totalBlocks, phase: 'cells' });
+        if (signal && signal.aborted) throw new Error('快照已取消');
+        await yieldTo();
+        /* 计时从让出结束后重新开始：让出本身的等待时间不应占用下一个切片的预算，
+           否则切片会越切越短、让出次数指数上升（实测 3000 块被切成 381 片）。 */
+        sliceStart = Date.now();
+      }
+    }
+    parts.push('}');
+    parts.push('}');
+  }
+  parts.push('],"cur":' + JSON.stringify(cur) + '}');
+  if (onProgress) onProgress({ done: totalBlocks, total: totalBlocks, phase: 'cells' });
+  /* 字符串物化：一次性把片段拼成完整 JSON（对外契约要求单个字符串，无法再拆） */
+  const out = parts.join('');
+  if (onProgress) onProgress({ done: totalBlocks, total: totalBlocks, phase: 'final' });
+  return out;
 }/* 差分结算用：读取某格的「结构」（不存在返回 null），样式取池内冻结对象 */
 SheetStore.prototype.readStruct = function (r, c) {
   const idx = r * this.maxc + c, o = this.live.get(idx);

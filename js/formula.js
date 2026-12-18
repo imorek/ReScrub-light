@@ -696,6 +696,8 @@ async function recalcWorkbookAll() {
 /* 写入原始输入：以 = 开头视为公式。写入后立即增量重算「该格 + 依赖它的闭包」，
    不再要求调用方额外 recalcAll —— 这是单格编辑 ≤16ms 的关键。 */
 function setCellInput(r, c, text) {
+  /* S6.11：全表异步操作进行中时拒绝编辑（否则会被排序/写回覆盖） */
+  if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return; }
   const s = CS(), st = s._store;
   const ct = ensureCell(r, c);
   const idx = r * st.maxc + c, txt = String(text);

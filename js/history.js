@@ -313,6 +313,8 @@ function rollBase(ops, dir) {
   }
 }
 function undo() {
+  /* S6.11：全表异步操作进行中时拒绝撤销（避免与写回阶段交错） */
+  if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return; }
   if (!undoStack.length) { toast('没有可撤销的操作'); return; }
   settleTop();
   const L = undoStack.pop();
@@ -327,6 +329,7 @@ function undo() {
   refreshView();
 }
 function redo() {
+  if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return; }
   if (!redoStack.length) { toast('没有可恢复的操作'); return; }
   settleTop();
   const L = redoStack.pop();

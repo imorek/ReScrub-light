@@ -851,6 +851,12 @@ function mkSheet(name) {
     gridlines: true, headingsOn: true
   };
 }
+/* S6.11 全局忙碌闸门：全表异步操作（排序/重算/快照）执行期间禁止用户改动数据。
+   同步版本整段跑在一个同步块里，用户不可能插进来；异步分片后这个窗口变长，
+   必须显式挡住编辑与撤销，否则「取数 → 写回」之间用户改的格子会被覆盖。 */
+let rsBusy = false;
+function rsSetBusy(v) { rsBusy = !!v; }
+function rsIsBusy() { return rsBusy; }
 function CS() { return sheets[curSheet]; }
 /* ---------------------------------------------------------------------------
    撤销差分用的脏键集合（S1）

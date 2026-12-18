@@ -206,3 +206,13 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 修掉一个数据丢失缺陷：排序带表头时表头行被删且无处写回（同步路径同样存在），清空范围改为从 start 开始。
 - 新增 test/sort-async.assert.js（15 条），已并入 CI 第 6 步。
 - 详见 docs/sort-async.md。
+
+## S6.11 异步能力接入界面层（已完成）
+
+- 新增全局忙碌闸门 rsSetBusy/rsIsBusy：忙碌期间 setCellInput / undo / redo 被拒绝并给出提示。
+- 解决异步化带来的新风险：同步版整段在同步块内，用户无法插队；异步分片后必须显式挡住编辑，否则写回会覆盖用户改动。
+- 命令层 sortAsc/sortDesc、排序对话框改走 rsSortAsync()；导入后整簿重算改走 recalcWorkbookAllAsync()；JSON 导入重算改走 recalcAllAsync()。
+- 闸门在成功与失败两条路径上都恢复（失败不把用户锁死），由断言锁定。
+- 新增 test/async-ui-wiring.assert.js（21 条），已并入 CI 第 6 步。
+- 未接入：保存路径（紧凑快照 v2 是列式的，需另做按列块产出）、填充/流程包/记录器（需先定义瞬时状态口径）。
+- 详见 docs/async-ui-wiring.md。

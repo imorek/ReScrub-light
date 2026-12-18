@@ -517,7 +517,11 @@ function openDataBoostDlg() {
               (sh.cells || []).forEach(function (x) { sheet.cells[x.r + '_' + x.c] = x.cell; });
             }
           }, 65536).then(function (stat) {
-            curSheet = 0; recalcAll(); renderGrid(); renderSheetTabs(); syncFxBar();
+            curSheet = 0;
+            /* S6.11：JSON 导入后的重算改走异步分片版本 */
+            Promise.resolve(typeof recalcAllAsync === 'function' ? recalcAllAsync() : recalcAll()).then(function () {
+              renderGrid(); renderSheetTabs(); syncFxBar();
+            });
             beShowText(dlg, '已流式导入 ' + stat.sheets + ' 张工作表、' + stat.cells + ' 个单元格。');
           }).catch(function (e) { beShowText(dlg, 'JSON 导入失败：' + e.message); });
         } else {

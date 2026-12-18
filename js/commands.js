@@ -146,8 +146,9 @@ Object.assign(ACTIONS, {
   filterClear: function () { CS().hideRows = {}; renderGrid(); toast('已清除筛选'); },
   filterReapply: () => toast('已重新应用筛选条件'),
   filterAdvanced: () => openDialog('advFilterDlg'),
-  sortAsc: function () { const ns = normSel(); pushUndo(); doSort(ns.c1, false, false, ns); toast('已升序排序'); },
-  sortDesc: function () { const ns = normSel(); pushUndo(); doSort(ns.c1, true, false, ns); toast('已降序排序'); },
+  /* S6.11：排序改走异步分片版本，期间用忙碌闸门挡住编辑与撤销。 */
+  sortAsc: function () { const ns = normSel(); rsSortAsync(ns.c1, false, false, ns, '已升序排序'); },
+  sortDesc: function () { const ns = normSel(); rsSortAsync(ns.c1, true, false, ns, '已降序排序'); },
   sortAscBtn: function () { ACTIONS.sortAsc(); },
   sortDescBtn: function () { ACTIONS.sortDesc(); },
   sortCustom: () => openDialog('sortDlg'),

@@ -152,6 +152,22 @@ async function doSortAsync(colIdx, desc, hasHeader, ns, opts) {
   else recalcAll();
   renderGrid();
 }
+/* S6.11 排序入口的统一封装：置忙碌闸门 → 异步排序 → 恢复；
+   失败时也必须恢复闸门，否则用户会被永久锁死。 */
+function rsSortAsync(colIdx, desc, hasHeader, ns, doneMsg) {
+  if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return; }
+  if (typeof rsSetBusy === 'function') rsSetBusy(true);
+  pushUndo();                       /* 与原同步路径保持一致：命令层先入一层，doSort 内再入一层 */
+  const p = doSortAsync(colIdx, desc, hasHeader, ns, {});
+  return p.then(function () {
+    if (typeof rsSetBusy === 'function') rsSetBusy(false);
+    toast(doneMsg || '排序完成');
+  }, function (e) {
+    if (typeof rsSetBusy === 'function') rsSetBusy(false);
+    toast('排序失败：' + (e && e.message ? e.message : e));
+    throw e;
+  });
+}
 /* 排序键的原始显示值（空值返回 null）；扁平化与比较由 model.js 的 sortValOf / sortValCmp 完成。 */
 function cellSortValue(c, r) {
   const ct = getCell(r, c);

@@ -719,7 +719,8 @@ function importXlsxFile(file) {
   function finish() {
     settleTop();
     if (target) curSheet = firstAt >= 0 ? firstAt : curSheet;
-    recalcWorkbookAll(); invalidateGraph();
+    /* S6.11：导入后的整簿重算改走异步分片版本，期间不独占主线程 */
+    Promise.resolve(typeof recalcWorkbookAllAsync === 'function' ? recalcWorkbookAllAsync() : recalcWorkbookAll()).then(function () { invalidateGraph(); });
     layout(); renderSheetTabs(); renderGrid(); syncFxBar(); autoSaveHint();
     impHide(); impBusy = false;
     let msg = '已打开「' + file.name + '」：' + sheetCount + ' 张工作表 / 共 ' + written + ' 行';

@@ -1,0 +1,137 @@
+#!/usr/bin/env node
+'use strict';
+/* ===========================================================================
+ * test/async-ui-wiring.assert.js —— S6.11 异步能力接入界面层断言
+ * ---------------------------------------------------------------------------
+ * 覆盖：忙碌闸门挡住编辑与撤销、闸门在成功/失败后都恢复、
+ *       排序入口走异步路径、导入后重算走异步路径。
+ * 运行：node test/async-ui-wiring.assert.js
+ * =========================================================================== */
+const fs = require('fs'), vm = require('vm'), path = require('path'), assert = require('assert');
+const ROOT = path.resolve(__dirname, '..');
+const toasts = [];
+const ctx = vm.createContext({
+  console, Math, Number, String, Boolean, Date, JSON, Object, Array, Map, Set, RegExp,
+  Error, TypeError, isNaN, parseInt, parseFloat, setTimeout, clearTimeout, setInterval, clearInterval,
+  toast(msg) { toasts.push(String(msg)); },
+  document: {
+    addEventListener() {}, getElementById() { return { addEventListener() {}, classList: { toggle() {} }, style: {}, value: '', innerHTML: '' }; },
+    querySelectorAll() { return []; }, querySelector() { return null; }
+  },
+  renderGrid() {}, renderSheetTabs() {}, updateUndoBtns() {}, layout() {}, invalidateGraph() {}, syncFxBar() {}
+});
+for (const f of ['model.js', 'formula.js', 'history.js', 'charts.js', 'commands.js']) {
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), ctx, { filename: f });
+}
+const run = src => vm.runInContext(src, ctx, { filename: 'async-ui-wiring(vm)' });
+let pass = 0, fail = 0;
+const bad = [];
+function ok(cond, name, detail) {
+  if (cond) { pass++; console.log('  ✓ ' + name); }
+  else { fail++; bad.push(name); console.log('  ✗ ' + name + (detail !== undefined ? ' → ' + JSON.stringify(detail) : '')); }
+}
+function seed(rows, cols) {
+  run('sheets=[mkSheet("S")];curSheet=0;');
+  ctx.setGridRows(rows + 2);
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const o = ctx.ensureCell(r, c); o.v = c === 0 ? String((rows - r) % 53) : ('v' + r + '_' + c); o.f = '';
+  }
+  ctx.CS()._store.compact();
+}
+
+(async () => {
+  /* ---- 1. 忙碌闸门存在且可读写 ---- */
+  {
+    ok(typeof ctx.rsIsBusy === 'function' && typeof ctx.rsSetBusy === 'function', '忙碌闸门接口已就绪');
+    ok(ctx.rsIsBusy() === false, '初始状态为不忙碌');
+    ctx.rsSetBusy(true);
+    ok(ctx.rsIsBusy() === true, '闸门可置为忙碌');
+    ctx.rsSetBusy(false);
+    ok(ctx.rsIsBusy() === false, '闸门可复位');
+  }
+
+  /* ---- 2. 忙碌期间拒绝编辑 ---- */
+  {
+    seed(50, 2);
+    const before = ctx.CS()._store.readV(0, 0);
+    ctx.rsSetBusy(true);
+    ctx.setCellInput(0, 0, '被拒绝的写入');
+    const after = ctx.CS()._store.readV(0, 0);
+    ctx.rsSetBusy(false);
+    ok(String(after) === String(before), '忙碌期间的编辑被拒绝（数据未变）', { before, after });
+    ok(toasts.some(t => /处理|稍候/.test(t)), '忙碌期间的编辑给出明确提示', toasts.slice(-2));
+  }
+
+  /* ---- 3. 忙碌期间拒绝撤销 ---- */
+  {
+    seed(50, 2);
+    ctx.setCellInput(0, 1, 'x');
+    const before = ctx.CS()._store.readV(0, 1);
+    ctx.rsSetBusy(true);
+    ctx.undo();
+    const after = ctx.CS()._store.readV(0, 1);
+    ctx.rsSetBusy(false);
+    ok(String(after) === String(before), '忙碌期间的撤销被拒绝（数据未变）', { before, after });
+  }
+
+  /* ---- 4. 不忙碌时编辑与撤销正常 ---- */
+  {
+    seed(50, 2);
+    ctx.pushUndo();                     /* 先开一层，撤销才有对应操作 */
+    ctx.setCellInput(0, 1, '正常写入');
+    ok(ctx.CS()._store.readV(0, 1) === '正常写入', '不忙碌时编辑正常生效');
+    ctx.undo();
+    ok(String(ctx.CS()._store.readV(0, 1)) !== '正常写入', '不忙碌时撤销正常生效');
+  }
+
+  /* ---- 5. 排序入口走异步路径，结束后闸门恢复 ---- */
+  {
+    seed(500, 3);
+    const ns = { r1: 0, r2: 499, c1: 0, c2: 2 };
+    const p = ctx.rsSortAsync(0, false, false, ns, '排序完成');
+    ok(ctx.rsIsBusy() === true, '排序进行中闸门为忙碌');
+    let busyDuring = true;
+    await p.then(() => { busyDuring = ctx.rsIsBusy(); });
+    ok(busyDuring === false, '排序结束后闸门恢复', { busyDuring });
+    ok(toasts.some(t => /排序完成/.test(t)), '排序完成后给出提示', toasts.slice(-3));
+    const nums = [];
+    for (let r = 0; r < 500; r++) nums.push(Number(ctx.CS()._store.readV(r, 0)));
+    ok(nums.every((v, i) => i === 0 || nums[i - 1] <= v), '异步排序入口的结果确实有序', nums.slice(0, 6));
+  }
+
+  /* ---- 6. 排序失败时闸门也恢复 ---- */
+  {
+    seed(200, 2);
+    const ns = { r1: 0, r2: 199, c1: 0, c2: 1 };
+    const orig = ctx.doSortAsync;
+    ctx.doSortAsync = function () { return Promise.reject(new Error('故意失败')); };
+    let rejected = false;
+    try { await ctx.rsSortAsync(0, false, false, ns, 'x'); } catch (e) { rejected = true; }
+    ctx.doSortAsync = orig;
+    ok(rejected === true, '排序失败时错误向上抛出');
+    ok(ctx.rsIsBusy() === false, '排序失败后闸门仍然恢复（不会把用户锁死）', { busy: ctx.rsIsBusy() });
+    ok(toasts.some(t => /排序失败/.test(t)), '排序失败给出明确提示', toasts.slice(-2));
+  }
+
+  /* ---- 7. 命令层已指向异步入口 ---- */
+  {
+    const src = fs.readFileSync(path.join(ROOT, 'js', 'commands.js'), 'utf8');
+    ok(/sortAsc:[\s\S]{0,200}rsSortAsync\(/.test(src), '命令层 sortAsc 已切到异步入口');
+    ok(/sortDesc:[\s\S]{0,200}rsSortAsync\(/.test(src), '命令层 sortDesc 已切到异步入口');
+    const dlg = fs.readFileSync(path.join(ROOT, 'js', 'dialogs.js'), 'utf8');
+    ok(/rsSortAsync\(/.test(dlg), '排序对话框已切到异步入口');
+  }
+
+  /* ---- 8. 导入后重算已切到异步 ---- */
+  {
+    const bs = fs.readFileSync(path.join(ROOT, 'js', 'bootstrap.js'), 'utf8');
+    ok(/recalcWorkbookAllAsync/.test(bs), '导入完成后的整簿重算已切到异步版本');
+    const be = fs.readFileSync(path.join(ROOT, 'js', 'backend.js'), 'utf8');
+    ok(/recalcAllAsync/.test(be), 'JSON 导入后的重算已切到异步版本');
+  }
+
+  console.log('\n=== 异步能力接入界面层断言汇总 ===');
+  console.log('PASS ' + pass + ' / FAIL ' + fail);
+  if (fail) console.log('失败项：\n  - ' + bad.join('\n  - '));
+  process.exit(fail ? 1 : 0);
+})().catch(e => { console.error(e && e.stack ? e.stack : e); process.exit(1); });

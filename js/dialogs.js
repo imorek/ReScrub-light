@@ -328,9 +328,11 @@ const DIALOGS = {
         const desc = dlg.querySelector('#soDesc').value === 'desc';
         const hasHead = dlg.querySelector('#soHead').checked;
         if (dlg.querySelector('#soDir').value === 'row') { toast('按行排序：演示环境请改用「按列排序」'); return false; }
-        pushUndo();
-        doSort(parseInt(dlg.querySelector('#soCol').value, 10), desc, hasHead, ns);
-        toast('已按 ' + colName(parseInt(dlg.querySelector('#soCol').value, 10)) + ' 列' + (desc ? '降序' : '升序') + '排序');
+        /* S6.11：改走异步分片排序，完成后再提示 */
+        const col = parseInt(dlg.querySelector('#soCol').value, 10);
+        const label = '已按 ' + colName(col) + ' 列' + (desc ? '降序' : '升序') + '排序';
+        rsSortAsync(col, desc, hasHead, ns, label);
+        return true;
       }
     }]
   },

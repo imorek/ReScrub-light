@@ -319,3 +319,11 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 实测：粘贴含公式的区域后 live 6 → 0；全量异步重算 5 万公式格后 live = 0（此前有残留）。
 - 新增 test/calc-nolive.assert.js（10 条，含依赖图与撤销验证），已并入 CI 第 6 步。
 - 详见 docs/calc-nolive.md。
+
+## S6.23 撤销写回 / 填充 直写列块（已完成）
+
+- applyCellOps 改用 putBulkOverride（putObj 虽也写列块，但会把该格登记进 live）；撤销后 invalidateGraph，本就不依赖 live 状态。
+- fill.js 三处写入（普通/格式/序列填充）改直写列块，语义逐条照搬旧实现。
+- 实测撤销一次「改 35 行 × 3 列 + 新增格」：结果逐格一致；live 75 → 0。
+- 新增 test/undo-writeback.assert.js（6 条），已并入 CI 第 6 步。
+- 详见 docs/undo-writeback.md。

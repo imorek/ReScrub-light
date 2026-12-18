@@ -221,18 +221,34 @@ function fillExec(ns, dir, to, mode, force, opt) {
       : (anyFormula && mode2 !== 'series' ? { vals: srcVals, type: 'formula' } : fillGenSeries(srcVals, task.dst.length, force));
     stat[gen.type] = (stat[gen.type] || 0) + 1;
     task.dst.forEach(function (d, i) {
-      const t = ensureCell(d.r, d.c);
+      /* S6.23：目标格改用 putBulkOverride 直写列块（不再逐格 ensureCell 把填充区塞进 live）。
+         语义照搬旧实现：只写 v/f/s/err，目标的批注与链接保持原样。 */
+      const dstStore = CS()._store;
       const idx = i % task.src.length;
       const src = srcs[idx], base = task.src[idx];
-      if (mode2 === 'format') { t.s = internStyle(src && src.s ? src.s : null); return; }
-      t.s = (mode2 === 'noformat' || !src) ? null : internStyle(src.s);
+      if (mode2 === 'format') {
+        dstStore.putBulkOverride(d.r, d.c, {
+          v: dstStore.readV(d.r, d.c), f: dstStore.readF(d.r, d.c), s: internStyle(src && src.s ? src.s : null),
+          cmt: dstStore.readCmt(d.r, d.c), err: dstStore.readErr(d.r, d.c), link: dstStore.readLink(d.r, d.c)
+        });
+        markDirtyKey(CS().name, d.r + '_' + d.c);
+        return;
+      }
+      const sNew = (mode2 === 'noformat' || !src) ? null : internStyle(src.s);
       if (src && src.f) {
-        t.f = fillShiftFormula(src.f, d.r - base.r, d.c - base.c);
-        t.err = null; computeCell(d.r, d.c);
+        dstStore.putBulkOverride(d.r, d.c, {
+          v: dstStore.readV(d.r, d.c), f: fillShiftFormula(src.f, d.r - base.r, d.c - base.c), s: sNew,
+          cmt: dstStore.readCmt(d.r, d.c), err: null, link: dstStore.readLink(d.r, d.c)
+        });
+        markDirtyKey(CS().name, d.r + '_' + d.c);
+        computeCell(d.r, d.c);
       } else {
         const v = gen.vals[i % (gen.vals.length || 1)];
-        t.f = ''; t.err = null;
-        t.v = (v === undefined || v === null) ? '' : v;
+        dstStore.putBulkOverride(d.r, d.c, {
+          v: (v === undefined || v === null) ? '' : v, f: '', s: sNew,
+          cmt: dstStore.readCmt(d.r, d.c), err: null, link: dstStore.readLink(d.r, d.c)
+        });
+        markDirtyKey(CS().name, d.r + '_' + d.c);
       }
       if (!t.f && t.v === '' && !t.s && !t.cmt) { delete CS().cells[d.r + '_' + d.c]; markDirtyKey(CS().name, d.r + '_' + d.c); }
     });
@@ -390,10 +406,14 @@ function fillSeriesRun(axis, type, step, endRaw) {
       if (step >= 0 ? v > end : v < end) { stop = true; break; }
     }
     const r = axis === 'col' ? (ns.r1 + i) : ns.r1, c = axis === 'col' ? ns.c1 : (ns.c1 + i);
-    const t = ensureCell(r, c);
-    t.f = ''; t.err = null;
-    if (type === 'date') t.v = fillFmtDate(v, fillParseDate(String(startRaw).trim()).fmt);
-    else t.v = fillNumStr(v, fillParse(startRaw));
+    /* S6.23：序列填充同样直写列块（不再逐格 ensureCell） */
+    const seqStore = CS()._store;
+    const seqV = type === 'date' ? fillFmtDate(v, fillParseDate(String(startRaw).trim()).fmt) : fillNumStr(v, fillParse(startRaw));
+    seqStore.putBulkOverride(r, c, {
+      v: seqV, f: '', s: seqStore.readS(r, c),
+      cmt: seqStore.readCmt(r, c), err: null, link: seqStore.readLink(r, c)
+    });
+    markDirtyKey(CS().name, r + '_' + c);
   }
   recalcAll(); renderGrid();
   toast('已填充' + ({ arith: '等差数列', geo: '等比数列', date: '日期序列' })[type]);

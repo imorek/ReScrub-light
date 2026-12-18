@@ -1356,7 +1356,10 @@ function applyCellOps(ops, dir) {
       if (t === null) sh._store.remove(sh._store.keyToIdx(key));
       else {
         const u = key.indexOf('_');
-        sh._store.putObj(+key.slice(0, u), +key.slice(u + 1), copyStruct(t));
+        /* S6.23：改用 putBulkOverride 直写列块。putObj 虽也写列块，但还会把该格
+           登记进 live——撤销一步涉及上万个格时，那一步就把上万个格塞进了 live。
+           undo() 之后会 invalidateGraph()，依赖图本就要重建，不依赖 live 状态。 */
+        sh._store.putBulkOverride(+key.slice(0, u), +key.slice(u + 1), copyStruct(t));
       }
       break;
     }

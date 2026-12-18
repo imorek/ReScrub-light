@@ -309,28 +309,55 @@ SheetStore.prototype.each = function (cb) {
    还要额外维护一个 seen 集合去重。这里直接读块内的 f / err 索引数组：
    blk.f === null 的列块整块跳过，真稀疏时几乎不做事；live 里的格子已在上面 forEach 处理过，
    块侧用 live.has 做针对性去重（只对真有公式/错误的位调用）。 */
-SheetStore.prototype.eachFormula = function (cb, includeErr) {
+/* S6.9 分片游标版：把公式格遍历拆成可推进的「工作单元」——
+   live 活对象阶段每格一个单元，块阶段每个（列, 块）一个单元。
+   顺序与原 eachFormula 完全一致（live 先、然后列序、块序、行序），
+   因此同步排干与异步分片的结果逐格相同。 */
+SheetStore.prototype.eachFormulaCursor = function (cb, includeErr) {
   this.assertHot();
-  const maxc = this.maxc;
+  const maxc = this.maxc, self = this, nblk = this.nblk;
+  /* live 阶段：保留 live.forEach 的插入顺序（与原实现一致，不能改成 idx 升序） */
+  const liveList = [];
   this.live.forEach(function (o, idx) {
-    if (o.f || (includeErr && o.err)) cb((idx / maxc) | 0, idx - ((idx / maxc) | 0) * maxc, idx);
+    if (o.f || (includeErr && o.err)) liveList.push(idx);
   });
-  for (let c = 0; c < maxc; c++) {
-    const col = this.cols[c];
-    for (let b = 0; b < this.nblk; b++) {
-      const blk = col[b];
-      if (!blk) continue;
-      const hasF = blk.f !== null, hasE = includeErr && blk.err !== null;
-      if (!hasF && !hasE) continue;
-      const base = b * STORE_BLK, n = blk.n;
-      for (let i = 0; i < n; i++) {
-        if (!(hasF && blk.f[i] >= 0) && !(hasE && blk.err[i] >= 0)) continue;
-        const r = base + i, idx = r * maxc + c;
-        if (this.live.has(idx)) continue;    /* 活对象已在上面处理 */
-        cb(r, c, idx);
+  let phase = 0, li = 0, c = 0, b = 0;
+  return {
+    /* 处理一个工作单元；返回 true 表示后面还有 */
+    step: function () {
+      if (phase === 0) {
+        if (li >= liveList.length) { phase = 1; return true; }
+        const idx = liveList[li++], r = (idx / maxc) | 0;
+        cb(r, idx - r * maxc, idx);
+        return true;
       }
+      if (phase === 2) return false;
+      while (c < maxc) {
+        const col = self.cols[c];
+        if (b >= nblk) { c++; b = 0; continue; }
+        const blk = col ? col[b] : null;
+        const base = b * STORE_BLK;
+        b++;
+        if (!blk) continue;
+        const hasF = blk.f !== null, hasE = includeErr && blk.err !== null;
+        if (!hasF && !hasE) continue;
+        const n = blk.n;
+        for (let i = 0; i < n; i++) {
+          if (!(hasF && blk.f[i] >= 0) && !(hasE && blk.err[i] >= 0)) continue;
+          const r = base + i, idx = r * maxc + c;
+          if (self.live.has(idx)) continue;    /* 活对象已在上面处理 */
+          cb(r, c, idx);
+        }
+        return true;                          /* 一个块为一个工作单元 */
+      }
+      phase = 2;
+      return false;
     }
-  }
+  };
+};
+SheetStore.prototype.eachFormula = function (cb, includeErr) {
+  const cur = this.eachFormulaCursor(cb, includeErr);
+  while (cur.step()) { /* 排干游标：与改造前逐格一致 */ }
 };
 /* 所有非空格的 "行_列" 键（供 Object.keys / for..in）。
    顺序固定按 (行, 列) 升序：内部既有活对象、又有分块缓冲，遍历顺序天然与当初写入顺序不同，

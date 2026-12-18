@@ -180,3 +180,11 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 残余 122 ms 为最终字符串物化（O(体积)，对外契约为单个字符串，无法再拆）。
 - 新增 test/snapshot-async.assert.js（15 条），已并入 CI 第 6 步。
 - 详见 docs/snapshot-async.md。
+
+## S6.9 异步分片重算（已完成）
+
+- SheetStore.eachFormulaCursor()：公式格遍历拆成可推进的工作单元（live 每格一个、块每块一个），顺序与原 eachFormula 一致。
+- 新增 recalcGraphAllAsync/recalcAllAsync/recalcWorkbookAllAsync：按时间预算切片让出主线程，支持进度与取消；循环依赖仍回退旧版 4 轮递归。
+- 实测 30 万公式格：事件循环由完全停滞变为正常推进，最长连续独占 1387 ms → 29 ms，总耗时 +7%，计算结果逐值一致。
+- 新增 test/recalc-async.assert.js（12 条），已并入 CI 第 6 步。
+- 详见 docs/recalc-async.md。

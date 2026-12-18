@@ -37,6 +37,7 @@
 | `recorder-truncate.assert.js` | 记录面板删除步骤截断与误删撤回 32 条 | jsdom |
 | `singlefile-sync.assert.js` | 单文件版与工程版逐段一致（未构建时跳过） | 无 |
 | `fileio.bench.js` | 5000×10 xlsx 解析耗时/内存基准 | 无 |
+| `recalc-async.assert.js` | 异步分片重算：结果一致、让出、拓扑、取消、循环依赖 12 条 | 无 |
 | `snapshot-async.assert.js` | 异步分片快照：字节一致、事件循环让出、进度、取消 15 条 | 无 |
 | `block-batch.assert.js` | 批量写块：一次 putMany、回退逐条、v1/v2 记录与失败保数据 8 条 | 无 |
 | `mem-watch.assert.js` | 内存水位与自动换出：触发/节流/热区保护/失败降级 11 条 | 无 |
@@ -107,6 +108,7 @@ node test/snapshot-v2.assert.js            # 12 条紧凑快照 v2 断言
 node test/mem-watch.assert.js              # 12 条内存水位与自动换出断言
 node test/block-batch.assert.js            # 8 条批量写块断言
 node test/snapshot-async.assert.js          # 15 条异步分片快照断言
+node test/recalc-async.assert.js             # 12 条异步分片重算断言
 bash test/rebuild-bench-baseline.sh        # 换机后重建基线
 node test/verify-bench-stability.js --runs 3 # 连续 3 次稳定性验证
 node test/bench.js --save baseline.json   # 建基线

@@ -575,6 +575,68 @@ function recalcGraphAll() {
   st.eachFormula(function (r, c) { evalWindow(r * st.maxc + c, st); });
   buildingSheet = null;
 }
+/* S6.9 异步分片全量重算：与 recalcGraphAll 等价，但按时间预算切片让出主线程。
+   实测 30 万公式格的同步 recalcAll() 独占主线程 1775 ms，是目前最长的一条阻塞。
+   依赖求值仍在 evalWindow 内部递归完成（cellValue → evalWindow），
+   因此切片边界不会破坏拓扑顺序：每次外层 evalWindow 调用都是自洽的。 */
+async function recalcGraphAllAsync(opts) {
+  const o = opts || {};
+  const sliceMs = o.sliceMs > 0 ? o.sliceMs : 12;
+  const maxUnits = o.chunkUnits > 0 ? o.chunkUnits : 64;
+  const onProgress = typeof o.onProgress === 'function' ? o.onProgress : null;
+  const yieldTo = typeof o.yieldTo === 'function' ? o.yieldTo : defaultYieldToMain;
+  const signal = o.signal || null;
+  const s = CS(), st = s._store;
+  s._ref = new Map(); s._dep = new Map(); s._volatile = new Set(); s._hasCycle = false;
+  recalcWin++;
+  pendingSet = null;
+  buildingSheet = s;
+  const cursor = st.eachFormulaCursor(function (r, c) { evalWindow(r * st.maxc + c, st); });
+  let units = 0, sliceStart = Date.now();
+  try {
+    while (cursor.step()) {
+      units++;
+      if (units >= maxUnits || Date.now() - sliceStart >= sliceMs) {
+        units = 0;
+        if (onProgress) onProgress({ done: units, phase: 'recalc' });
+        if (signal && signal.aborted) throw new Error('重算已取消');
+        await yieldTo();
+        sliceStart = Date.now();
+      }
+    }
+  } finally {
+    buildingSheet = null;
+  }
+  /* 循环依赖仍走旧版 4 轮递归（同步、罕见路径），语义与 recalcAll 保持一致 */
+  if (s._hasCycle) recalcAllLegacy();
+}
+/* 异步全量重算：冷块先预加载，再分片重算。 */
+async function recalcAllAsync(opts) {
+  const s = CS();
+  s._recalcPending = false;
+  if (s._store.hasCold()) {
+    /* 用独立字段，避免与同步 recalcAll 的 _recalcLoading 互相覆盖 */
+    if (!s._recalcLoadingAsync) {
+      s._recalcLoadingAsync = s._store.loadAll().then(function () { s._recalcLoadingAsync = null; },
+        function (e) { s._recalcLoadingAsync = null; throw e; });
+    }
+    await s._recalcLoadingAsync;
+    if (CS() !== s) { s._recalcPending = true; return; }
+  }
+  await recalcGraphAllAsync(opts);
+}
+/* 多工作表异步重算：与 recalcWorkbookAll 一样必须顺序逐表执行，
+   不能并发污染 buildingSheet / curRefs 等全局窗口状态。 */
+async function recalcWorkbookAllAsync(opts) {
+  const original = curSheet;
+  try {
+    for (let i = 0; i < sheets.length; i++) {
+      curSheet = i;
+      await recalcAllAsync(opts);
+      if (curSheet !== i) { curSheet = i; await recalcAllAsync(opts); }
+    }
+  } finally { curSheet = original; }
+}
 /* 循环依赖统一回退到旧版 4 轮递归求值，避免 DFS 入口顺序改变既有循环结果。
    仅检测到回边时走这里；普通 DAG 始终使用上面的单遍缓存路径。 */
 function recalcAllLegacy() {

@@ -335,3 +335,11 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 试过两条优化（扁平坐标数组、复用 scratch）都不改变量级，瓶颈是列式写入本身要维护 6 条并行数组与存在性位图。
 - 更新 docs/audit-s6.md 第 8 节（刷新已过期的阻塞表与未解决清单）。
 - 详见 docs/live-bloat-summary.md。
+
+## S6.25 更正一条自己写错的结论（已完成）
+
+- 复核「仍未解决」清单时发现：S6.8 写的「JSON 文本仍需先整读入内存才能开始 SAX 解析」**是错的**——SAX 解析一直是增量喂入的。
+- 新增 test/json-stream-memory.bench.js（异步 chunk 生成器模拟 file.stream()）：200 万格 JSON 峰值堆 **47.2 MB**，而整份文本本身 **140.9 MB** → 确证未整读。
+- 已更正 docs/audit-s6.md（§5.5 / §8.3 表）、docs/json-lazy-import.md、docs/optimization-plan.md 三处。
+- 真正剩下的一条是调用侧兜底分支 beFileChunks（整份切 64KB 片段放数组），优先级不高。
+- 详见 docs/json-stream-memory.md。

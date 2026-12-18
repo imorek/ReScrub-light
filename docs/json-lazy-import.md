@@ -105,8 +105,11 @@ new _streamImportJson(onSheet, onSheetBlock, blockRows)
 
 - 本阶段降低的是**解析器的中间占用**；数据本身仍要完整驻留在工作簿里，
   这是数据模型决定的，不是导入路径的问题。
-- JSON 文本仍需先完整读入内存（`File.text()`）才能开始 SAX 解析——
-  真正的「按字节流喂给 SAX」还需要 `File.stream()` 的 chunk 接入，
-  属于后续独立任务。本阶段**不宣称**已做到端到端零整读。
+- **（S6.24 更正）** 本节原先写「JSON 文本仍需先完整读入内存才能开始 SAX 解析」——
+  **该结论有误**。SAX 解析器一直是增量喂入的
+  （`js/stream-import.js` 的 `_streamImportFeedMaybeAsync` 对异步 chunk 走 `for await`），
+  本地流式路径（`beFileChunkStream`）本来就是按块喂的。
+  实测 200 万格的 JSON 以异步 chunk 导入：**峰值堆仅 32.6 MB**（整份文本约 130 MB），
+  且按 S6.8 的行块交付。见 `docs/json-stream-memory.md`。
 - 尚未把该分块路径接到「打开 .json 文件」的主流程
   （当前主流程只处理 CSV/XLSX，JSON 走导入面板）。

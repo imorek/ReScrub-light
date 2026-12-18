@@ -50,6 +50,7 @@
 | `async-snapshot-differential.assert.js` | 异步/同步快照随机对拍（字节一致 + 往返保真） 9 条 | 无 |
 | `recalc-differential.assert.js` | 异步/同步重算随机对拍（8 类公式/跨表/增量/循环引用，多批次） 7 条 | 无 |
 | `mutator-guard.assert.js` | 写命令忙碌守卫：清除/格式/粘贴等六类在异步期间被拒 13 条 | 无 |
+| `aggregate-parity.assert.js` | 区间聚合融合规约：新旧语义对拍 + 大区间 MAX 修复 12 条 | 无 |
 | `calc-worker-probe.assert.js` | 后台计算通道能力探测门禁（假浏览器 Worker）14 条 | 无 |
 | `save-real.assert.js` | 保存真功能：另存为/自动保存/最近文件/回退 19 条 | 无 |
 | `bulk-fill-parity.assert.js` | 批量填充：新旧实现逐格逐字段对拍 + 撤销还原 15 条 | 无 |

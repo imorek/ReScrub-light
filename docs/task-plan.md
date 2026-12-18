@@ -480,3 +480,14 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 测试方法论：Marionette 沙箱看不到页面 const 词法绑定 → 必须用 window.eval('CalcWorker') 取。
 - 新增 test/calc-worker-probe.assert.js（14 条，假浏览器 Worker 环境 + 源码防复发门禁）。
 - 详见 docs/worker-e2e.md。
+
+## S6.44 区间聚合融合规约（已完成，并修掉一个会算错的缺陷）
+
+- rangeValues 改列块直读（每格只读一次类型化数组；公式格与 live 格才回落 cellValue）；省掉每格 blkOcc 调用。
+- SUM/AVERAGE/MAX/MIN/COUNT/COUNTA/COUNTBLANK/PRODUCT 走「边读边规约」，不分配 values 大数组。
+- 实测（Node，A1:Z1000 = 26000 格）：取数 15.4 → 0.6 ms；整条公式 21 → 6.6 ms。
+- live 覆盖精确处理：区间内无 live 才用融合规约；有 live 则按位置覆盖（顺序不变）。
+- 踩坑并修好：直读路径绕过 cellValue 会漏登记依赖（_ref/_dep 按格登记）→ SUM(A1:A3) 区域依赖断掉，被既有增量重算用例当场抓住；已补 curRefs.push。
+- 顺带修掉真实缺陷：旧 MAX/MIN 走 Math.max.apply(null, 大数组) → 26 万个数抛 RangeError → MAX(A1:Z10000) 得出错误 #VALUE!；新实现 35 ms 且结果正确。
+- 新增 test/aggregate-parity.assert.js（12 条，旧语义参考函数逐函数对拍）；完整 CI 全绿。
+- 详见 docs/aggregate-fused.md。

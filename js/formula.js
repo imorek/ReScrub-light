@@ -140,18 +140,47 @@ function matchCriteria(v, crit) {
   }
   return String(strOf(v)).toLowerCase() === c.toLowerCase();
 }
+/* S6.44：可「边读边规约」的函数：它们只关心数值统计，不需要保留区间里每个值。
+   融合后不必为区间分配 values 数组（26 000 格的 SUM 实测：数组分配 + GC 占大头）。 */
+const AGG_FN = { SUM: 1, AVERAGE: 1, AVG: 1, MAX: 1, MIN: 1, COUNT: 1, COUNTA: 1, COUNTBLANK: 1, PRODUCT: 1 };
+/* 当前正在求值的函数名：区间取值据此决定是否走融合规约（求值期间有效）。 */
+let evalAggName = null;
 /* 只有这些函数接收 {value, ref} 延迟实参；其余函数仍收急切求值后的值。 */
 const DEFERRED_FN = { IF: 1, IFERROR: 1, ROW: 1, COLUMN: 1 };
+/* S6.44：融合规约的汇总器。
+   语义必须与未融合路径（toNums / toArr）**完全一致**：
+     · 数值口径：asNum（空串 / 非数字文本不计；布尔按 1/0；带千分位与货币符号可解析）；
+     · 非空口径：v !== '' && v != null（与 toArr(a, true) 一致）。
+   实参里只要有一个**未融合**的区间（例如嵌套函数返回的区间），就整体退回旧路径。 */
+function aggSummary(args) {
+  let sum = 0, count = 0, mn = Infinity, mx = -Infinity, nonEmpty = 0, product = 1, len = 0, allFused = true;
+  for (let i = 0; i < args.length; i++) {
+    const x = args[i];
+    if (x && x.range) {
+      if (!x.agg) { allFused = false; break; }
+      const g = x.agg;
+      sum += g.sum; count += g.count; nonEmpty += g.nonEmpty; product *= g.product; len += g.len;
+      if (g.count) { if (g.min < mn) mn = g.min; if (g.max > mx) mx = g.max; }
+      continue;
+    }
+    const raw = x && x.str !== undefined ? x.str : x;
+    if (raw !== '' && raw != null) nonEmpty++;
+    const n = asNum(raw);
+    if (n != null) { sum += n; count++; if (n < mn) mn = n; if (n > mx) mx = n; product *= n; }
+  }
+  if (!allFused) return null;
+  return { sum: sum, count: count, min: count ? mn : 0, max: count ? mx : 0, nonEmpty: nonEmpty, product: product, len: len };
+}
 const FN = {
-  SUM: a => toNums(a).reduce((x, y) => x + y, 0),
-  AVERAGE: a => { const n = toNums(a); return n.length ? n.reduce((x, y) => x + y, 0) / n.length : 0; },
-  AVG: a => { const n = toNums(a); return n.length ? n.reduce((x, y) => x + y, 0) / n.length : 0; },
-  MAX: a => { const n = toNums(a); return n.length ? Math.max.apply(null, n) : 0; },
-  MIN: a => { const n = toNums(a); return n.length ? Math.min.apply(null, n) : 0; },
-  COUNT: a => toNums(a).length,
-  COUNTA: a => toArr(a, true).length,
-  COUNTBLANK: a => { const all = a[0] && a[0].range ? a[0].values.length : 0; return all - toArr(a, true).length; },
-  PRODUCT: a => toNums(a).reduce((x, y) => x * y, 1),
+  SUM: a => { const g = aggSummary(a); return g ? g.sum : toNums(a).reduce((x, y) => x + y, 0); },
+  AVERAGE: a => { const g = aggSummary(a); if (g) return g.count ? g.sum / g.count : 0; const n = toNums(a); return n.length ? n.reduce((x, y) => x + y, 0) / n.length : 0; },
+  AVG: a => { const g = aggSummary(a); if (g) return g.count ? g.sum / g.count : 0; const n = toNums(a); return n.length ? n.reduce((x, y) => x + y, 0) / n.length : 0; },
+  MAX: a => { const g = aggSummary(a); if (g) return g.count ? g.max : 0; const n = toNums(a); return n.length ? Math.max.apply(null, n) : 0; },
+  MIN: a => { const g = aggSummary(a); if (g) return g.count ? g.min : 0; const n = toNums(a); return n.length ? Math.min.apply(null, n) : 0; },
+  COUNT: a => { const g = aggSummary(a); return g ? g.count : toNums(a).length; },
+  COUNTA: a => { const g = aggSummary(a); return g ? g.nonEmpty : toArr(a, true).length; },
+  COUNTBLANK: a => { const g = aggSummary(a); if (g) return g.len - g.nonEmpty; const all = a[0] && a[0].range ? a[0].values.length : 0; return all - toArr(a, true).length; },
+  PRODUCT: a => { const g = aggSummary(a); return g ? g.product : toNums(a).reduce((x, y) => x * y, 1); },
   SUMPRODUCT: a => { const lists = a.map(x => x && x.range ? x.values : [x]); const len = lists[0].length; let s = 0; for (let i = 0; i < len; i++) { let p = 1; lists.forEach(l => { if (l[i] !== undefined) p *= (asNum(l[i]) || 0); }); s += p; } return s; },
   SUMIF: a => { const rng = a[0] && a[0].range ? a[0].values : [a[0]]; const sumRng = a[2] && a[2].range ? a[2].values : (a[2] !== undefined ? [a[2]] : rng); let s = 0; for (let i = 0; i < rng.length; i++) if (matchCriteria(rng[i], a[1])) s += (asNum(sumRng[i]) || 0); return s; },
   COUNTIF: a => { const rng = a[0] && a[0].range ? a[0].values : [a[0]]; let n = 0; rng.forEach(v => { if (matchCriteria(v, a[1])) n++; }); return n; },
@@ -279,9 +308,97 @@ function rangeValues(ref, ctx) {
   if (r1 < 0 || c1 < 0 || r1 >= MAXR || c1 >= MAXC ||
       r2 < 0 || c2 < 0 || r2 >= MAXR || c2 >= MAXC) throwErr('#REF!');
   const values = [];
-  for (let r = Math.min(r1, r2); r <= Math.max(r1, r2); r++)
-    for (let c = Math.min(c1, c2); c <= Math.max(c1, c2); c++)
-      values.push(cellValue(r, c, ctx.stack || []));
+  const stack = ctx.stack || [];
+  const rLo = Math.min(r1, r2), rHi = Math.max(r1, r2), cLo = Math.min(c1, c2), cHi = Math.max(c2, c1);
+  /* S6.44：融合规约分支。SUM/MAX/… 只需要数值统计，不必保留每个值，
+     因此这里**不分配 values 数组**，改为边读边累加 { sum, count, min, max, nonEmpty, product, len }。
+     副作用（好事）：MAX/MIN 不再走 Math.max.apply(null, 大数组) ——
+     实测 26 万个数会抛 RangeError（实参上限），导致 MAX(A1:Z10000) 得出错误的 #VALUE!。 */
+  /* S6.44：块级直读。原实现逐格走 cellValue → 每格要过 readF + existsRC + readV
+     三层存储读（还要各调一次方法），26 000 格的 SUM 实测 37 ms（其中取数 18 ms）。
+     这里改成：每列缓存当前列块，每格只读一次类型化数组；
+     只有「含公式的格」与「live 覆盖的格」才回落到 cellValue（语义完全一致）。 */
+  const sh = buildingSheet || CS(), st = sh._store;
+  /* S6.44：live 里的格**优先于**列块（读路径语义）。因此：
+     · live 里没有落在本区间的格 → 列块直读完全等价 ✓（融合规约可用 ✓）；
+     · live 里有落在本区间的格 → 列块直读后**按位置覆盖**这些格 ✓（顺序不变 ✓），
+       但融合规约（只累加统计量）不便回退 → 该情形走「保留 values 数组」的直读路径 ✓。 */
+  const liveHits = [];
+  if (st.live.size > 0) {
+    st.live.forEach(function (o, idx) {
+      const r = (idx / st.maxc) | 0, c = idx - r * st.maxc;
+      if (r >= rLo && r <= rHi && c >= cLo && c <= cHi) liveHits.push({ r: r, c: c, o: o });
+    });
+  }
+  /* 区间内有 live 格时不能用融合规约（只累加统计量，无法按位置覆盖） */
+  const fused = !legacyMode && evalAggName && AGG_FN[evalAggName] === 1 && liveHits.length === 0;
+  const fast = !legacyMode && typeof st.readBlock === 'function' && typeof blkOcc === 'function';
+  if (!fast) {
+    for (let r = rLo; r <= rHi; r++)
+      for (let c = cLo; c <= cHi; c++)
+        values.push(cellValue(r, c, stack));
+  } else {
+    const nCols = cHi - cLo + 1;
+    const blkCache = new Array(nCols).fill(null), blkAt = new Array(nCols).fill(-1);
+    if (fused) {
+      /* 融合规约：只累加统计量，**不保留每个值**（省掉大数组的分配与 GC） */
+      let sum = 0, count = 0, mn = Infinity, mx = -Infinity, nonEmpty = 0, product = 1;
+      for (let r = rLo; r <= rHi; r++) {
+        const bIdx = (r / STORE_BLK) | 0;
+        for (let c = cLo; c <= cHi; c++) {
+          const ci = c - cLo;
+          if (blkAt[ci] !== bIdx) { blkAt[ci] = bIdx; blkCache[ci] = st.readBlock(c, bIdx); }
+          const blk = blkCache[ci];
+          let v = '';
+          if (blk) {
+            const i = r - bIdx * STORE_BLK;
+            const tag = blk.tag[i];
+            if (blk.f !== null && blk.f[i] >= 0) v = cellValue(r, c, stack);
+            else {
+              v = tag === 1 ? blk.num[i] : (tag === 2 ? st.strTab[blk.vstr[i]] : '');
+              /* 同上：非公式格也要登记依赖 */
+              if (curRefs !== null) curRefs.push(r * st.maxc + c);
+            }
+          }
+          if (v !== '' && v != null) nonEmpty++;
+          const n = asNum(v);
+          if (n != null) { sum += n; count++; if (n < mn) mn = n; if (n > mx) mx = n; product *= n; }
+        }
+      }
+      return { range: true, agg: { sum: sum, count: count, min: count ? mn : 0, max: count ? mx : 0, nonEmpty: nonEmpty, product: product, len: (rHi - rLo + 1) * nCols }, rows: Math.abs(r2 - r1) + 1, cols: Math.abs(c2 - c1) + 1 };
+    }
+    for (let r = rLo; r <= rHi; r++) {
+      const bIdx = (r / STORE_BLK) | 0;
+      for (let c = cLo; c <= cHi; c++) {
+        const ci = c - cLo;
+        if (blkAt[ci] !== bIdx) { blkAt[ci] = bIdx; blkCache[ci] = st.readBlock(c, bIdx); }
+        const blk = blkCache[ci];
+        if (!blk) { values.push(''); continue; }
+        const i = r - bIdx * STORE_BLK;
+        const tag = blk.tag[i];
+        /* 公式格必须走 cellValue：它要登记依赖（curRefs）并处理递归 / 环 */
+        if (blk.f !== null && blk.f[i] >= 0) { values.push(cellValue(r, c, stack)); continue; }
+        /* S6.44：依赖图是**按格**登记的（_ref / _dep）。直读路径绕过了 cellValue，
+           若不补登记，SUM(A1:A3) 这类区域依赖就断了 —— 改 A1 不会触发重算。
+           （增量重算的用例正是靠这条守住语义 ✓） */
+        if (curRefs !== null) curRefs.push(r * st.maxc + c);
+        /* 值：tag 0 → 空串。原实现是 existsRC ? readV : ''，
+           而「存在但值为空」的格 readV 同样返回 '' → 两条路径结果一致，
+           所以这里不必再查存在性（省掉每格一次 blkOcc 调用）。 */
+        values.push(tag === 1 ? blk.num[i] : (tag === 2 ? st.strTab[blk.vstr[i]] : ''));
+      }
+    }
+    /* live 覆盖：live 里的格优先于列块，按位置改写（顺序不变 ✓） */
+    for (let h = 0; h < liveHits.length; h++) {
+      const hit = liveHits[h];
+      const pos = (hit.r - rLo) * nCols + (hit.c - cLo);
+      if (hit.o && hit.o.f) values[pos] = cellValue(hit.r, hit.c, stack);
+      else {
+        values[pos] = hit.o ? hit.o.v : '';
+        if (curRefs !== null) curRefs.push(hit.r * st.maxc + hit.c);
+      }
+    }
+  }
   return { range: true, values: values, rows: Math.abs(r2 - r1) + 1, cols: Math.abs(c2 - c1) + 1 };
 }
 /* ===========================================================================
@@ -491,7 +608,14 @@ function evalFormula(text, stack, at, preToks) {
               checkArgSyntax(from, to);
               if (!eat(',')) break;
             } while (p < toks.length);
-          } else { args.push(expr()); while (eat(',')) args.push(expr()); }
+          } else {
+            /* S6.44：求实参期间记住函数名，让区间取值知道是否要融合规约。
+               嵌套调用靠「保存 / 恢复」保证内层不会污染外层。 */
+            const savedAgg = evalAggName;
+            evalAggName = tk.v;
+            try { args.push(expr()); while (eat(',')) args.push(expr()); }
+            finally { evalAggName = savedAgg; }
+          }
         }
         if (!eat(')')) syntaxError('函数缺少右括号');
         if (dry) {

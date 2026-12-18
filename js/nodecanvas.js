@@ -43,6 +43,14 @@
  * 七、与流程库联动
  *   ncSaveToLibrary()  把当前节点图存为 type='node' 的流程，可在「流程管理」中管理
  *   openNodeWorkspace(flow)  打开工作区；传入节点工作流则载入其节点与连线
+ * 八、布局与批量便捷工具
+ *   布局：一键整理布局（按连线拓扑分层）/ 对齐网格 / 网格吸附开关 / 重置视图 / 适应窗口，
+ *         入口为顶栏「整理布局」按钮、画布右下角工具条与右键菜单，快捷键 Ctrl+Shift+L / Ctrl+Shift+G / Ctrl+0；
+ *   多选：Ctrl / ⌘ 逐个点选、Shift 在空白处拖框选择、Ctrl+A 全选、Esc 取消，选中多个后可整体拖动；
+ *   批量：对齐（左 / 水平居中 / 右 / 顶 / 垂直居中 / 底）与等间距分布（水平 / 垂直），
+ *         入口为画布右下角工具条「对齐」按钮与节点右键菜单；
+ *   编辑：Delete 删除选中节点、Ctrl+C / Ctrl+V / Ctrl+D 复制粘贴与创建副本、
+ *         Ctrl+Z / Ctrl+Y 画布级撤销重做（覆盖增删、移动、连线、布局、对齐、粘贴与清空）。
  * 依赖：core（ico / esc / toast）、model（CS）、render（colName / colIndex）、
  *       flows（flowUpsert / flowDownload / flowPickFile / FLOW_SIG 等）；图表用 echarts。
  * 加载顺序：在 flows 之后、bootstrap 之前，由 boot() 调用 initNodeCanvas()。
@@ -56,6 +64,8 @@ const NC_CR = String.fromCharCode(13);
 const NC_NODE_MIN = 200;   /* 节点最小宽度（自适应下限） */
 const NC_NODE_MAX = 340;   /* 节点最大宽度（自适应上限） */
 const NC_GRID = 24;        /* 画布网格步长（与点阵网格一致） */
+const NC_UNDO_MAX = 60;    /* 画布级撤销的步数上限，超出丢弃最早的快照 */
+const NC_PASTE_OFFSET = 30;/* 粘贴 / 副本相对原节点的位移步长（px，按连按次数递增） */
 
 /* 节点分类（节点库按此分组展示） */
 const NC_CATS = [
@@ -256,13 +266,15 @@ const NC_HELPERS = {
 /* ============================ 状态 ============================ */
 const NC = {
   mask: null, seq: 0,
-  nodes: [], edges: [], sel: null,
+  nodes: [], edges: [], sel: null, selIds: [],
   view: { x: 40, y: 40, k: 1 },
   split: 0.6,
   out: null, viewMode: 'table',
   chart: null, flowId: null, name: '节点工作流',
   drag: null, pan: null, linkDrag: null, pickFor: null, rtimer: 0, uid: 0, chartTries: 0, snap: true,
-  palQ: ''
+  palQ: '',
+  /* 画布便捷操作：剪贴板、撤销 / 重做栈、框选 */
+  clip: null, clipAt: 0, undo: [], redo: [], marquee: null
 };
 
 /* ============================ 通用小工具 ============================ */
@@ -1580,8 +1592,9 @@ function ncAddNode(type, x, y) {
   if (type === 'db') { f.text = ''; f.head = '1'; f.headRows = '1'; }
   if (x == null || y == null) { var p = ncFreeSpot(); x = p.x; y = p.y; }
   var nd = { id: ncNewId(), type: type, name: t.label, x: x, y: y, f: f };
+  ncPushUndo();
   NC.nodes.push(nd);
-  NC.sel = nd.id;
+  ncSetSel([nd.id], nd.id);
   ncRender();
   toast('已添加「' + t.label + '」节点' + (type === 'src' ? '：请点「选择文件…」载入数据' : ''));
   return nd;
@@ -1750,7 +1763,7 @@ function ncNodeHtml(nd) {
   var w = ncNodeWidth(nd);
   var hasIn = !ncIsSource(nd);
   var hasOut = nd.type !== 'out';
-  return '<div class="nc-node' + (NC.sel === nd.id ? ' on' : '') + '" data-id="' + nd.id + '" style="left:' + nd.x + 'px;top:' + nd.y + 'px;width:' + w + 'px;border-left-color:' + t.color + '">' +
+  return '<div class="nc-node' + (ncIsSel(nd.id) ? ' on' : '') + '" data-id="' + nd.id + '" style="left:' + nd.x + 'px;top:' + nd.y + 'px;width:' + w + 'px;border-left-color:' + t.color + '">' +
     '<div class="nc-hd" data-hd="1" style="background:' + t.color + '">' +
       '<span class="nc-ic">' + ico(t.ic, 13) + '</span>' +
       '<span class="nc-nm" data-nm="1" title="双击可重命名">' + esc(nd.name || t.label) + '</span>' +
@@ -1844,9 +1857,17 @@ function ncWireNodes() {
       if (e.target.closest('[data-act]')) return;
       if (e.target.closest('[data-out]')) return;
       if (e.target.closest('[data-pick]')) return;
+      /* Ctrl / ⌘ 点选：切换该节点的选中态，不拖动、不影响节点里的输入框 */
+      if (e.ctrlKey || e.metaKey) {
+        if (e.target.closest('input,textarea,select')) return;
+        var cur = ncSelIds(), at = cur.indexOf(id);
+        var next = at >= 0 ? cur.filter(function (x) { return x !== id; }) : cur.concat([id]);
+        ncSetSel(next, next[next.length - 1] || null);
+        e.preventDefault();
+        return;
+      }
       if (e.target.closest('.nc-bd') && !e.target.closest('[data-hd]')) return;
-      NC.sel = id;
-      $$('.nc-node', world).forEach(function (b) { b.classList.toggle('on', b === box); });
+      if (ncSelIds().indexOf(id) < 0) ncSetSel([id], id);
       if (e.target.closest('[data-hd]')) ncStartDrag(nd, e);
       e.preventDefault();
     });
@@ -1881,13 +1902,21 @@ function ncWireNodes() {
   });
 }
 function ncDelNode(id) {
+  if (!ncById(id)) return;
+  ncPushUndo();
   NC.nodes = NC.nodes.filter(function (n) { return n.id !== id; });
   NC.edges = NC.edges.filter(function (e) { return e.from !== id && e.to !== id; });
-  if (NC.sel === id) NC.sel = null;
+  /* 同步选中集合：被删节点退出选中，主选中被删则交还给剩余节点 */
+  ncSetSel((NC.selIds || []).filter(function (x) { return x !== id; }), NC.sel === id ? null : NC.sel);
   ncRender(); ncRun();
 }
 function ncStartDrag(nd, e) {
-  NC.drag = { id: nd.id, sx: e.clientX, sy: e.clientY, ox: nd.x, oy: nd.y, moved: false };
+  /* 拖动选中的任一节点，其余选中节点同步位移；起点快照留作撤销 */
+  var ids = ncSelIds();
+  if (ids.indexOf(nd.id) < 0) ids = [nd.id];
+  var base = {};
+  ids.forEach(function (id) { var n = ncById(id); if (n) base[id] = { x: n.x, y: n.y }; });
+  NC.drag = { ids: ids, base: base, sx: e.clientX, sy: e.clientY, moved: false, snap: ncSnapState() };
   e.stopPropagation();
 }
 function ncRename(nd) {
@@ -1975,7 +2004,8 @@ function ncEndLinkDrag(ev) {
   if (fromNd.type === 'out') { toast('「输出」是流水线终点，不能再连到其他节点'); ncRenderLinks(); return; }
   if (ncIsSource(toNd)) { toast('「' + (toNd.name || '数据源') + '」是流水线起点，不能再接受连线'); ncRenderLinks(); return; }
   if (ncHasEdge(from, toId)) { toast('这两个节点之间已经连过了'); ncRenderLinks(); return; }
-  if (!ncAddEdge(from, toId)) { toast('这条连线会形成环，已取消'); ncRenderLinks(); return; }
+  ncPushUndo();
+  if (!ncAddEdge(from, toId)) { NC.undo.pop(); toast('这条连线会形成环，已取消'); ncRenderLinks(); return; }
   ncRender(); ncRun();
   toast('已连接：' + (fromNd.name || '节点') + ' → ' + (toNd.name || '节点'));
 }
@@ -1988,25 +2018,22 @@ function ncWireCanvas() {
     ncHideMenu();
     if (e.target.closest('.nc-node')) return;
     if (e.target.closest('.nc-hit')) return;
-    NC.sel = null;
-    $$('.nc-node').forEach(function (b2) { b2.classList.remove('on'); });
+    /* Shift + 拖动空白处 = 框选；直接拖动 = 平移画布并清空选中 */
+    if (e.shiftKey) {
+      var w0 = ncClientToWorld(e.clientX, e.clientY);
+      NC.marquee = { x1: w0.x, y1: w0.y, x2: w0.x, y2: w0.y };
+      ncShowMarquee();
+      e.preventDefault();
+      return;
+    }
+    ncSetSel([], null);
     NC.pan = { sx: e.clientX, sy: e.clientY, ox: NC.view.x, oy: NC.view.y };
     cv.classList.add('panning');
     e.preventDefault();
   });
   cv.addEventListener('mousemove', function (e) {
-    if (NC.drag) {
-      var dx = e.clientX - NC.drag.sx, dy = e.clientY - NC.drag.sy;
-      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) NC.drag.moved = true;
-      var nd = ncById(NC.drag.id);
-      if (nd) {
-        nd.x = Math.round(NC.drag.ox + dx / NC.view.k);
-        nd.y = Math.round(NC.drag.oy + dy / NC.view.k);
-        var el2 = world_node(nd.id);
-        if (el2) { el2.style.left = nd.x + 'px'; el2.style.top = nd.y + 'px'; }
-        ncRenderLinks();
-      }
-    } else if (NC.pan) {
+    /* 节点拖动与框选在 document 上统一处理（鼠标移出画布也能正常收尾），这里只管平移 */
+    if (NC.pan) {
       NC.view.x = NC.pan.ox + (e.clientX - NC.pan.sx);
       NC.view.y = NC.pan.oy + (e.clientY - NC.pan.sy);
       ncSyncView();
@@ -2014,11 +2041,6 @@ function ncWireCanvas() {
     }
   });
   cv.addEventListener('mouseup', function () {
-    if (NC.drag) {
-      var dnd = ncById(NC.drag.id);
-      if (dnd && NC.snap && NC.drag.moved) { dnd.x = ncSnapNum(dnd.x); dnd.y = ncSnapNum(dnd.y); }
-      NC.drag = null; ncRender();
-    }
     if (NC.pan) { NC.pan = null; cv.classList.remove('panning'); }
   });
   cv.addEventListener('wheel', function (e) {
@@ -2039,22 +2061,31 @@ function ncWireCanvas() {
     var items;
     if (ne) {
       var id = ne.getAttribute('data-id'), nd = ncById(id);
-      NC.sel = id;
-      $$('.nc-node').forEach(function (b) { b.classList.toggle('on', b === ne); });
+      /* 右键点在已选中的节点上时保留整组选中，便于批量对齐 / 删除 */
+      if (ncSelIds().indexOf(id) < 0) ncSetSel([id], id); else ncSyncSelUI();
+      var nSel = ncSelIds().length;
       items = [
-        { t: '整理布局（按连线分层）', ico: 'arrange', fn: function () { ncAutoLayout(); } },
+        { t: '整理布局（按连线分层）', ico: 'arrange', key: 'Ctrl+Shift+L', fn: function () { ncAutoLayout(); } },
+        { t: '对齐网格', ico: 'grid', key: 'Ctrl+Shift+G', fn: function () { ncSnapAllToGrid(); } },
         { t: '适应窗口', ico: 'fullScreen', fn: ncZoomFit },
         { sep: true },
-        { t: '删除节点', danger: true, fn: function () { ncDelNode(id); ncRun(); } }
+        { t: nSel > 1 ? ('对齐与分布（已选 ' + nSel + ' 个节点）') : '对齐与分布（需先选中 2 个以上）', ico: 'alignL',
+          fn: function () { ncShowAlignMenu(e.clientX, e.clientY); } },
+        { t: '复制', ico: 'copy', key: 'Ctrl+C', fn: ncCopySel },
+        { t: '创建副本', ico: 'copy', key: 'Ctrl+D', fn: ncDupSel },
+        { sep: true },
+        { t: nSel > 1 ? ('删除选中的 ' + nSel + ' 个节点') : '删除节点', danger: true, key: 'Delete',
+          fn: function () { ncDeleteSel(); } }
       ];
     } else {
       items = [
-        { t: '整理布局（按连线分层）', ico: 'arrange', fn: function () { ncAutoLayout(); } },
-        { t: '对齐到网格', ico: 'grid', fn: function () { ncSnapAllToGrid(); } },
+        { t: '整理布局（按连线分层）', ico: 'arrange', key: 'Ctrl+Shift+L', fn: function () { ncAutoLayout(); } },
+        { t: '对齐网格', ico: 'grid', key: 'Ctrl+Shift+G', fn: function () { ncSnapAllToGrid(); } },
         { t: '网格吸附（拖动自动对齐）', ico: 'magnet', fn: ncToggleSnap },
         { sep: true },
+        { t: '全选节点', ico: 'check', key: 'Ctrl+A', fn: ncSelectAll },
         { t: '适应窗口', ico: 'fullScreen', fn: ncZoomFit },
-        { t: '重置视图（100%）', ico: 'refresh', fn: ncResetView }
+        { t: '重置视图（100%）', ico: 'refresh', key: 'Ctrl+0', fn: ncResetView }
       ];
     }
     ncShowMenu(e.clientX, e.clientY, items);
@@ -2123,6 +2154,7 @@ function ncLayoutLevels() {
 /* 一键整理布局：按连线分层从左到右排列，列内纵向均匀分布，末尾对齐网格并自适应窗口 */
 function ncAutoLayout(silent) {
   if (!NC.nodes.length) { if (!silent) toast('画布上还没有节点'); return; }
+  ncPushUndo();
   ncRender();                              /* 先渲染，按真实宽高排布 */
   var level = ncLayoutLevels(), by = {}, keys, i;
   NC.nodes.forEach(function (nd) { (by[level[nd.id]] = by[level[nd.id]] || []).push(nd); });
@@ -2149,10 +2181,303 @@ function ncAutoLayout(silent) {
 /* 一键把所有节点对齐到画布网格 */
 function ncSnapAllToGrid(silent) {
   if (!NC.nodes.length) { if (!silent) toast('画布上还没有节点'); return; }
+  ncPushUndo();
   NC.nodes.forEach(function (nd) { nd.x = ncSnapNum(nd.x); nd.y = ncSnapNum(nd.y); });
   ncRender();
   if (!silent) toast('已把所有节点对齐到 ' + NC_GRID + 'px 网格');
 }
+/* ============================ 多选与批量便捷操作 ============================ */
+/* 与上面的布局工具同属「画布便捷功能」：多选、批量对齐分布、复制粘贴、删除与画布级撤销重做 */
+/* 当前选中集合（自动剔除已删除的节点）；集合为空时回退到单选 NC.sel */
+function ncSelIds() {
+  var ids = (NC.selIds || []).filter(function (id) { return !!ncById(id); });
+  if (!ids.length && NC.sel && ncById(NC.sel)) ids = [NC.sel];
+  return ids;
+}
+function ncIsSel(id) {
+  var ids = NC.selIds || [];
+  if (ids.length) return ids.indexOf(id) >= 0;
+  return NC.sel === id;
+}
+/* 设置选中集合：ids 为节点 id 列表，primary 为主选中节点 */
+function ncSetSel(ids, primary) {
+  var seen = {};
+  NC.selIds = (ids || []).filter(function (id) {
+    if (!id || seen[id] || !ncById(id)) return false;
+    seen[id] = 1; return true;
+  });
+  NC.sel = primary || NC.selIds[NC.selIds.length - 1] || null;
+  ncSyncSelUI();
+}
+/* 只刷新选中样式，不重排节点（拖动与 Ctrl 点选时用，避免整体重绘） */
+function ncSyncSelUI() {
+  var ids = NC.selIds || [];
+  $$('.nc-node').forEach(function (b) {
+    b.classList.toggle('on', ids.indexOf(b.getAttribute('data-id')) >= 0);
+  });
+}
+function ncSelectAll() {
+  if (!NC.nodes.length) { toast('画布上还没有节点'); return; }
+  ncSetSel(NC.nodes.map(function (n) { return n.id; }), NC.nodes[NC.nodes.length - 1].id);
+  toast('已全选 ' + NC.nodes.length + ' 个节点');
+}
+/* 选中节点的盒子（含真实宽高），对齐 / 分布的计算输入 */
+function ncSelBoxes() {
+  var out = [];
+  ncSelIds().forEach(function (id) {
+    var nd = ncById(id);
+    if (!nd) return;
+    var e = world_node(id);
+    out.push({ id: id, x: nd.x, y: nd.y, w: e ? e.offsetWidth : ncNodeWidth(nd), h: e ? e.offsetHeight : 120 });
+  });
+  return out;
+}
+/* 对齐（纯函数，便于离线复算）：返回各节点的目标位
+   mode：left / hcenter / right / top / vcenter / bottom */
+function ncAlignPlan(boxes, mode) {
+  var list = (boxes || []).filter(function (b) { return b && b.id; });
+  if (list.length < 2) return [];
+  var l = Math.min.apply(null, list.map(function (b) { return b.x; }));
+  var r = Math.max.apply(null, list.map(function (b) { return b.x + b.w; }));
+  var t = Math.min.apply(null, list.map(function (b) { return b.y; }));
+  var bm = Math.max.apply(null, list.map(function (b) { return b.y + b.h; }));
+  return list.map(function (b) {
+    var x = b.x, y = b.y;
+    if (mode === 'left') x = l;
+    else if (mode === 'right') x = r - b.w;
+    else if (mode === 'hcenter') x = (l + r - b.w) / 2;
+    else if (mode === 'top') y = t;
+    else if (mode === 'bottom') y = bm - b.h;
+    else if (mode === 'vcenter') y = (t + bm - b.h) / 2;
+    return { id: b.id, x: Math.round(x), y: Math.round(y) };
+  });
+}
+/* 等间距分布（纯函数）：axis=h 水平、v 垂直；两端节点不动，中间节点均分间隙 */
+function ncDistributePlan(boxes, axis) {
+  var list = (boxes || []).filter(function (b) { return b && b.id; });
+  if (list.length < 3) return [];
+  var h = axis !== 'v';
+  var sorted = list.slice().sort(function (a, b) { return h ? (a.x - b.x) : (a.y - b.y); });
+  var first = sorted[0], last = sorted[sorted.length - 1];
+  var cur = h ? (first.x + first.w) : (first.y + first.h);
+  var end = h ? last.x : last.y;
+  var used = 0, i;
+  for (i = 1; i < sorted.length - 1; i++) used += h ? sorted[i].w : sorted[i].h;
+  var gap = (end - cur - used) / (sorted.length - 1);
+  var out = [];
+  for (i = 1; i < sorted.length - 1; i++) {
+    cur += gap;
+    out.push({ id: sorted[i].id, x: h ? Math.round(cur) : sorted[i].x, y: h ? sorted[i].y : Math.round(cur) });
+    cur += h ? sorted[i].w : sorted[i].h;
+  }
+  return out;
+}
+function ncApplyPlan(plan, msg) {
+  if (!plan || !plan.length) return 0;
+  ncPushUndo();
+  plan.forEach(function (p) {
+    var nd = ncById(p.id);
+    if (nd) { nd.x = p.x; nd.y = p.y; }
+  });
+  ncRender();
+  if (msg) toast(msg);
+  return plan.length;
+}
+const NC_ALIGN_LABEL = { left: '左对齐', hcenter: '水平居中', right: '右对齐', top: '顶对齐', vcenter: '垂直居中', bottom: '底对齐' };
+const NC_SEL_HINT = '对齐需要两个及以上节点：Ctrl/⌘ 逐个点选，或按住 Shift 在空白处拖框选择';
+function ncAlignSel(mode) {
+  var boxes = ncSelBoxes();
+  if (boxes.length < 2) { toast(NC_SEL_HINT); return; }
+  ncApplyPlan(ncAlignPlan(boxes, mode), '已' + (NC_ALIGN_LABEL[mode] || '对齐') + '：' + boxes.length + ' 个节点');
+}
+function ncDistributeSel(axis) {
+  var boxes = ncSelBoxes();
+  if (boxes.length < 3) { toast('等间距分布需要三个及以上节点'); return; }
+  ncApplyPlan(ncDistributePlan(boxes, axis), (axis === 'v' ? '已垂直等间距' : '已水平等间距') + '：' + boxes.length + ' 个节点');
+}
+/* 对齐与分布菜单：工具条按钮与节点右键菜单共用同一份条目 */
+function ncAlignMenuItems() {
+  return [
+    { t: '左对齐', ico: 'alignL', fn: function () { ncAlignSel('left'); } },
+    { t: '水平居中', ico: 'alignC', fn: function () { ncAlignSel('hcenter'); } },
+    { t: '右对齐', ico: 'alignR', fn: function () { ncAlignSel('right'); } },
+    { sep: true },
+    { t: '顶对齐', ico: 'alignT', fn: function () { ncAlignSel('top'); } },
+    { t: '垂直居中', ico: 'alignM', fn: function () { ncAlignSel('vcenter'); } },
+    { t: '底对齐', ico: 'alignB', fn: function () { ncAlignSel('bottom'); } },
+    { sep: true },
+    { t: '水平等间距', ico: 'sort', fn: function () { ncDistributeSel('h'); } },
+    { t: '垂直等间距', ico: 'sortUp', fn: function () { ncDistributeSel('v'); } }
+  ];
+}
+function ncShowAlignMenu(x, y) {
+  if (ncSelIds().length < 2) { toast(NC_SEL_HINT); return; }
+  ncShowMenu(x, y, ncAlignMenuItems());
+}
+/* ---- 删除 / 复制 / 粘贴 / 创建副本 ---- */
+function ncDeleteSel() {
+  var ids = ncSelIds();
+  if (!ids.length) { toast('请先选中要删除的节点'); return; }
+  ncPushUndo();
+  NC.nodes = NC.nodes.filter(function (n) { return ids.indexOf(n.id) < 0; });
+  NC.edges = NC.edges.filter(function (e) { return ids.indexOf(e.from) < 0 && ids.indexOf(e.to) < 0; });
+  ncSetSel([], null);
+  ncRender(); ncRun();
+  toast('已删除 ' + ids.length + ' 个节点及其连线');
+}
+/* 序列化选中节点（含选中集合内部的连线），供复制与副本使用 */
+function ncSerializeSel() {
+  var ids = ncSelIds();
+  if (!ids.length) return null;
+  var map = {}, nodes = [];
+  ids.forEach(function (id) {
+    var nd = ncById(id);
+    if (!nd) return;
+    map[id] = 1;
+    nodes.push(JSON.parse(JSON.stringify(nd)));
+  });
+  var edges = NC.edges.filter(function (e) { return map[e.from] && map[e.to]; })
+    .map(function (e) { return { from: e.from, to: e.to }; });
+  return { nodes: nodes, edges: edges };
+}
+function ncCopySel() {
+  var s = ncSerializeSel();
+  if (!s) { toast('请先选中要复制的节点'); return; }
+  NC.clip = s; NC.clipAt = 0;
+  toast('已复制 ' + s.nodes.length + ' 个节点' + (s.edges.length ? '（含内部连线 ' + s.edges.length + ' 条）' : ''));
+}
+function ncPasteClip() {
+  var s = NC.clip;
+  if (!s || !s.nodes || !s.nodes.length) { toast('剪贴板里还没有节点：先用 Ctrl+C 复制'); return; }
+  ncPushUndo();
+  NC.clipAt = (NC.clipAt || 0) + 1;
+  var off = NC_PASTE_OFFSET * NC.clipAt, map = {}, added = [];
+  s.nodes.forEach(function (n) {
+    var nd = JSON.parse(JSON.stringify(n));
+    nd.id = ncNewId();
+    nd.x = n.x + off; nd.y = n.y + off;
+    map[n.id] = nd.id;
+    NC.nodes.push(nd); added.push(nd.id);
+  });
+  var link = 0;
+  s.edges.forEach(function (e) { if (map[e.from] && map[e.to] && ncAddEdge(map[e.from], map[e.to])) link++; });
+  ncSetSel(added, added[added.length - 1]);
+  ncRender(); ncRun();
+  toast('已粘贴 ' + added.length + ' 个节点' + (link ? '（含连线 ' + link + ' 条）' : ''));
+}
+function ncDupSel() {
+  var s = ncSerializeSel();
+  if (!s) { toast('请先选中要创建副本的节点'); return; }
+  var keep = NC.clip, keepAt = NC.clipAt;
+  NC.clip = s; NC.clipAt = 0;
+  ncPasteClip();
+  NC.clip = keep; NC.clipAt = keepAt;
+}
+/* ---- 画布级撤销 / 重做（覆盖节点增删、移动、连线、布局、对齐、粘贴与清空） ---- */
+function ncSnapState() {
+  return {
+    nodes: JSON.parse(JSON.stringify(NC.nodes)),
+    edges: JSON.parse(JSON.stringify(NC.edges)),
+    sel: NC.sel,
+    selIds: (NC.selIds || []).slice()
+  };
+}
+/* 只比较影响流水线结果的部分：节点类型 / 参数与连线 */
+function ncStateSig(s) {
+  return JSON.stringify([s.nodes.map(function (n) { return [n.id, n.type, n.f]; }), s.edges]);
+}
+function ncRestoreState(s) {
+  if (!s) return;
+  var before = ncStateSig(ncSnapState());
+  NC.nodes = JSON.parse(JSON.stringify(s.nodes));
+  NC.edges = JSON.parse(JSON.stringify(s.edges));
+  ncSetSel((s.selIds || []).slice(), s.sel);
+  ncRender();
+  if (ncStateSig(ncSnapState()) !== before) ncRun();
+}
+function ncPushState(s) {
+  if (!s) return;
+  if (!NC.undo) NC.undo = [];
+  NC.undo.push(s);
+  if (NC.undo.length > NC_UNDO_MAX) NC.undo.shift();
+  NC.redo = [];
+}
+function ncPushUndo() { ncPushState(ncSnapState()); }
+function ncUndo() {
+  if (!NC.undo || !NC.undo.length) { toast('没有可撤销的节点操作'); return; }
+  if (!NC.redo) NC.redo = [];
+  NC.redo.push(ncSnapState());
+  ncRestoreState(NC.undo.pop());
+  toast('已撤销一步节点操作（还可撤销 ' + NC.undo.length + ' 步）');
+}
+function ncRedo() {
+  if (!NC.redo || !NC.redo.length) { toast('没有可重做的节点操作'); return; }
+  if (!NC.undo) NC.undo = [];
+  NC.undo.push(ncSnapState());
+  ncRestoreState(NC.redo.pop());
+  toast('已重做一步节点操作（还可重做 ' + NC.redo.length + ' 步）');
+}
+/* ---- 拖动（多选整体位移）与框选 ---- */
+function ncMoveDrag(e) {
+  var d = NC.drag;
+  if (!d) return;
+  var dx = (e.clientX - d.sx) / NC.view.k, dy = (e.clientY - d.sy) / NC.view.k;
+  if (Math.abs(e.clientX - d.sx) > 3 || Math.abs(e.clientY - d.sy) > 3) d.moved = true;
+  d.ids.forEach(function (id) {
+    var nd = ncById(id);
+    if (!nd) return;
+    var b = d.base[id] || { x: nd.x, y: nd.y };
+    nd.x = Math.round(b.x + dx); nd.y = Math.round(b.y + dy);
+    var elx = world_node(id);
+    if (elx) { elx.style.left = nd.x + 'px'; elx.style.top = nd.y + 'px'; }
+  });
+  ncRenderLinks();
+}
+function ncEndDrag() {
+  var d = NC.drag;
+  if (!d) return;
+  NC.drag = null;
+  if (d.moved) {
+    if (NC.snap) d.ids.forEach(function (id) { var n = ncById(id); if (n) { n.x = ncSnapNum(n.x); n.y = ncSnapNum(n.y); } });
+    ncPushState(d.snap);                 /* 用拖动前的快照入撤销栈 */
+  }
+  ncRender();
+}
+function ncShowMarquee() {
+  var m = NC.marquee, box = ncNodeEl('ncMarq');
+  if (!m || !box) return;
+  box.style.display = 'block';
+  box.style.left = Math.min(m.x1, m.x2) + 'px';
+  box.style.top = Math.min(m.y1, m.y2) + 'px';
+  box.style.width = Math.abs(m.x2 - m.x1) + 'px';
+  box.style.height = Math.abs(m.y2 - m.y1) + 'px';
+}
+function ncHideMarquee() {
+  var box = ncNodeEl('ncMarq');
+  if (box) box.style.display = 'none';
+}
+function ncMoveMarquee(e) {
+  if (!NC.marquee) return;
+  var w = ncClientToWorld(e.clientX, e.clientY);
+  NC.marquee.x2 = w.x; NC.marquee.y2 = w.y;
+  ncShowMarquee();
+}
+function ncEndMarquee() {
+  var m = NC.marquee;
+  NC.marquee = null; ncHideMarquee();
+  if (!m) return;
+  var l = Math.min(m.x1, m.x2), r = Math.max(m.x1, m.x2);
+  var t = Math.min(m.y1, m.y2), bm = Math.max(m.y1, m.y2);
+  if (r - l < 4 && bm - t < 4) { ncSyncSelUI(); return; }   /* 只是点一下，不动选中 */
+  var hit = NC.nodes.filter(function (n) {
+    var e = world_node(n.id);
+    var w = e ? e.offsetWidth : ncNodeWidth(n), h = e ? e.offsetHeight : 120;
+    return n.x < r && n.x + w > l && n.y < bm && n.y + h > t;
+  }).map(function (n) { return n.id; });
+  ncSetSel(hit, hit[hit.length - 1] || null);
+  toast(hit.length ? '已框选 ' + hit.length + ' 个节点' : '框选范围内没有节点');
+}
+
 /* 视图重置：缩放回 100% 并回到原点 */
 function ncResetView() {
   NC.view.k = 1; NC.view.x = 40; NC.view.y = 40;
@@ -2178,7 +2503,8 @@ function ncShowMenu(x, y, items) {
   items.forEach(function (it, i) {
     if (it.sep) { html += '<div class="nc-msep"></div>'; return; }
     html += '<div class="nc-mi' + (it.danger ? ' danger' : '') + '" data-mi="' + i + '">' +
-      (it.ico ? ico(it.ico, 14) : '') + '<span>' + esc(it.t) + '</span></div>';
+      (it.ico ? ico(it.ico, 14) : '') + '<span>' + esc(it.t) + '</span>' +
+      (it.key ? '<em class="nc-mk" style="margin-left:auto;padding-left:14px;color:#8b93a0;font-style:normal;font-size:11px">' + esc(it.key) + '</em>' : '') + '</div>';
   });
   m.innerHTML = html;
   document.body.appendChild(m);
@@ -2324,6 +2650,8 @@ function ncLoadFlow(flow) {
   if (src && typeof src.split === 'number') NC.split = ncClamp(src.split, 0.2, 0.88);
   NC.name = String(flow.name || '节点工作流');
   NC.flowId = flow.id || null;
+  ncSetSel([], null);
+  NC.undo = []; NC.redo = []; NC.clip = null; NC.clipAt = 0;   /* 载入流程后重开撤销栈 */
   var nmIn = ncNodeEl('ncName');
   if (nmIn) nmIn.value = NC.name;
 }
@@ -2333,7 +2661,9 @@ function ncDefaults(type) {
   return f;
 }
 function ncClearAll() {
-  NC.nodes = []; NC.edges = []; NC.sel = null; NC.flowId = null; NC.out = null;
+  if (NC.nodes.length || NC.edges.length) ncPushUndo();
+  NC.nodes = []; NC.edges = []; NC.flowId = null; NC.out = null;
+  ncSetSel([], null);
   ncRender(); ncRenderPreview();
 }
 
@@ -2347,7 +2677,7 @@ function ncBuild() {
         '<span class="nc-logo" id="ncLogo"></span>' +
         '<span class="nc-title">节点工作区</span>' +
         '<input class="inp" id="ncName" style="max-width:180px" value="' + ncAttr(NC.name) + '" title="节点工作流名称">' +
-        '<span class="nc-htip">无限画布 · 覆盖 Excel 全部操作的节点库 · 拖动圆点连线 · 上面为预览窗口（默认 60%，可拖动分隔条调整） · 右下角可一键整理布局</span>' +
+        '<span class="nc-htip">无限画布 · 覆盖 Excel 全部操作的节点库 · 拖动圆点连线 · 上面为预览窗口（默认 60%，可拖动分隔条调整） · 右下角可一键整理布局；Ctrl/⌘ 点选或 Shift 拖框可多选后批量对齐，Ctrl+Z 撤销</span>' +
         '<span class="nc-sp"></span>' +
         '<button class="btn pri" id="ncRun">运行</button>' +
         '<button class="btn" id="ncSave">保存到流程库</button>' +
@@ -2369,7 +2699,7 @@ function ncBuild() {
         '<div class="nc-canvas-wrap">' +
           '<div class="nc-canvas" id="ncCanvas">' +
             '<div class="nc-grid" id="ncGrid"></div>' +
-            '<div class="nc-world" id="ncWorld"><svg class="nc-svg" id="ncSvg"></svg><div id="ncNodes"></div></div>' +
+            '<div class="nc-world" id="ncWorld"><svg class="nc-svg" id="ncSvg"></svg><div id="ncNodes"></div><div class="nc-marq" id="ncMarq" style="display:none;position:absolute;left:0;top:0;border:1px dashed var(--brand);background:rgba(12,167,109,.10);border-radius:3px;pointer-events:none"></div></div>' +
           '</div>' +
           '<div class="nc-palette" id="ncPalette"></div>' +
           '<div class="nc-zoom">' +
@@ -2382,6 +2712,7 @@ function ncBuild() {
             '<button id="ncLayoutBtn" title="一键整理布局：按连线分层自动排列并适应窗口"></button>' +
             '<button id="ncSnapGridBtn" title="把所有节点对齐到 24px 网格"></button>' +
             '<button id="ncSnapBtn" title="网格吸附：已开启"></button>' +
+            '<button id="ncAlignBtn" title="对齐与分布：先选中两个及以上节点"></button>' +
           '</div>' +
           '<div class="nc-tip" id="ncTip" style="display:none"></div>' +
         '</div>' +
@@ -2398,11 +2729,16 @@ function ncBuild() {
   ncNodeEl('ncLayoutBtn').innerHTML = ico('arrange', 14);
   ncNodeEl('ncSnapGridBtn').innerHTML = ico('grid', 14);
   ncNodeEl('ncSnapBtn').innerHTML = ico('magnet', 14);
+  ncNodeEl('ncAlignBtn').innerHTML = ico('alignL', 14);
   ncUpdateSnapBtn();
   ncNodeEl('ncResetView').onclick = ncResetView;
   ncNodeEl('ncLayoutBtn').onclick = function () { ncAutoLayout(); };
   ncNodeEl('ncSnapGridBtn').onclick = function () { ncSnapAllToGrid(); };
   ncNodeEl('ncSnapBtn').onclick = ncToggleSnap;
+  ncNodeEl('ncAlignBtn').onclick = function () {
+    var b = ncNodeEl('ncAlignBtn'), r = b.getBoundingClientRect();
+    ncShowAlignMenu(r.left, r.top);
+  };
   ncNodeEl('ncRun').onclick = ncRun;
   ncNodeEl('ncSave').onclick = ncSaveToLibrary;
   ncNodeEl('ncExport').onclick = ncExportFlow;
@@ -2422,6 +2758,7 @@ function ncBuild() {
   if (svg) svg.addEventListener('dblclick', function (e) {
     var h = e.target.closest ? e.target.closest('[data-e]') : null;
     if (!h) return;
+    ncPushUndo();
     ncDelEdge(h.getAttribute('data-e'));
     ncRender(); ncRun();
     toast('已删除该连线');
@@ -2430,18 +2767,62 @@ function ncBuild() {
   ncWireSplit();
   ncRenderPalette();
   /* 连线拖拽由 document 统一接管，鼠标移出画布也能正常松开 */
-  document.addEventListener('mousemove', function (e) { if (NC.linkDrag) ncMoveLinkDrag(e); });
-  document.addEventListener('mouseup', function (e) { if (NC.linkDrag) ncEndLinkDrag(e); });
-  document.addEventListener('keydown', function (e) {
-    if (!NC.mask || NC.mask.style.display === 'none') return;
-    if (e.key === 'Escape') { if (NC.linkDrag) ncEndLinkDrag(null); ncHideMenu(); return; }
-    var tag = (e.target && e.target.tagName || '').toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
-    if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'L' || e.key === 'l')) { e.preventDefault(); ncAutoLayout(); }
-    else if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'G' || e.key === 'g')) { e.preventDefault(); ncSnapAllToGrid(); }
-    else if ((e.ctrlKey || e.metaKey) && e.key === '0') { e.preventDefault(); ncResetView(); }
+  document.addEventListener('mousemove', function (e) {
+    if (NC.linkDrag) ncMoveLinkDrag(e);
+    else if (NC.drag) ncMoveDrag(e);
+    else if (NC.marquee) ncMoveMarquee(e);
   });
+  document.addEventListener('mouseup', function (e) {
+    if (NC.linkDrag) ncEndLinkDrag(e);
+    if (NC.drag) ncEndDrag();
+    if (NC.marquee) ncEndMarquee();
+  });
+  /* 节点画布快捷键必须在 window 捕获阶段接管：
+     js/history.js 的表格快捷键也监听 document 且使用 capture=true；若本监听器晚于它执行，
+     打开节点工作区时 Ctrl+Z / Ctrl+C / Delete 会同时改表格，形成跨模块副作用。
+     工作区关闭时直接放行，表格快捷键仍按原逻辑工作。 */
+  window.addEventListener('keydown', ncOnKeyDown, true);
   window.addEventListener('resize', ncOnResize);
+}
+/* 节点工作区键盘入口；工作区关闭时不拦截，打开时独占下列快捷键。 */
+function ncOnKeyDown(e) {
+  if (!NC.mask || NC.mask.style.display === 'none') return;
+  var tag = (e.target && e.target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+  var mod = e.ctrlKey || e.metaKey;
+  var handled = false;
+  if (e.key === 'Escape') {
+    if (NC.linkDrag) ncEndLinkDrag(null);
+    ncHideMenu();
+    ncSetSel([], null);              /* Esc 取消当前多选 */
+    handled = true;
+  } else if (mod && e.shiftKey && (e.key === 'L' || e.key === 'l')) {
+    ncAutoLayout(); handled = true;
+  } else if (mod && e.shiftKey && (e.key === 'G' || e.key === 'g')) {
+    ncSnapAllToGrid(); handled = true;
+  } else if (mod && !e.shiftKey && e.key === '0') {
+    ncResetView(); handled = true;
+  } else if (mod && e.shiftKey && (e.key === 'Z' || e.key === 'z')) {
+    ncRedo(); handled = true;
+  } else if (mod && (e.key === 'z' || e.key === 'Z')) {
+    ncUndo(); handled = true;
+  } else if (mod && (e.key === 'y' || e.key === 'Y')) {
+    ncRedo(); handled = true;
+  } else if (mod && (e.key === 'a' || e.key === 'A')) {
+    ncSelectAll(); handled = true;
+  } else if (mod && (e.key === 'c' || e.key === 'C')) {
+    ncCopySel(); handled = true;
+  } else if (mod && (e.key === 'v' || e.key === 'V')) {
+    ncPasteClip(); handled = true;
+  } else if (mod && (e.key === 'd' || e.key === 'D')) {
+    ncDupSel(); handled = true;
+  } else if (!mod && (e.key === 'Delete' || e.key === 'Backspace')) {
+    ncDeleteSel(); handled = true;
+  }
+  if (handled) {
+    e.preventDefault();
+    e.stopImmediatePropagation();     /* 不再传到表格的 document 捕获监听器 */
+  }
 }
 function openNodeWorkspace(flow) {
   if (!NC.mask) ncBuild();
@@ -2463,7 +2844,8 @@ function ncSeedDefault() {
   if (b) { b.f.name = '毛利'; b.f.expr = 'B-C'; }
   if (a && b) ncAddEdge(a.id, b.id);
   if (b && c) ncAddEdge(b.id, c.id);
-  NC.sel = null;
+  ncSetSel([], null);
+  NC.undo = []; NC.redo = [];   /* 默认工作流铺开不算用户操作，不入撤销栈 */
 }
 function closeNodeWorkspace() {
   if (NC.mask) NC.mask.style.display = 'none';

@@ -491,12 +491,30 @@ function openDataBoostDlg() {
       } else if (typeof importWorkbookTextStream === 'function') {
         const isJson = /\.json$/i.test(f.name || '') || /^\s*\{\s*"sheets"/.test(localStream ? firstText : (text.chunks[0] || ''));
         if (isJson) {
+          /* S6.8：JSON 按行块惰性交付——解析器不再整表累积 cells，
+             每收满一块（1000 行）就立即写入工作表并释放，峰值内存降一个量级。 */
+          const imported = Object.create(null);
           importWorkbookTextStream(text, 'json', {
+            blockRows: 1000,
+            onSheetBlock: function (blk) {
+              let sheet = imported[blk.index];
+              if (!sheet) {
+                sheet = mkSheet(blk.name || '导入表');
+                imported[blk.index] = sheet;
+                sheets.push(sheet);
+              }
+              const cs = blk.cells;
+              for (let i = 0; i < cs.length; i++) sheet.cells[cs[i].r + '_' + cs[i].c] = cs[i].cell;
+            },
             onSheet: function (sh) {
-              const sheet = mkSheet(sh.name || '导入表');
+              let sheet = imported[sh.index];
+              if (!sheet) {
+                sheet = mkSheet(sh.name || '导入表');
+                imported[sh.index] = sheet;
+                sheets.push(sheet);
+              } else if (sh.name) sheet.name = sh.name;   /* name 可能排在 cells 之后 */
               Object.assign(sheet, sh.meta || {});
               (sh.cells || []).forEach(function (x) { sheet.cells[x.r + '_' + x.c] = x.cell; });
-              sheets.push(sheet);
             }
           }, 65536).then(function (stat) {
             curSheet = 0; recalcAll(); renderGrid(); renderSheetTabs(); syncFxBar();

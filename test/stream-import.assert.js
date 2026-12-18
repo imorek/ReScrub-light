@@ -219,12 +219,44 @@ async function testDispatchAndCallbacks() {
   assertions++;
 }
 
+/* S6.8：JSON 按行块惰性交付 —— 分多次收到 cells，而非一次性整表。 */
+async function testJsonBlockDelivery() {
+  const rows = 500, cols = 4;
+  const cells = {};
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) cells[r + '_' + c] = { v: 'v' + r + '_' + c, f: '', s: null, cmt: '', err: null, link: '' };
+  const text = JSON.stringify({ sheets: [{ name: '块', cells }], cur: 0 });
+  const blocks = [];
+  let sheetCalls = 0;
+  const stat = await context.importWorkbookTextStream(text, 'json', {
+    blockRows: 100,
+    onSheetBlock: async blk => { await Promise.resolve(); blocks.push(blk); },
+    onSheet: async sh => { await Promise.resolve(); sheetCalls++; }
+  }, 64);
+  ok(blocks.length >= 5, 'JSON 分块交付：cells 分多次收到（而非一次性整表）', { blocks: blocks.length });
+  ok(blocks.every(b => b.cells.length <= 100 * cols), 'JSON 分块交付：每块单元格数不超过行块上限', blocks.map(b => b.cells.length).slice(0, 5));
+  ok(blocks.every(b => b.name === '块'), 'JSON 分块交付：块回调带有工作表名');
+  ok(sheetCalls === 1, 'JSON 分块交付：工作表回调仍只触发一次', { sheetCalls });
+  ok(stat.blocks === blocks.length && stat.maxBlockCells > 0, 'JSON 分块交付：统计返回块数与最大块单元格数', { blocks: stat.blocks, maxBlockCells: stat.maxBlockCells });
+  /* 合并所有块后的单元格必须与原文完全一致 */
+  const merged = {};
+  for (const b of blocks) for (const x of b.cells) merged[x.r + '_' + x.c] = x.cell;
+  ok(Object.keys(merged).length === rows * cols, 'JSON 分块交付：合并后单元格数与原文一致', { got: Object.keys(merged).length, want: rows * cols });
+  ok(JSON.stringify(merged) === JSON.stringify(cells), 'JSON 分块交付：合并后内容与原文逐字节一致');
+  /* 分块与整表模式结果一致 */
+  const whole = [];
+  await context.importWorkbookTextStream(text, 'json', { onSheet: async sh => { await Promise.resolve(); whole.push(sh); } }, 64);
+  const wholeCells = {};
+  for (const x of whole[0].cells) wholeCells[x.r + '_' + x.c] = x.cell;
+  ok(JSON.stringify(wholeCells) === JSON.stringify(merged), 'JSON 分块模式与整表模式结果一致');
+}
+
 (async () => {
   await testCsv();
   await testJson();
   await testLarge();
   await testAsyncSources();
   await testDispatchAndCallbacks();
+  await testJsonBlockDelivery();
   ok(parseLengths.every(n => n <= 128), 'VM 内没有整文件 JSON.parse');
   console.log('stream-import.assert.js: PASS (' + assertions + ' assertions, chunkSizes=' + sizes.join(',') + ')');
 })().catch(error => {

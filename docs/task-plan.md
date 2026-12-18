@@ -188,3 +188,11 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 实测 30 万公式格：事件循环由完全停滞变为正常推进，最长连续独占 1387 ms → 29 ms，总耗时 +7%，计算结果逐值一致。
 - 新增 test/recalc-async.assert.js（12 条），已并入 CI 第 6 步。
 - 详见 docs/recalc-async.md。
+
+## S6.8 JSON 流式导入惰性交付（已完成）
+
+- _streamImportJson 支持 onSheetBlock/blockRows：cells 按行窗口切块交付并立即释放；不传时行为与返回结构与改造前完全一致。
+- 导入面板改用分块模式：块到达即写入工作表，表关闭时补齐 meta 与 name。
+- 实测 40 万单元格单表 JSON：导入期间峰值 heap 131.2 MB → 58.3 MB（−55.6%），耗时持平（3005 → 3022 ms）。
+- test/stream-import.assert.js 由 119 条增至 127 条（既有断言零修改）。
+- 详见 docs/json-lazy-import.md。

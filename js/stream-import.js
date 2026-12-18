@@ -195,9 +195,13 @@ async function importCsvTextStream(text, onCell, chunkSize) {
 }
 
 /* JSON SAX 状态机。根对象、sheets 数组和 cells 字典不物化；
-   一次只保留一个工作表的元数据及回调所需的 cells 数组。 */
-function _streamImportJson(onSheet) {
+   一次只保留一个工作表的元数据及回调所需的 cells 数组。
+   S6.8：传入 onSheetBlock 时启用「按行块惰性交付」——cells 不再整表累积，
+   而是每积满一个行块（blockRows 行）就交付一次并释放，峰值从「整表 cells」降到「一块 cells」。 */
+function _streamImportJson(onSheet, onSheetBlock, blockRows) {
   this.onSheet = onSheet;
+  this.onSheetBlock = typeof onSheetBlock === 'function' ? onSheetBlock : null;
+  this.blockRows = blockRows > 0 ? blockRows : 1000;
   this.pending = [];
   this.stack = [];
   this.lex = null;
@@ -206,6 +210,12 @@ function _streamImportJson(onSheet) {
   this.cells = 0;
   this.sheets = 0;
   this.cellLists = [];
+  /* 分块模式下的状态 */
+  this.blockLists = [];
+  this.blockStartRow = [];
+  this.blockIndex = [];
+  this.blocksDelivered = 0;
+  this.maxBlockCells = 0;
 }
 
 function _streamImportPathMaterialize(path) {
@@ -243,21 +253,62 @@ _streamImportJson.prototype.start = function (ch, path) {
   });
 };
 
+/* S6.8：交付当前累积的行块并释放。sheet 对象从调用栈倒数第二层取（cells 容器的父级）。 */
+_streamImportJson.prototype.flushBlock = function (index, knownSheet) {
+  var list = this.blockLists[index];
+  if (!list || !list.length) { delete this.blockLists[index]; return; }
+  delete this.blockLists[index];
+  var start = this.blockStartRow[index];
+  delete this.blockStartRow[index];
+  var sheetObj = knownSheet || null;
+  for (var i = this.stack.length - 2; sheetObj === null && i >= 0; i--) {
+    if (this.stack[i].path.length === 2 && this.stack[i].path[0] === 'sheets' &&
+        this.stack[i].path[1] === index) { sheetObj = this.stack[i].value; break; }
+  }
+  this.blocksDelivered++;
+  this.maxBlockCells = Math.max(this.maxBlockCells, list.length);
+  _streamImportCallback(this.onSheetBlock, {
+    index: index,
+    name: sheetObj && sheetObj.name != null ? sheetObj.name : '',
+    block: this.blockIndex[index] || 0,
+    rowStart: start,
+    cells: list
+  }, this.pending);
+  this.blockIndex[index] = (this.blockIndex[index] || 0) + 1;
+};
+
 _streamImportJson.prototype.value = function (value, path) {
   if (path.length === 4 && path[0] === 'sheets' && path[2] === 'cells') {
     var m = /^(\d+)_(\d+)$/.exec(path[3]);
     if (!m) this.error('cells 键必须为 r_c');
     var r = Number(m[1]), c = Number(m[2]);
     if (!Number.isSafeInteger(r) || !Number.isSafeInteger(c)) this.error('单元格坐标越界');
-    var list = this.cellLists[path[1]] || (this.cellLists[path[1]] = []);
-    list.push({ r: r, c: c, cell: value });
-    this.cells++;
+    if (this.onSheetBlock) {
+      /* 分块模式：按行窗口切块。行号回退（输入未按行排序）时退化为按数量上限切。 */
+      var list = this.blockLists[path[1]] || (this.blockLists[path[1]] = []);
+      var start = this.blockStartRow[path[1]];
+      if (start === undefined) { start = r; this.blockStartRow[path[1]] = start; }
+      if (list.length && (r < start || r >= start + this.blockRows)) this.flushBlock(path[1]);
+      if (this.blockStartRow[path[1]] === undefined) this.blockStartRow[path[1]] = r;
+      list = this.blockLists[path[1]] || (this.blockLists[path[1]] = []);
+      list.push({ r: r, c: c, cell: value });
+      this.cells++;
+    } else {
+      var list0 = this.cellLists[path[1]] || (this.cellLists[path[1]] = []);
+      list0.push({ r: r, c: c, cell: value });
+      this.cells++;
+    }
   } else if (path.length === 2 && path[0] === 'sheets' && typeof path[1] === 'number') {
     if (!value || typeof value !== 'object' || Array.isArray(value)) this.error('工作表必须是对象');
     var meta = {};
     for (var k in value) if (k !== 'name') _streamImportSet(meta, k, value[k]);
-    var cellsOut = this.cellLists[path[1]] || [];
-    delete this.cellLists[path[1]];
+    var cellsOut = [];
+    if (this.onSheetBlock) {
+      this.flushBlock(path[1], value);    /* 交付最后一块（此时 sheet 帧已出栈，直接传入） */
+    } else {
+      cellsOut = this.cellLists[path[1]] || [];
+      delete this.cellLists[path[1]];
+    }
     _streamImportCallback(this.onSheet, {
       index: path[1], name: value.name == null ? '' : value.name, meta: meta, cells: cellsOut
     }, this.pending);
@@ -411,20 +462,28 @@ _streamImportJson.prototype.finish = function () {
   if (!this.rootSeen) this.error('空输入');
 };
 
-async function importJsonTextStream(text, onSheet, chunkSize) {
+async function importJsonTextStream(text, onSheet, chunkSize, onSheetBlock, blockRows) {
   if (onSheet != null && typeof onSheet !== 'function') throw new TypeError('onSheet 必须是函数');
+  if (onSheetBlock != null && typeof onSheetBlock !== 'function') throw new TypeError('onSheetBlock 必须是函数');
   var size = _streamImportChunkSize(chunkSize);
-  var parser = new _streamImportJson(onSheet);
+  var parser = new _streamImportJson(onSheet, onSheetBlock, blockRows);
   var bytes = await _streamImportFeedMaybeAsync(text, size, function (s) { parser.push(s); });
   parser.finish();
   if (parser.pending.length) await Promise.all(parser.pending);
-  return { format: 'json', cells: parser.cells, sheets: parser.sheets, bytes: bytes };
+  var stat = { format: 'json', cells: parser.cells, sheets: parser.sheets, bytes: bytes };
+  /* 分块模式才附加块统计：未启用时返回结构与改造前完全一致 */
+  if (parser.onSheetBlock) {
+    stat.blocks = parser.blocksDelivered;
+    stat.maxBlockCells = parser.maxBlockCells;
+  }
+  return stat;
 }
 
 function importWorkbookTextStream(text, format, handlers, chunkSize) {
   handlers = handlers || {};
   var kind = String(format).toLowerCase();
   if (kind === 'csv') return importCsvTextStream(text, handlers.onCell || handlers.cell, chunkSize);
-  if (kind === 'json') return importJsonTextStream(text, handlers.onSheet || handlers.sheet, chunkSize);
+  if (kind === 'json') return importJsonTextStream(text, handlers.onSheet || handlers.sheet, chunkSize,
+    handlers.onSheetBlock || handlers.sheetBlock, handlers.blockRows);
   return Promise.reject(new TypeError("format 必须为 'csv' 或 'json'"));
 }

@@ -1080,6 +1080,11 @@ function sortNumOf(s) {
 function sortValOf(v) {
   if (v === null || v === undefined || v === '') return null;
   if (typeof v === 'number') return v === v ? v : String(v);
+  /* 互证发现：布尔此前落到文本通道（sortValOf(true) === 'true'），
+     与本项目自身的 asNum 口径（true → 1 / false → 0）矛盾——
+     公式结果里的 TRUE / FALSE 会被排到所有数字之后、且按字母序排。
+     对照树已在 S6.1 合并时补上这一缺口，这里对齐。 */
+  if (typeof v === 'boolean') return v ? 1 : 0;
   const num = sortNumOf(String(v));
   return num === null ? String(v) : num;
 }

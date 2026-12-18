@@ -123,7 +123,12 @@ else
     echo "  撤销超限短路基准已采集"
     grep -E 'resultOps|baseSize|elapsedMs|heapDeltaMB' /tmp/rs-undo-gate-old.log /tmp/rs-undo-gate-new.log | sed 's/^/    /' || true
   else
-    echo "  x 撤销超限基准执行失败"; tail -5 /tmp/rs-undo-gate-old.log /tmp/rs-undo-gate-new.log | sed 's/^/    /'; mark_fail "undo-gate-bench"
+    echo "  x 撤销超限基准执行失败";
+    # 互证发现：tail -5 同时接两个文件在部分环境下报「option used in invalid context」，
+    # 会把真正的失败原因盖掉。改为分别 tail 再合并。
+    tail -n 5 /tmp/rs-undo-gate-old.log | sed 's/^/    /'
+    tail -n 5 /tmp/rs-undo-gate-new.log | sed 's/^/    /'
+    mark_fail "undo-gate-bench"
   fi
   if [ -n "$PY" ] && $PY test/fixtures/make-io-bench.py >/dev/null 2>&1 && node --expose-gc test/fileio.bench.js new >/tmp/rs-fileio-bench.log 2>&1; then
     echo "  文件 I/O 解析基准已采集"

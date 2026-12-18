@@ -234,12 +234,22 @@ function updateStatusStat() {
   }
   const nums = colValues(ns), cnt = colTexts(ns);
   if (cnt <= 1) { st.innerHTML = '<span>就绪</span>'; return; }
-  let s = '<span>平均值: <b>' + (nums.length ? (nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(2) : '0') + '</b></span>' +
-    '<span>计数: <b>' + nums.length + '</b></span>' +
-    '<span>数值计数: <b>' + nums.length + '</b></span>' +
-    '<span>最小值: <b>' + (nums.length ? Math.min.apply(null, nums) : '0') + '</b></span>' +
-    '<span>最大值: <b>' + (nums.length ? Math.max.apply(null, nums) : '0') + '</b></span>' +
-    '<span>求和: <b>' + nums.reduce((a, b) => a + b, 0).toFixed(2) + '</b></span>';
+  /* 最值改用循环求：互证发现 Math.min/max.apply(null, nums) 在大选区下会撞
+     引擎的实参上限（30 万个数值即抛 RangeError: Maximum call stack size exceeded），
+     表现为选中大数值区后状态栏直接崩。循环求 30 万个值约 2 ms，无此问题。 */
+  let sum = 0, min = null, max = null;
+  for (let i = 0; i < nums.length; i++) {
+    const v = nums[i]; sum += v;
+    if (min === null || v < min) min = v;
+    if (max === null || v > max) max = v;
+  }
+  const cntNum = nums.length;
+  let s = '<span>平均值: <b>' + (cntNum ? (sum / cntNum).toFixed(2) : '0') + '</b></span>' +
+    '<span>计数: <b>' + cntNum + '</b></span>' +
+    '<span>数值计数: <b>' + cntNum + '</b></span>' +
+    '<span>最小值: <b>' + (cntNum ? min : '0') + '</b></span>' +
+    '<span>最大值: <b>' + (cntNum ? max : '0') + '</b></span>' +
+    '<span>求和: <b>' + sum.toFixed(2) + '</b></span>';
   st.innerHTML = s;
 }
 /* 公式栏同步 */

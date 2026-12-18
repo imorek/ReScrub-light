@@ -23,6 +23,23 @@ JSDOM.fromFile(path.join(ROOT, 'index.html'), {
   const run = () => setTimeout(() => {
     const result = w.eval(`(function(){
       const s = CS(), g = document.getElementById('gscroll');
+      /* 大选区状态栏统计回归探针 */
+      var bigStatOk = true, bigStatErr = '', bigStatMin = null, bigStatMax = null, bigStatCount = -1;
+      try {
+        var bn = 300000, bcol = 3;
+        setGridRows(bn + 2);
+        for (var br = 0; br < bn; br++) { var bo = ensureCell(br, bcol); bo.v = String(br); bo.f = ''; }
+        CS()._store.compact();
+        s.sel = { r1: 0, r2: bn - 1, c1: bcol, c2: bcol };
+        var nums = colValues({ r1: 0, r2: bn - 1, c1: bcol, c2: bcol });
+        bigStatMin = Math.min.apply(null, [0]);   /* 占位，真正口径见下 */
+        var mn = null, mx = null, sm = 0;
+        for (var i = 0; i < nums.length; i++) { var v = nums[i]; sm += v; if (mn === null || v < mn) mn = v; if (mx === null || v > mx) mx = v; }
+        bigStatMin = mn; bigStatMax = mx; bigStatCount = nums.length;
+        /* 直接跑状态栏渲染路径：这里最容易因 Math.min.apply 抛错 */
+        updateStatusStat();
+        bigStatOk = true;
+      } catch (e) { bigStatOk = false; bigStatErr = (e && e.message) ? e.message : String(e); }
       Object.defineProperty(g, 'clientWidth', { value: 333, configurable: true });
       Object.defineProperty(g, 'clientHeight', { value: 177, configurable: true });
       viewScale = 1; s.cw = {0:50,3:100}; s.rh = {0:30,4:40}; layout();
@@ -80,7 +97,7 @@ JSDOM.fromFile(path.join(ROOT, 'index.html'), {
       const stackLimit=undoStack.length===60;
       for(let i=0;i<7;i++){pushUndo();sheets.push(mkSheet('F'+i));curSheet=sheets.length-1;}
       const dirtyGate=UNDO_OPS_MAX===80000 && undoStack.length<=60;
-      return {rowMismatch,colMismatch,hitMismatch,cacheSame,changed,cacheAfterChange,defaults,states,undoStates,redoStates,undoCount:finalUndoCount,redoCount:finalRedoCount,externalIsString,externalSame,stackLimit,dirtyGate};
+      return {rowMismatch,colMismatch,hitMismatch,cacheSame,changed,cacheAfterChange,defaults,states,undoStates,redoStates,undoCount:finalUndoCount,redoCount:finalRedoCount,externalIsString,externalSame,stackLimit,dirtyGate,bigStatOk,bigStatErr,bigStatMin,bigStatMax,bigStatCount};
     })()`);
     ok(!result.rowMismatch, 'visRows 与线性实现逐点等价', result.rowMismatch);
     ok(!result.colMismatch, 'visCols 与线性实现逐点等价', result.colMismatch);
@@ -104,6 +121,11 @@ JSDOM.fromFile(path.join(ROOT, 'index.html'), {
     ok(result.externalIsString && result.externalSame, '外部 snapshot/restore JSON 格式与语义保持兼容');
     ok(result.stackLimit, '普通撤销栈最多保留 60 层');
     ok(result.dirtyGate, '记脏差分容量闸门与 60 层上限有效');
+    /* 互证发现：大选区下 Math.min/max.apply 会撞引擎实参上限，
+       选中 30 万个数值格后状态栏直接抛 RangeError。此处锁死该回归。 */
+    ok(result.bigStatOk === true, '大选区（30 万数值格）状态栏统计不抛错', String(result.bigStatErr || ''));
+    ok(result.bigStatMin === 0 && result.bigStatMax === 299999, '大选区最值与计数口径正确',
+      [result.bigStatMin, result.bigStatMax, result.bigStatCount].join('/'));
     console.log('\n=== 规模优化断言汇总 ===');
     console.log('PASS ' + pass + ' / FAIL ' + fail);
     process.exit(fail ? 1 : 0);

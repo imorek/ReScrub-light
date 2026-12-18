@@ -47,6 +47,11 @@ function snapshotAsync(opts) {
 function snapshotCompact() {
   return snapshotCompactJSON(sheets, curSheet);
 }
+/* S6.12 异步版紧凑快照：输出与 snapshotCompact() 逐字节一致，但分片让出主线程。
+   opts: {sliceMs, yieldTo, signal}，详见 snapshot-v2.js 的 sheetCompactJsonIntoAsync。 */
+function snapshotCompactAsync(opts) {
+  return snapshotCompactJSONAsync(sheets, curSheet, opts);
+}
 /* 整簿字符串恢复（外部低频调用）。接受 v1（默认）与 v2（紧凑）两种格式：
    · v2 由 {v:2,…} 标识，cells 为「每列值数组 + 稀疏字段覆盖层」；
    · v1 保持原路径不变，老快照照常可恢复。

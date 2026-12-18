@@ -216,3 +216,12 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 新增 test/async-ui-wiring.assert.js（21 条），已并入 CI 第 6 步。
 - 未接入：保存路径（紧凑快照 v2 是列式的，需另做按列块产出）、填充/流程包/记录器（需先定义瞬时状态口径）。
 - 详见 docs/async-ui-wiring.md。
+
+## S6.12 保存路径异步化（已完成）
+
+- 新增 snapshotCompactAsync()/snapshotCompactJSONAsync()/sheetCompactJsonIntoAsync()：紧凑快照 v2 的值数组与稀疏层都按行块切分，输出与同步版逐字节一致。
+- 性能陷阱：逐元素 JSON.stringify 比整数组慢一个量级（+155%）；改为按 1 万行批量 stringify 后降到 +63%。
+- 实测 30 万行 × 4 列：最长主线程独占 568 ms（0 次心跳）→ 24 ms；输出 13,964,124 B 逐字节一致。
+- saveWorkbookIDB() 接入异步快照，并在保存期间置忙碌闸门（否则用户编辑会与快照不一致），闸门在成功/失败都恢复。
+- test/snapshot-v2.assert.js 由 12 条增至 17 条。
+- 详见 docs/save-async.md。

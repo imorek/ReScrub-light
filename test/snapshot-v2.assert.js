@@ -100,7 +100,48 @@ const compact = run('snapshotCompact()');
   ok(msg !== '', '未知快照版本被明确拒绝而不是静默接受', msg);
 }
 
-console.log('\n=== 紧凑快照 v2 断言汇总 ===');
-console.log('PASS ' + pass + ' / FAIL ' + fail);
-if (fail) console.log('失败项：\n  - ' + bad.join('\n  - '));
-process.exit(fail ? 1 : 0);
+/* S6.12：异步紧凑快照 —— 输出与同步版逐字节一致，且分片让出主线程。 */
+async function testCompactAsync() {
+  const sync = run('snapshotCompact()');
+  const asyncOut = await c.snapshotCompactAsync({});
+  ok(sync === asyncOut, '异步紧凑快照与同步版逐字节一致');
+  run('sheets=[mkSheet("D")];curSheet=0;setGridRows(120);');
+  for (let r = 0; r < 120; r++) for (let cc = 0; cc < 3; cc++) {
+    const o = c.ensureCell(r, cc); o.v = cc === 0 ? String(r) : 't' + r + '_' + cc; o.f = '';
+  }
+  c.ensureCell(3, 1).f = '=A4*2'; c.ensureCell(3, 1).v = 0;
+  c.ensureCell(5, 2).s = c.internStyle({ bg: '#ff0' });
+  c.ensureCell(7, 0).cmt = '批注';
+  c.ensureCell(9, 1).v = '';
+  c.CS()._store.compact();
+  const sync2 = run('snapshotCompact()');
+  const async2 = await c.snapshotCompactAsync({});
+  ok(sync2 === async2, '含公式/样式/批注/空值格时异步紧凑快照仍逐字节一致');
+  const before = c.CS()._store.jsonCells();
+  c.restore(async2);
+  ok(before === c.CS()._store.jsonCells(), '异步紧凑快照可正常恢复且内容一致');
+  /* 数据量大到足以触发让出，才能验证「不独占主线程」 */
+  run('sheets=[mkSheet("Big")];curSheet=0;setGridRows(60000);');
+  for (let r = 0; r < 60000; r++) for (let cc = 0; cc < 3; cc++) {
+    const o = c.ensureCell(r, cc); o.v = cc === 0 ? String(r) : 't' + r + '_' + cc; o.f = '';
+  }
+  c.CS()._store.compact();
+  let ticked = false;
+  const timer = setTimeout(() => { ticked = true; }, 0);
+  await c.snapshotCompactAsync({});
+  clearTimeout(timer);
+  ok(ticked === true, '异步紧凑快照期间事件循环得到执行');
+  const signal = { aborted: true };   /* 已取消的信号应立即拒绝 */
+  let rejected = null;
+  try { await c.snapshotCompactAsync({ signal: signal, sliceMs: 0.001 }); } catch (e) { rejected = e; }
+  ok(rejected !== null && /取消/.test(rejected.message), '异步紧凑快照的取消给出明确取消消息', rejected && rejected.message);
+}
+testCompactAsync().then(function () {
+  console.log('\n=== 紧凑快照 v2 断言汇总 ===');
+  console.log('PASS ' + pass + ' / FAIL ' + fail);
+  if (fail) console.log('失败项：\n  - ' + bad.join('\n  - '));
+  process.exit(fail ? 1 : 0);
+}, function (e) {
+  console.error(e && e.stack ? e.stack : e);
+  process.exit(1);
+});

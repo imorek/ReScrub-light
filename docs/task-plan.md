@@ -366,3 +366,10 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 新增 test/recalc-differential.assert.js（6 条）：随机工作簿（两张表 × 40 行 × 5 列、8 类公式）上，异步与同步的**值与错误码逐格一致**；另覆盖增量重算、多表与循环引用回退。
 - 加了「对拍非空转 / 增量确实改变」两个自检，防止「两边都没算」也通过。
 - 详见 docs/recalc-differential.md。
+
+## S6.29 快照路径随机对拍 + 重算对拍多批次（已完成）
+
+- 新增 test/async-snapshot-differential.assert.js（9 条）：v1/v2 各 5 批随机工作簿，同步与异步快照逐字节一致，且 restore 后每格内容（含样式/批注/链接/存在性）与原始一致；另加 5 条自检。
+- test/recalc-differential.assert.js 改为多批次（5 批），断言 6 → 7 条。
+- 过程中一次**假警报**：v2 往返失败曾疑似数据丢失 bug，实为测试脚本中途重建了工作簿、拿上一批快照恢复新一批数据。教训：往返/差分测试的基线必须与被测对象同一批。
+- 详见 docs/async-snapshot-differential.md。

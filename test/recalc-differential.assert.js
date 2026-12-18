@@ -86,6 +86,23 @@ function capture() {
 }
 
 (async () => {
+  /* 多批次：固定种子可复现，但只覆盖一批随机组合；跑多批覆盖更多。 */
+  const BATCHES = Number(process.env.RS_DIFF_BATCHES || 5);
+  let sameFull = 0;
+  for (let bi = 0; bi < BATCHES; bi++) {
+    const sd = 20261218 + bi * 7919;
+    seed = sd; build();
+    run('curSheet=0;');
+    ctx.recalcAll();
+    const s1 = capture();
+    seed = sd; build();
+    run('curSheet=0;');
+    await ctx.recalcAllAsync({});
+    const a1 = capture();
+    if (s1 === a1) sameFull++;
+  }
+  ok(sameFull === BATCHES, '随机工作簿：' + BATCHES + ' 批的全量重算，异步与同步逐格一致', { same: sameFull, batches: BATCHES });
+
   /* ---- 1. 全量重算：同步 vs 异步，逐格一致 ---- */
   {
     seed = 20261218;

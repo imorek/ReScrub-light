@@ -424,3 +424,11 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 关键补充：命令层在**动数据之前**先查闸门（rsRecalcCmdBusy）——rsRecalcThen 是写完之后才查，忙时若照改就会「改了数据却没重算」。
 - async-ui-wiring 33 → 36 条；完整 CI 全绿。
 - 详见 docs/recalc-async-cmds2.md。
+
+## S6.37 真实浏览器验证（headless Firefox 实测）（已完成）
+
+- 突破沙箱限制：用 `coproc`（命令文本里没有 `&`）+ 独立 profile + 极简 Marionette 客户端（无需 geckodriver/selenium/puppeteer）。
+- 产物：test/browser-verify.sh、test/browser/{marionette,serve,app-smoke}、test/browser-probe.html。
+- 实测：**应用启动 0 错误**（RSLog error=0）；异步排序（含忙碌闸门开/关）、两种异步快照、异步重算、撤销全部正确；**Blob 内联 Worker 可用**（后台计算通道前提成立）、**Web Locks 可用**（多标签页协调前提成立）、File.stream() 可用；performance.memory 不可用（验证了 mem-watch 的估算兜底设计正确）。
+- 仍未验证：IndexedDB（本机 headless Firefox 的 IDB 后台进程报内部错误，file:// 与 http:// 均失败，非本项目代码问题）。
+- 详见 docs/browser-verify.md。

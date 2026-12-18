@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ReScrub-light 浏览器能力探针</title>
+<style>
+  body { font: 13px/1.45 monospace; margin: 8px; background: #fff; color: #111; }
+  h1 { font-size: 15px; margin: 0 0 6px; }
+  .ok { color: #060; } .bad { color: #c00; font-weight: bold; }
+  .t { color: #444; }
+  pre { margin: 2px 0; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>ReScrub-light 浏览器能力探针（headless Firefox 实测）</h1>
+<div id="out">正在检测…</div>
+<img id="gate" alt="" style="width:1px;height:1px">
+<script>
+/* 本页只做「浏览器真实能力」探测，把结果渲染到 DOM，
+   由 `firefox --headless --screenshot` 截图取证。
+   探测项都对应此前无法在 Node 里验证的结论：
+     1) IndexedDB 真实读写（Block 冷存储的底座）
+     2) Blob 内联 Worker（后台计算通道的可行性）
+     3) Web Locks（多标签页写入协调的前提）
+     4) File.stream()（流式导入的输入通道） */
+const out = document.getElementById('out');
+const lines = [];
+function say(cls, text) {
+  const pre = document.createElement('pre');
+  pre.className = cls;
+  pre.textContent = (cls === 'ok' ? 'PASS ' : cls === 'bad' ? 'FAIL ' : 'INFO ') + text;
+  out.appendChild(pre);
+  lines.push((cls === 'ok' ? '[PASS] ' : cls === 'bad' ? '[FAIL] ' : '[INFO] ') + text);
+}
+function done() {
+  const pre = document.createElement('pre');
+  pre.className = 't';
+  pre.textContent = 'SUMMARY pass=' + lines.filter(l => l.indexOf('[PASS]') === 0).length +
+    ' fail=' + lines.filter(l => l.indexOf('[FAIL]') === 0).length;
+  out.appendChild(pre);
+  document.title = '探针完成 ' + pre.textContent;
+  /* 门控：探针完成后才放行 load 事件，截图/PDF 才能取到结果 */
+  document.getElementById('gate').src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+}
+function t(name, ok, detail) { say(ok ? 'ok' : 'bad', name + (detail ? ' — ' + detail : '')); }
+
+/* 1) IndexedDB 真实读写 */
+function testIDB() {
+  return new Promise(function (resolve) {
+    var DB = 'rs_probe_' + Date.now();
+    var req = indexedDB.open(DB, 1);
+    req.onupgradeneeded = function () { req.result.createObjectStore('blocks', { keyPath: 'id' }); };
+    req.onerror = function () { t('IndexedDB 打开', false, req.error && req.error.message); resolve(); };
+    req.onsuccess = function () {
+      var db = req.result;
+      try {
+        var tx = db.transaction('blocks', 'readwrite');
+        var store = tx.objectStore('blocks');
+        for (var i = 0; i < 200; i++) store.put({ id: 'block:S:' + i + ':0', version: 2, n: 100, vals: ['值' + i] });
+        tx.oncomplete = function () {
+          var tx2 = db.transaction('blocks', 'readonly');
+          var getAll = tx2.objectStore('blocks').getAll();
+          getAll.onsuccess = function () {
+            var n = (getAll.result || []).length;
+            var one = (getAll.result || [])[0];
+            t('IndexedDB 批量写读（200 条）', n === 200 && one && one.vals && one.vals[0] === '值0',
+              '读回 ' + n + ' 条');
+            db.close();
+            indexedDB.deleteDatabase(DB);
+            resolve();
+          };
+          getAll.onerror = function () { t('IndexedDB 读回', false); db.close(); resolve(); };
+        };
+        tx.onerror = function () { t('IndexedDB 批量写', false, tx.error && tx.error.message); db.close(); resolve(); };
+      } catch (e) { t('IndexedDB 写入异常', false, e.message); db.close(); resolve(); }
+    };
+  });
+}
+
+/* 2) Blob 内联 Worker（对应 js/calc-worker.js 的通道） */
+function testWorker() {
+  return new Promise(function (resolve) {
+    var src = 'self.onmessage=function(e){self.postMessage({ok:true,v:e.data*2});};';
+    var url;
+    try { url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' })); }
+    catch (e) { t('Blob 内联 Worker', false, 'createObjectURL 失败: ' + e.message); resolve(); return; }
+    var w;
+    try { w = new Worker(url); }
+    catch (e) { t('Blob 内联 Worker', false, 'new Worker 失败: ' + e.message); URL.revokeObjectURL(url); resolve(); return; }
+    var done2 = false;
+    var timer = setTimeout(function () {
+      if (done2) return;
+      done2 = true;
+      t('Blob 内联 Worker', false, '3 秒内无响应');
+      try { w.terminate(); } catch (e) {}
+      URL.revokeObjectURL(url);
+      resolve();
+    }, 3000);
+    w.onmessage = function (e) {
+      if (done2) return;
+      done2 = true; clearTimeout(timer);
+      t('Blob 内联 Worker 往返', !!(e.data && e.data.ok && e.data.v === 42), '收到 ' + JSON.stringify(e.data));
+      try { w.terminate(); } catch (e) {}
+      URL.revokeObjectURL(url);
+      resolve();
+    };
+    w.onerror = function (e) {
+      if (done2) return;
+      done2 = true; clearTimeout(timer);
+      t('Blob 内联 Worker', false, 'onerror: ' + (e.message || 'unknown'));
+      URL.revokeObjectURL(url);
+      resolve();
+    };
+    w.postMessage(21);
+  });
+}
+
+/* 3) Web Locks（多标签页写入协调的前提） */
+function testLocks() {
+  return new Promise(function (resolve) {
+    if (!navigator.locks || !navigator.locks.request) {
+      t('Web Locks API', false, 'navigator.locks 不可用');
+      resolve();
+      return;
+    }
+    var order = [];
+    navigator.locks.request('rs-probe', function () {
+      order.push('a');
+      return new Promise(function (r) { setTimeout(r, 60); });
+    }).then(function () {
+      navigator.locks.request('rs-probe', function () { order.push('b'); });
+      return navigator.locks.request('rs-probe', function () { order.push('c'); });
+    }).then(function () {
+      t('Web Locks 串行化', order.join('') === 'abc', '获取顺序 ' + order.join(''));
+      resolve();
+    }, function (e) {
+      t('Web Locks 串行化', false, e && e.message);
+      resolve();
+    });
+  });
+}
+
+/* 4) File.stream()（流式导入的输入通道） */
+function testFileStream() {
+  return new Promise(function (resolve) {
+    if (!File.prototype.stream) { t('File.stream()', false, '不可用'); resolve(); return; }
+    var f = new File(['hello\nworld\n'], 'probe.txt', { type: 'text/plain' });
+    var chunks = 0, text = '';
+    var reader = f.stream().getReader();
+    function pump() {
+      reader.read().then(function (r) {
+        if (r.done) {
+          t('File.stream() 增量读取', chunks > 0 && text.indexOf('world') >= 0, chunks + ' 块 / ' + text.length + ' 字符');
+          resolve();
+          return;
+        }
+        chunks++;
+        text += new TextDecoder().decode(r.value);
+        pump();
+      }, function (e) { t('File.stream()', false, e.message); resolve(); });
+    }
+    pump();
+  });
+}
+
+/* 5) 其它此前只能在 Node 推断的能力 */
+function testMisc() {
+  t('Intl.Collator 可用', typeof Intl !== 'undefined' && typeof Intl.Collator === 'function');
+  t('SharedArrayBuffer 可见', typeof SharedArrayBuffer !== 'undefined', 'file:// 下通常不可跨源隔离使用');
+  t('performance.memory 可见', !!(performance && performance.memory), 'Chrome 专有，Firefox 通常无');
+  t('structuredClone 可用', typeof structuredClone === 'function');
+}
+
+(async function () {
+  say('t', 'userAgent: ' + navigator.userAgent);
+  say('t', 'protocol: ' + location.protocol + '  origin: ' + location.origin);
+  testMisc();
+  await testIDB();
+  await testWorker();
+  await testLocks();
+  await testFileStream();
+  done();
+})();
+</script>
+</body>
+</html>

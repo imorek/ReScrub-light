@@ -108,7 +108,8 @@ const Recorder = {
          · pushUndo() 先把差分基线与新层定在「删除前」状态；
          · restore() 内部会作废差分基线，这里把它接回，并把「删除前 → 回退后」的差异补进脏集；
          · 基线不可用时只回退表格，不强行留层。 */
-      const before = snapshot();
+      /* S6.15：回退快照只是内部用途（restore() 同时接受 v1 / v2），改用紧凑格式 v2 */
+      const before = snapshotCompact();
       pushUndo();
       const keepBase = baseStruct, keepSheets = baseSheets;
       restore(pre);
@@ -186,7 +187,9 @@ function recLogEdit(r, c, text) {
   if (!Recorder.on || Recorder.replaying) return;
   const s = String(text == null ? '' : text);
   const first = refOf(r, c) + ' ← ' + (s.length > 42 ? s.slice(0, 42) + '…' : s);
-  if (!recEditBuf) { recEditBuf = { n: 0, first: first, writes: [], pre: snapshot() }; setTimeout(recFlushEdit, 0); }
+  /* S6.15：记录器每次编辑都要拍一张「执行前」快照——v1 在大工作簿上要近 1 秒，
+     且超过 REC_PRE_MAX 会被丢弃（等于白拍）。v2 同样内容约 1/5 体积、约 1/6 耗时。 */
+  if (!recEditBuf) { recEditBuf = { n: 0, first: first, writes: [], pre: snapshotCompact() }; setTimeout(recFlushEdit, 0); }
   recEditBuf.n++;
   recEditBuf.writes.push({ r: r, c: c, text: s });
 }
@@ -234,18 +237,18 @@ function actionLabel(id) {
       const cs = CS();
       Recorder.note('cmd', actionLabel(id), {
         op: { t: 'run', id: id, ctx: ctx, sel: { r1: cs.sel.r1, c1: cs.sel.c1, r2: cs.sel.r2, c2: cs.sel.c2 }, active: { r: cs.active.r, c: cs.active.c } },
-        pre: snapshot()
+        pre: snapshotCompact()
       });
     }
     return REC_RAW.run(id, ctx);
   };
   setCellInput = function (r, c, text) { recLogEdit(r, c, text); return REC_RAW.set(r, c, text); };
   undo = function () {
-    if (Recorder.on && !Recorder.replaying) Recorder.note('undo', '撤销一步操作', { op: { t: 'undo' }, pre: snapshot() });
+    if (Recorder.on && !Recorder.replaying) Recorder.note('undo', '撤销一步操作', { op: { t: 'undo' }, pre: snapshotCompact() });
     return REC_RAW.undo();
   };
   redo = function () {
-    if (Recorder.on && !Recorder.replaying) Recorder.note('redo', '重做一步操作', { op: { t: 'redo' }, pre: snapshot() });
+    if (Recorder.on && !Recorder.replaying) Recorder.note('redo', '重做一步操作', { op: { t: 'redo' }, pre: snapshotCompact() });
     return REC_RAW.redo();
   };
   renderGrid = function () { REC_RAW.render.apply(this, arguments); syncSidePane(); };

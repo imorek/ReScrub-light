@@ -249,3 +249,11 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 实测 30 万行 × 4 列：同步 568 → 149 ms（−74%），异步 924 → 166 ms（−82%），异步化代价由 +63% 降到 +11%。
 - 正确性：文件级 A/B 对拍 3 组随机数据集 0 差异；测试内固化旧算法做永久对拍（test/snapshot-v2.assert.js 12 → 21 条）。
 - 详见 docs/snapshot-v2-extras.md。
+
+## S6.15 内部回退快照改用紧凑格式 v2（已完成）
+
+- fill.js 与 sidepanel.js（记录器 pre）的内部回退快照改用 snapshotCompact()；flows.js 因 pre 随流程包导出/分享，保持 v1（外部契约）。
+- dirtyFromSnapshots() 改为格式无关：v1（扁平键值表）与 v2（cols+extras）统一成列式视图再逐列比对，另比存在性集合（区分「存在但全空」与「不存在」）。
+- 实测 30 万行 × 4 列：快照 980 ms → 120 ms（8.2×），体积 63.9 MB → 14.0 MB（0.218×）。
+- 新增 test/snapshot-diff-parity.assert.js（18 条）：6 场景 × v1/v2/混排三路径差分键与旧基准完全一致。
+- 详见 docs/rollback-v2.md。

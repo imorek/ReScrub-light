@@ -193,15 +193,130 @@ function refreshView() { layout(); renderGrid(); renderSheetTabs(); updateUndoBt
    起因：restore() 会把差分基线作废（baseStruct = null），于是紧跟其后的 pushUndo()
    那一层在结算时会因为「键集与基线都取不到」而被降级成不可回退（degraded）。
    调用方用本函数接回基线并补齐脏键后，这次回退就变成正常的一步差分，可被 Ctrl+Z 撤回。 */
+/* S6.15：快照差分（记脏键）。
+   旧实现只认 v1 形状（sheets[i].cells 是扁平键值表），
+   而内部回退快照已改用紧凑格式 v2（cols + extras），
+   直接沿用旧实现会把两边都当成空表 → 差分全丢。
+   这里把两种格式统一成「列 → 值数组 + 稀疏字段」的视图再逐列比对，
+   v1 / v2 / 混排都能处理，且比对结果与旧的逐格比较一致。 */
+/* 一张表的列式视图：值按列存，稀疏字段按 (列,行) 存，存在性单独记。 */
+/* 一张表的列式视图：值按列存（数组下标=行号），稀疏字段按 (列,行) 存，存在性单独记。
+   两种快照格式统一到这里：v1 是扁平键值表，v2 是列数组 + 稀疏覆盖层。 */
+function snapshotSheetView(sheet) {
+  const view = { cols: new Map(), fields: new Map(), exists: new Set() };
+  if (!sheet) return view;
+  if (Array.isArray(sheet.cols) && Array.isArray(sheet.colIndex)) {
+    /* v2：列式值数组 + 稀疏字段覆盖层 */
+    for (let ci = 0; ci < sheet.colIndex.length; ci++) {
+      const c = sheet.colIndex[ci], arr = sheet.cols[ci] || [];
+      view.cols.set(c, arr);
+      for (let r = 0; r < arr.length; r++) {
+        if (arr[r] !== '' && arr[r] !== null && arr[r] !== undefined) view.exists.add(r + '_' + c);
+      }
+    }
+    const ex = sheet.extras || {};
+    for (const key in ex) {
+      const list = ex[key] || [];
+      for (let i = 0; i < list.length; i++) {
+        const ent = list[i], c = ent[0], r = ent[1];
+        view.exists.add(r + '_' + c);
+        if (key === 'empty') continue;
+        let m = view.fields.get(c);
+        if (!m) { m = new Map(); view.fields.set(c, m); }
+        let o = m.get(r);
+        if (!o) { o = {}; m.set(r, o); }
+        o[key] = ent.length > 2 ? ent[2] : '';
+      }
+    }
+    return view;
+  }
+  /* v1：扁平键值表 → 列式视图 */
+  const cells = sheet.cells || {};
+  for (const k in cells) {
+    const u = k.indexOf('_');
+    if (u < 0) continue;
+    const r = +k.slice(0, u), c = +k.slice(u + 1);
+    if (!Number.isFinite(r) || !Number.isFinite(c)) continue;
+    const cell = cells[k] || {};
+    let arr = view.cols.get(c);
+    if (!arr) { arr = []; view.cols.set(c, arr); }
+    if (r >= arr.length) arr.length = r + 1;
+    arr[r] = cell.v === undefined ? '' : cell.v;
+    const f = {};
+    for (const fk of ['f', 's', 'cmt', 'err', 'link']) {
+      const def = { f: '', s: null, cmt: '', err: null, link: '' }[fk];
+      const val = cell[fk] === undefined ? def : cell[fk];
+      if (val !== def) f[fk] = val;
+    }
+    if (Object.keys(f).length) {
+      let m = view.fields.get(c);
+      if (!m) { m = new Map(); view.fields.set(c, m); }
+      m.set(r, f);
+    }
+    view.exists.add(r + '_' + c);
+  }
+  /* 空洞补成空串：与 v2 的「空列位表示空值」对齐；
+     「存在但全空」与「不存在」的区别由 exists 集合承担。 */
+  view.cols.forEach(function (arr) {
+    for (let i = 0; i < arr.length; i++) if (arr[i] === undefined) arr[i] = '';
+  });
+  return view;
+}
+
+function snapshotViewDiff(va, vb, out) {
+  const cols = new Set();
+  va.cols.forEach(function (_, c) { cols.add(c); });
+  vb.cols.forEach(function (_, c) { cols.add(c); });
+  cols.forEach(function (c) {
+    const aa = va.cols.get(c) || [], bb = vb.cols.get(c) || [];
+    const n = Math.max(aa.length, bb.length);
+    for (let r = 0; r < n; r++) {
+      const x = aa[r], y = bb[r];
+      if (x !== y) out.add(r + '_' + c);
+    }
+    const fa = va.fields.get(c), fb = vb.fields.get(c);
+    const rows = new Set();
+    if (fa) fa.forEach(function (_, r) { rows.add(r); });
+    if (fb) fb.forEach(function (_, r) { rows.add(r); });
+    rows.forEach(function (r) {
+      const x = fa && fa.get(r), y = fb && fb.get(r);
+      if (JSON.stringify(x || null) !== JSON.stringify(y || null)) out.add(r + '_' + c);
+    });
+  });
+  /* 存在性差异：v1 里「存在但全空」的格与「不存在」在值数组上看不出来 */
+  const ex = new Set();
+  va.exists.forEach(function (k) { ex.add(k); });
+  vb.exists.forEach(function (k) { ex.add(k); });
+  ex.forEach(function (k) {
+    if (va.exists.has(k) !== vb.exists.has(k)) out.add(k);
+  });
+  return out;
+}
 function dirtyFromSnapshots(aStr, bStr, out) {
   const A = JSON.parse(aStr), B = JSON.parse(bStr);
   const na = (A && A.sheets) || [], nb = (B && B.sheets) || [];
   const byB = {};
-  for (let i = 0; i < nb.length; i++) byB[nb[i].name] = nb[i].cells || {};
+  for (let i = 0; i < nb.length; i++) byB[nb[i].name] = nb[i];
   for (let i = 0; i < na.length; i++) {
-    const nm = na[i].name, ca = na[i].cells || {}, cb = byB[nm] || {};
-    for (const k in ca) if (JSON.stringify(ca[k]) !== JSON.stringify(cb[k])) out.add(nm + '\u0001' + k);
-    for (const k in cb) if (!(k in ca)) out.add(nm + '\u0001' + k);
+    const nm = na[i].name, sb = byB[nm];
+    const keys = new Set();
+    if (!sb) {
+      /* 另一侧没有这张表：整表作废 */
+      const view = snapshotSheetView(na[i]);
+      view.exists.forEach(function (k) { keys.add(k); });
+      view.cols.forEach(function (arr, c) { for (let r = 0; r < arr.length; r++) keys.add(r + '_' + c); });
+    } else {
+      snapshotViewDiff(snapshotSheetView(na[i]), snapshotSheetView(sb), keys);
+    }
+    keys.forEach(function (k) { out.add(nm + '\u0001' + k); });
+  }
+  /* 另一侧多出来的表 */
+  for (let i = 0; i < nb.length; i++) {
+    const nm = nb[i].name;
+    if (na.some(function (s) { return s.name === nm; })) continue;
+    const view = snapshotSheetView(nb[i]);
+    view.exists.forEach(function (k) { out.add(nm + '\u0001' + k); });
+    view.cols.forEach(function (arr, c) { for (let r = 0; r < arr.length; r++) out.add(nm + '\u0001' + r + '_' + c); });
   }
   return out;
 }

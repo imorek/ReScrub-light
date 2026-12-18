@@ -271,13 +271,16 @@ function fillHandleRelease(p, opt) {
     const info = fillAutoInfo(ns);
     if (!info) { toast('未找到相邻的数据区域，无法自动填充'); return; }
     if (fillExec(ns, 'down', info.to, 'auto', false, { undo: true })) {
-      showFillOptions({ ns: ns, dir: 'down', to: info.to, before: snapshot(), mode: 'auto' });
+      showFillOptions({ ns: ns, dir: 'down', to: info.to, before: snapshotCompact(), mode: 'auto' });
     }
     return;
   }
   const d = fillDirOf(ns, p);
   if (!d) { toast('请在选区之外拖动填充柄'); return; }
-  const before = snapshot();
+  /* S6.15：填充回退只是内部快照（restore() 同时接受 v1 / v2），
+     改用紧凑格式 v2——同样内容体积约 1/5、生成快约 6 倍，
+     避免大工作簿上每次填充都冻结近 1 秒。 */
+  const before = snapshotCompact();
   if (fillExec(ns, d.dir, d.to, 'auto', !!opt.ctrl, { undo: true })) {
     showFillOptions({ ns: ns, dir: d.dir, to: d.to, before: before, mode: 'auto' });
   }

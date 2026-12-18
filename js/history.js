@@ -508,20 +508,28 @@ function clearSel(mode) {
   /* S6.20：改用不物化的矩形遍历 + 存储层写入。
      原实现逐格 getCell——那会把整个选区物化成 live 活对象
      （30 万行 × 4 列实测多出 120 万个、堆 +206 MB），而且清除后这些格还在 live 里。 */
-  const targets = [];
-  st.eachInRange(ns.r1, ns.c1, ns.r2, ns.c2, function (r, c, ct) {
-    targets.push([r, c, ct.v, ct.f, ct.s, ct.cmt, ct.err, ct.link]);
+  /* 只收集坐标（扁平数组），字段在写回时再读——
+     每格建一个 8 元素数组会让大选区多分配几万个临时对象（实测 12 万格时明显变慢）。
+     写回时重读是安全的：每格只写一次，别的格的写入不影响它。 */
+  const coords = [];
+  st.eachInRange(ns.r1, ns.c1, ns.r2, ns.c2, function (r, c) {
+    coords.push(r, c);
     markDirtyKey(sh.name, r + '_' + c);
   });
-  for (let i = 0; i < targets.length; i++) {
-    const t = targets[i], r = t[0], c = t[1];
-    let v = t[2], f = t[3], s = t[4], cmt = t[5], err = t[6], link = t[7];
+  /* 复用两个 scratch 对象：每格新建两个对象在 12 万格时会带来明显的 GC 压力 */
+  const cur = { v: '', f: '', s: null, cmt: '', err: null, link: '' };
+  const out = { v: '', f: '', s: null, cmt: '', err: null, link: '' };
+  for (let i = 0; i < coords.length; i += 2) {
+    const r = coords[i], c = coords[i + 1];
+    st.readFields(r, c, cur);
+    let v = cur.v, f = cur.f, s = cur.s, cmt = cur.cmt, err = cur.err, link = cur.link;
     if (mode === 'content' || mode === 'all') { v = ''; f = ''; err = null; }
     if (mode === 'format' || mode === 'all') s = null;
     if (mode === 'comment' || mode === 'all') cmt = '';
     /* 与旧实现同一判定：v/f/s/cmt 全空即整格删除（注意 err/link 不计入，旧行为如此） */
     if (!v && !f && !s && !cmt) { st.remove(r * st.maxc + c); continue; }
-    st.putBulkOverride(r, c, { v: v, f: f, s: s, cmt: cmt, err: err, link: link });
+    out.v = v; out.f = f; out.s = s; out.cmt = cmt; out.err = err; out.link = link;
+    st.putBulkOverride(r, c, out);
   }
   recalcAll(); renderGrid();
 }

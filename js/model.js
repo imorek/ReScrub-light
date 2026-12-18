@@ -738,6 +738,33 @@ SheetStore.prototype.readV = function (r, c) {
   if (blk.tag[i] === 2) return this.strTab[blk.vstr[i]];
   return '';
 };
+/* 一次解析列块，读出该格的全部字段。
+   S6.24：逐字段调用读接口（readV/readF/readS/…）会为每个字段各解析一次列块，
+   选区级操作里这是主要开销；本方法把解析收成一次。 */
+SheetStore.prototype.readFields = function (r, c, scratch) {
+  const idx = r * this.maxc + c;
+  if (this.live.size) {
+    const o = this.live.get(idx);
+    if (o !== undefined) {
+      if (!scratch) return { v: o.v, f: o.f, s: o.s, cmt: o.cmt, err: o.err, link: o.link };
+      scratch.v = o.v; scratch.f = o.f; scratch.s = o.s; scratch.cmt = o.cmt; scratch.err = o.err; scratch.link = o.link;
+      return scratch;
+    }
+  }
+  const b = (r / STORE_BLK) | 0, blk = this.readBlock(c, b);
+  const out = scratch || { v: '', f: '', s: null, cmt: '', err: null, link: '' };
+  out.v = ''; out.f = ''; out.s = null; out.cmt = ''; out.err = null; out.link = '';
+  if (!blk) return out;
+  const i = r - b * STORE_BLK;
+  if (blk.tag[i] === 1) out.v = blk.num[i];
+  else if (blk.tag[i] === 2) out.v = this.strTab[blk.vstr[i]];
+  if (blk.f !== null && blk.f[i] >= 0) out.f = this.strTab[blk.f[i]];
+  if (blk.s !== null && blk.s[i] > 0) out.s = styleAtId(blk.s[i]);
+  if (blk.cmt !== null && blk.cmt[i] >= 0) out.cmt = this.strTab[blk.cmt[i]];
+  if (blk.err !== null && blk.err[i] >= 0) out.err = this.strTab[blk.err[i]];
+  if (blk.link !== null && blk.link[i] >= 0) out.link = this.strTab[blk.link[i]];
+  return out;
+};
 SheetStore.prototype.readF = function (r, c) {
   const idx = r * this.maxc + c;
   if (this.live.size) { const o = this.live.get(idx); if (o !== undefined) return o.f; }

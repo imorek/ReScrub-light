@@ -327,3 +327,11 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 实测撤销一次「改 35 行 × 3 列 + 新增格」：结果逐格一致；live 75 → 0。
 - 新增 test/undo-writeback.assert.js（6 条），已并入 CI 第 6 步。
 - 详见 docs/undo-writeback.md。
+
+## S6.24 收尾审计：全表/选区级操作的累计效果核对（已完成）
+
+- 新增 test/live-bloat.bench.js：同进程内复刻「改造前写法」与「现实现」对照，测耗时 / live 残留 / 堆增量 / 结果一致性。
+- 负载 30 000 行 × 4 列：四类操作 live 全部 → 0；三类更快（0.08×–0.39×）；「清除内容」慢 3 倍（60 → 183 ms）——如实记录取舍：+123 ms 换 −206 MB。
+- 试过两条优化（扁平坐标数组、复用 scratch）都不改变量级，瓶颈是列式写入本身要维护 6 条并行数组与存在性位图。
+- 更新 docs/audit-s6.md 第 8 节（刷新已过期的阻塞表与未解决清单）。
+- 详见 docs/live-bloat-summary.md。

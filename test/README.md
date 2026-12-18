@@ -46,6 +46,7 @@
 | `sort-async.assert.js` | 异步分片排序：结果一致、让出、阶段、取消、撤销、公式 15 条 | 无 |
 | `recalc-async.assert.js` | 异步分片重算：结果一致、让出、拓扑、取消、循环依赖 12 条 | 无 |
 | `undo-writeback.assert.js` | 撤销写回/填充直写列块：新旧结果一致、live 不残留、可重做 6 条 | 无 |
+| `live-bloat.bench.js` | 「live 活对象膨胀」累计效果基准（新旧写法同进程对照） | 无（基准，非断言） |
 | `calc-nolive.assert.js` | 计算层不物化：求值正确、依赖图、live 不增长、撤销 10 条 | 无 |
 | `paste-bulk.assert.js` | 粘贴直写列块：新旧结果逐格一致、live 不暴涨、可撤销 6 条 | 无 |
 | `bulk-writes.assert.js` | 选区级写操作：清除/简繁/填充新旧写法结果一致且不物化 8 条 | 无 |
@@ -132,6 +133,7 @@ node test/format-bulk.assert.js              # 8 条选区级格式写入断言
 node test/bulk-writes.assert.js               # 8 条选区级写操作断言
 node test/paste-bulk.assert.js                # 6 条粘贴直写列块断言
 node test/calc-nolive.assert.js               # 10 条计算层不物化断言
+node --expose-gc test/live-bloat.bench.js  # live 膨胀累计效果基准（不进 CI，单独跑）
 node test/undo-writeback.assert.js            # 6 条撤销写回直写列块断言
 node test/recalc-async.assert.js             # 12 条异步分片重算断言
 node test/sort-async.assert.js               # 15 条异步分片排序断言

@@ -28,7 +28,9 @@ function convertChars(toTrad) {
   toast(n ? '已完成' + (toTrad ? '繁' : '简') + '体转换，共 ' + n + ' 个单元格' : '所选区域无需转换的内容');
 }
 function findComment(dir) {
-  const keys = Object.keys(CS().cells).filter(k => CS().cells[k].cmt).map(k => { const p = k.split('_'); return { r: +p[0], c: +p[1] }; });
+  /* S6.17：改用存储层遍历，避免枚举全部键 + 物化 live 活对象 */
+  const keys = [];
+  CS()._store.each(function (r, c, ct) { if (ct.cmt) keys.push({ r: r, c: c }); });
   if (!keys.length) { toast('当前工作表没有批注'); return; }
   keys.sort((a, b) => (a.r - b.r) || (a.c - b.c));
   const cur = CS().active;
@@ -799,7 +801,10 @@ function importXlsxFile(file) {
 }
 Object.assign(ACTIONS, {
   fileNew: function () {
-    Object.keys(CS().cells).forEach(k => delete CS().cells[k]);
+    /* S6.17：直接换一张空存储（原先枚举并逐格删除：实测 3516 ms + 120 万个 live 物化）。
+       pushUndo() 在其后调用，被删的格本就不属于任何撤销层，语义不变。 */
+    const fresh = new SheetStore(MAXR, MAXC);
+    CS()._store = fresh; CS().cells = makeCellsView(fresh);
     CS().merges = []; CS().conds = []; pushUndo(); renderGrid(); toast('已新建空白工作簿');
   },
   fileNewTemplate: () => toast('已打开模板库（演示环境）'),

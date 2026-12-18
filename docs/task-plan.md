@@ -268,3 +268,12 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 实测 30 万行 × 4 列：最长主线程独占 2884 ms → 98 ms（−97%），事件循环心跳 0 → 351 次；总耗时 +65%。
 - 新增 test/struct-async.assert.js（13 条），已并入 CI 第 6 步。
 - 详见 docs/struct-async.md。
+
+## S6.17 消除「枚举全部单元格键」（已完成）
+
+- 新增 SheetStore.countCells()：按块统计占用格数，不物化对象、不拼键字符串。
+- 10 处 Object.keys(s.cells) 遍历改用存储层迭代：信息面板已用计数、工作簿统计（原枚举两遍）、所有批注、错误检查、查找、查找替换、批注导航、新建空白工作簿、已用区域、关闭工作簿对话框。
+- 查找替换额外改成「先收集后替换」，避免遍历中物化 live。
+- 实测 30 万行 × 4 列：3768 ms → 170 ms（遍历）/ 163 ms（计数），提速 22–23×；且不再新增 live 活对象。
+- 新增 test/cells-enum.assert.js（9 条），已并入 CI 第 6 步。
+- 详见 docs/cells-enum.md。

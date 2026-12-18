@@ -85,10 +85,10 @@ function beSelRows() {
 function beUsedRows() {
   const s = CS();
   let r1 = -1, c1 = -1, r2 = -1, c2 = -1;
-  Object.keys(s.cells).forEach(function (k) {
-    const ct = s.cells[k];
+  /* S6.17：改用存储层遍历——Object.keys(s.cells) 要拼出全部键字符串（实测 3516 ms），
+     且随后取属性会把每个格物化成 live 活对象。 */
+  s._store.each(function (r, c, ct) {
     if (!ct || (ct.v === '' && !ct.f)) return;
-    const p = k.split('_'), r = +p[0], c = +p[1];
     if (r1 < 0 || r < r1) r1 = r;
     if (c1 < 0 || c < c1) c1 = c;
     if (r > r2) r2 = r;

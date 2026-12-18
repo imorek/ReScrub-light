@@ -24,10 +24,11 @@ function doFind(dlg, all) {
   if (!q) { toast('请输入查找内容'); return; }
   const s = CS(), box = dlg.querySelector('#findResult');
   const hits = [];
-  Object.keys(s.cells).forEach(function (k) {
-    const p = k.split('_'), ct = s.cells[k];
+  /* S6.17：改用存储层遍历（Object.keys(s.cells) 实测 3516 ms，且会物化 live 活对象） */
+  const ql = q.toLowerCase();
+  s._store.each(function (r, c, ct) {
     const txt = ct.f || (ct.v === undefined ? '' : String(ct.v));
-    if (txt.toLowerCase().indexOf(q.toLowerCase()) >= 0) hits.push({ r: +p[0], c: +p[1], txt: txt });
+    if (txt.toLowerCase().indexOf(ql) >= 0) hits.push({ r: r, c: c, txt: txt });
   });
   if (!hits.length) { box.innerHTML = '未找到匹配项'; return; }
   if (all) {
@@ -47,16 +48,24 @@ function doReplace(dlg, all) {
   const s = CS(), box = dlg.querySelector('#findResult');
   let n = 0;
   pushUndo();
-  Object.keys(s.cells).forEach(function (k) {
-    const ct = s.cells[k];
+  /* S6.17：改用存储层遍历，并**先收集后替换**——
+     原实现一边枚举代理键一边改值，改动会把格物化成 live 活对象，
+     遍历期间再物化 120 万个格；实测枚举本身就要 3516 ms。 */
+  const ql = q.toLowerCase(), targets = [];
+  s._store.each(function (r, c, ct) {
     if (ct.f) return;
     const txt = ct.v === undefined ? '' : String(ct.v);
     if (!txt) return;
-    if (txt.toLowerCase().indexOf(q.toLowerCase()) >= 0) {
+    if (txt.toLowerCase().indexOf(ql) >= 0) {
       const nv = txt.split(q).join(rep);
-      if (nv !== txt) { ct.v = nv; n++; markDirtyKey(s.name, k); if (!all && n >= 1) return; }
+      if (nv !== txt) targets.push({ r: r, c: c, nv: nv });
     }
   });
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i], ct = s._store.objRC(t.r, t.c);
+    ct.v = t.nv; n++; markDirtyKey(s.name, t.r + '_' + t.c);
+    if (!all && n >= 1) break;
+  }
   if (!n) undoStack.pop();
   recalcAll(); renderGrid();
   box.innerHTML = n ? '已完成 ' + (all ? '全部' : '首个') + '替换，共 ' + n + ' 处' : '未找到匹配项';

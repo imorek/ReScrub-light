@@ -384,6 +384,30 @@ SheetStore.prototype.eachFormula = function (cb, includeErr) {
 /* 所有非空格的 "行_列" 键（供 Object.keys / for..in）。
    顺序固定按 (行, 列) 升序：内部既有活对象、又有分块缓冲，遍历顺序天然与当初写入顺序不同，
    若不排序，两次快照（snapshot → restore → snapshot）会因键序不同而序列化出不同字符串。 */
+/* 已用单元格数：不物化对象、不拼键字符串。
+   S6.17：原先各处用 Object.keys(s.cells).length 统计——那会经代理的 ownKeys
+   现拼出全部键字符串（30 万行 × 4 列实测 3516 ms），随后任何属性访问还会
+   经 obj() 把 120 万个格**物化成 live 活对象**。这里直接按块计数。 */
+SheetStore.prototype.countCells = function () {
+  let n = 0;
+  const seen = new Set();
+  this.live.forEach(function (o, idx) { seen.add(idx); n++; });
+  for (let c = 0; c < this.maxc; c++) {
+    const col = this.cols[c];
+    if (!col) continue;
+    for (let b = 0; b < this.nblk; b++) {
+      const blk = col[b];
+      if (!blk) continue;
+      for (let i = 0; i < blk.n; i++) {
+        if (!blkOcc(blk, i)) continue;
+        const idx = (b * STORE_BLK + i) * this.maxc + c;
+        if (seen.has(idx)) continue;
+        n++;
+      }
+    }
+  }
+  return n;
+};
 SheetStore.prototype.keys = function () {
   const maxc = this.maxc, arr = [];
   this.each(function (r, c) { arr.push(r * maxc + c); });

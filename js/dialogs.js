@@ -187,7 +187,7 @@ const DIALOGS = {
     title: '关闭工作簿', width: 420,
     body: function () {
       const s = CS();
-      const n = Object.keys(s.cells).length;
+      const n = s._store.countCells();   /* S6.17：不再枚举全部键 */
       return '<div class="frow" style="align-items:flex-start"><label>当前工作簿</label>' +
         '<div style="flex:1"><b>' + esc(s.name) + '</b><div class="hint" style="margin-top:4px">' +
         '已用单元格 ' + n + ' 个 · 工作表 ' + sheets.length + ' 张<br>' +

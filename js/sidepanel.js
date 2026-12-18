@@ -346,7 +346,7 @@ function syncInfoPane() {
   setTxt('infoFml', ct && ct.f ? ct.f : '—');
   setTxt('infoType', cellKind(ct));
   setTxt('infoSheet', s.name);
-  setTxt('infoUsed', Object.keys(s.cells).length);
+  setTxt('infoUsed', s._store.countCells());   /* S6.17：不再枚举全部键 */
   setTxt('infoMax', MAXR + ' × ' + MAXC);
   /* 选区统计：选区过大时跳过，避免拖选大区域时卡顿 */
   if ((ns.r2 - ns.r1 + 1) * (ns.c2 - ns.c1 + 1) > 20000) {

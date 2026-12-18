@@ -470,3 +470,13 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 真实浏览器测试揪出谎报：本机 Firefox 的 IndexedDB 与 localStorage 同时不可用（NS_ERROR_FAILURE），旧界面却称「已回退到 localStorage 保存」→ 改为返回 failed 并如实提示。
 - 新增 test/save-real.assert.js（19 条，假 IndexedDB）；完整 CI 全绿。
 - 详见 docs/save-real.md。
+
+## S6.43 后台计算通道端到端验证（已完成，并修掉静默失效缺陷）
+
+- 缺口：S6.37 只验证了「Blob Worker 能不能跑」，从未跑通本项目自己的 calc-worker 链路。
+- 缺陷：canConstruct 里写了 typeof URL === 'object' —— URL 是**构造函数**（typeof 为 function）→ 判断恒假 → 通道探测永远失败 → 后台计算全部静默回退主线程（功能正常，只是加速从未生效）。
+- 修法：直接检查 typeof URL.createObjectURL === 'function'。
+- 真实浏览器实测（headless Firefox 162）：available=true；4 个任务（2×sortIndex / aggregate / 大选区统计）**全部走真实 Worker**，零回退；Worker 结果与主线程逐元素相同；pending=0。
+- 测试方法论：Marionette 沙箱看不到页面 const 词法绑定 → 必须用 window.eval('CalcWorker') 取。
+- 新增 test/calc-worker-probe.assert.js（14 条，假浏览器 Worker 环境 + 源码防复发门禁）。
+- 详见 docs/worker-e2e.md。

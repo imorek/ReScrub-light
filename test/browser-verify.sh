@@ -65,22 +65,28 @@ if ! timeout 1 bash -c 'exec 3<>/dev/tcp/127.0.0.1/2828' 2>/dev/null; then
   exit 3
 fi
 
-echo "-- 1/3 浏览器能力探针 --"
+echo "-- 1/4 浏览器能力探针 --"
 node "$ROOT/test/browser/marionette.js" \
   "http://127.0.0.1:$PORT/test/browser-probe.html" \
   "return document.body.innerText;" 12000 | tee "$LOGDIR/probe.json"
 echo
 
-echo "-- 2/3 应用实机冒烟（启动 / 公式 / 异步排序 / 异步快照 / 撤销 / 错误日志） --"
+echo "-- 2/4 应用实机冒烟（启动 / 公式 / 异步排序 / 异步快照 / 撤销 / 错误日志） --"
 node "$ROOT/test/browser/marionette.js" \
   "http://127.0.0.1:$PORT/index.html" \
   "$(cat "$ROOT/test/browser/app-smoke.js")" 12000 | tee "$LOGDIR/app.json"
 echo
 
-echo "-- 3/3 应用实机性能（最长主线程独占；真实浏览器里的口径） --"
+echo "-- 3/4 应用实机性能（最长主线程独占；真实浏览器里的口径） --"
 node "$ROOT/test/browser/marionette.js" \
   "http://127.0.0.1:$PORT/index.html" \
   "$(cat "$ROOT/test/browser/app-perf.js")" 60000 | tee "$LOGDIR/perf.json"
+echo
+
+echo "-- 4/4 后台计算通道端到端（真实 Worker 往返 + 与主线程对拍） --"
+node "$ROOT/test/browser/marionette.js" \
+  "http://127.0.0.1:$PORT/index.html" \
+  "$(cat "$ROOT/test/browser/app-worker.js")" 60000 | tee "$LOGDIR/worker.json"
 echo
 
 echo "结果已存到：$LOGDIR"

@@ -98,8 +98,12 @@ const CalcWorker = (function () {
 
   /* 构造 Worker 的四个前置能力，缺一即判不可用（不抛错，只降级） */
   function canConstruct() {
+    /* S6.43：原先写的是 typeof URL === 'object' —— 但 URL 是**构造函数**（typeof 为 'function'），
+       这个判断恒为 false → 通道探测永远失败 → 后台计算**全部静默回退主线程**。
+       真实浏览器端到端验证（test/browser/app-worker.js）才把它暴露出来。
+       Node 侧测不出来：Node 里 URL 同样是函数，且旧用例只测了回退路径。 */
     return typeof Worker === 'function' && typeof Blob === 'function' &&
-      typeof URL === 'object' && URL !== null && typeof URL.createObjectURL === 'function';
+      typeof URL !== 'undefined' && URL !== null && typeof URL.createObjectURL === 'function';
   }
 
   function releaseUrl() {

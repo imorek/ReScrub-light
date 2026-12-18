@@ -106,3 +106,8 @@ WebDriver:NewSession → WebDriver:Navigate → WebDriver:ExecuteScript
 - 实测揪出两处 Node 基准看不见的 live 膨胀（详见 `docs/browser-perf-live-bloat.md`）。
 - 修复后：异步排序最长独占 **38 ms**；同步排序 **223 ms 全程无心跳**（完全阻塞）；排序后异步快照 **11 ms / 独占 0 ms**。
 - IndexedDB 在本机 Firefox 的七种环境组合下均报同一个内部错误（`PBackgroundIDBFactory: message was deserialized, but contained an illegal value`）→ 判定为环境/浏览器问题，非本项目代码问题 ⚠️。
+
+## 补充：后台计算通道端到端（S6.43）
+
+- 验证脚本新增第 4 站 `test/browser/app-worker.js`：真实 Worker 往返 + 与主线程逐元素对拍 + 应用层排序/大选区统计是否真的走后台。
+- 实测发现并修掉探测恒假的缺陷（详见 `docs/worker-e2e.md`）。

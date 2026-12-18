@@ -503,6 +503,10 @@ function copySel(cut) {
   if (cut) clearSel('content');
 }
 function clearSel(mode) {
+  /* S6.27：全表异步操作进行中时拒绝本命令——
+     异步操作会分片让出主线程，期间用户若触发别的写命令，
+     两者的写回会交错，结果不可预期（旧的会被覆盖或覆盖新的）。 */
+  if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return; }
   const ns = normSel(), sh = CS(), st = sh._store;
   pushUndo();
   /* S6.20：改用不物化的矩形遍历 + 存储层写入。
@@ -534,6 +538,10 @@ function clearSel(mode) {
   recalcAll(); renderGrid();
 }
 function pasteClip() {
+  /* S6.27：全表异步操作进行中时拒绝本命令——
+     异步操作会分片让出主线程，期间用户若触发别的写命令，
+     两者的写回会交错，结果不可预期（旧的会被覆盖或覆盖新的）。 */
+  if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return; }
   function apply(snap) {
     pushUndo();
     const s = CS(), base = s.active;

@@ -45,6 +45,7 @@
 | `async-ui-wiring.assert.js` | 异步接入界面：忙碌闸门挡住编辑/撤销、入口切异步 20 条 | 无 |
 | `sort-async.assert.js` | 异步分片排序：结果一致、让出、阶段、取消、撤销、公式 15 条 | 无 |
 | `recalc-async.assert.js` | 异步分片重算：结果一致、让出、拓扑、取消、循环依赖 12 条 | 无 |
+| `mutator-guard.assert.js` | 写命令忙碌守卫：清除/格式/粘贴等六类在异步期间被拒 13 条 | 无 |
 | `busy-gate.assert.js` | 忙碌闸门语义：计数器重叠、兼容旧接口、编辑/撤销拦截、保存先查后进 14 条 | 无 |
 | `undo-writeback.assert.js` | 撤销写回/填充直写列块：新旧结果一致、live 不残留、可重做 6 条 | 无 |
 | `json-stream-memory.bench.js` | JSON 流式导入峰值堆基准（验证输入未被整读） | 无（基准，非断言） |
@@ -139,6 +140,7 @@ node --expose-gc test/live-bloat.bench.js  # live 膨胀累计效果基准（不
 node --expose-gc test/json-stream-memory.bench.js  # JSON 导入峰值堆基准（不进 CI，单独跑）
 node test/undo-writeback.assert.js            # 6 条撤销写回直写列块断言
 node test/busy-gate.assert.js                 # 14 条忙碌闸门语义断言
+node test/mutator-guard.assert.js             # 13 条写命令忙碌守卫断言
 node test/recalc-async.assert.js             # 12 条异步分片重算断言
 node test/sort-async.assert.js               # 15 条异步分片排序断言
 node test/async-ui-wiring.assert.js           # 21 条异步接入界面层断言

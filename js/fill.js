@@ -206,6 +206,10 @@ function fillValOf(r, c) {
 }
 /* 实际写值。mode：auto / copy / series / format / noformat */
 function fillExec(ns, dir, to, mode, force, opt) {
+  /* S6.27：全表异步操作进行中时拒绝本命令——
+     异步操作会分片让出主线程，期间用户若触发别的写命令，
+     两者的写回会交错，结果不可预期（旧的会被覆盖或覆盖新的）。 */
+  if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return false; }
   opt = opt || {};
   to = (dir === 'down' || dir === 'up') ? clamp(to, 0, MAXR - 1) : clamp(to, 0, MAXC - 1);
   const plan = fillPlan(ns, dir, to);

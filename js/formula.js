@@ -313,6 +313,8 @@ function invalidateGraph() { for (let i = 0; i < sheets.length; i++) { sheets[i]
    curRefs 是当前求值格的引用收集器（求值顺带建图，免去二次扫描 token）；
    buildingSheet / pendingSet 只在窗口内有效。 */
 let recalcWin = 0, curRefs = null, buildingSheet = null, pendingSet = null, legacyMode = false;
+/* 旧版（环路兜底）求值的按轮记忆表：每轮清空，见 cellValue 的 legacyMode 分支。 */
+const legacyMemo = new Map();
 /* 增量维护某公式格的入边：先撤旧边、再建新边。refs 为数组（可能含重复，闭包侧用 seen 去重）。
    S4.2.2 起图的键统一是【存储下标 idx = r * maxc + c】而不是 "行_列" 字符串：
    全量重算里每一格都要按引用关系读写这张图，字符串键要先拼再按内容求哈希，
@@ -398,8 +400,16 @@ function cellValue(r, c, stack) {
     if (!fml && !st.existsRC(r, c)) return '';
     if (fml) {
       const legacyKey = r + ',' + c;
+      /* S6.30：按轮次记忆化。旧实现每次引用到公式格都**重新求值**（stack 只挡住
+         同一条路径上的环），区间公式彼此重叠时求值树呈指数增长：
+         20 个 SUM 区间公式的重算实测 3.6 s、24 个直接跑不完。
+         记忆化后每个格每轮只算一次 → 线性。
+         记忆表在每轮开始时清空，四轮收敛的语义不变。 */
+      if (legacyMemo.has(legacyKey)) return legacyMemo.get(legacyKey);
       if ((stack || []).indexOf(legacyKey) >= 0) return 0;
-      return evalFormula(fml, (stack || []).concat(legacyKey), { r: r, c: c });
+      const v = evalFormula(fml, (stack || []).concat(legacyKey), { r: r, c: c });
+      legacyMemo.set(legacyKey, v);
+      return v;
     }
     return st.readV(r, c);
   }
@@ -670,14 +680,17 @@ function recalcAllLegacy() {
   st.eachFormula(function (r, c) { keys.push(r + '_' + c); }, true);
   legacyMode = true;
   try {
-    for (let i = 0; i < 4; i++) keys.forEach(k => {
-      const p = splitCellKey(k), r = p.r, c = p.c, fml = st.readF(r, c);
-      if (!fml) return;
-      try { st.writeV(r, c, evalFormula(fml, [r + ',' + c], { r: r, c: c })); st.writeErr(r, c, null); }
-      catch (e) { st.writeV(r, c, ''); st.writeErr(r, c, e.fnErr || '#ERROR!'); }
-      markDirtyKey(s.name, k);
-    });
-  } finally { legacyMode = false; s._hasCycle = false; }
+    for (let i = 0; i < 4; i++) {
+      legacyMemo.clear();   /* 每轮重新求值：记忆只在轮内生效，四轮收敛语义不变 */
+      keys.forEach(k => {
+        const p = splitCellKey(k), r = p.r, c = p.c, fml = st.readF(r, c);
+        if (!fml) return;
+        try { st.writeV(r, c, evalFormula(fml, [r + ',' + c], { r: r, c: c })); st.writeErr(r, c, null); }
+        catch (e) { st.writeV(r, c, ''); st.writeErr(r, c, e.fnErr || '#ERROR!'); }
+        markDirtyKey(s.name, k);
+      });
+    }
+  } finally { legacyMode = false; s._hasCycle = false; legacyMemo.clear(); }
 }
 function recalcPendingIfNeeded() {
   const s = CS();

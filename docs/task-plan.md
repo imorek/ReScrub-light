@@ -373,3 +373,13 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - test/recalc-differential.assert.js 改为多批次（5 批），断言 6 → 7 条。
 - 过程中一次**假警报**：v2 往返失败曾疑似数据丢失 bug，实为测试脚本中途重建了工作簿、拿上一批快照恢复新一批数据。教训：往返/差分测试的基线必须与被测对象同一批。
 - 详见 docs/async-snapshot-differential.md。
+
+## S6.30 环路兜底按轮记忆化（已完成）
+
+- 给排序补随机对拍时发现**既有缺陷**：环路兜底（legacy 4 轮递归）每次引用到公式格就重新求值，stack 只挡同一条路径上的环 → 区间公式重叠时求值树指数增长。
+- 现象：16 个重叠 SUM 区间公式重算 31 ms；20 个 3190 ms；**24 个跑不完**。
+- 定位：evalWindow 仅 28 次但 evalFormula 140 620 次 → 爆炸在环路兜底路径；用「给 recalcAllLegacy 计数」证实（此前用 _hasCycle 判断是瞎的——它在 finally 里被重置）。
+- 修法：legacyMemo 按轮记忆化，每轮开始清空（记忆只在轮内生效，四轮收敛语义不变）。
+- 效果：20 个公式 3190 → 11 ms（−290×）；evalFormula 140 620 → 136；24 个从跑不完变 32 ms。
+- 语义未变：formula 178 条（含自引用用例）/ recalc 16 / incremental 17 / 差拍 7 全绿；新增 test/legacy-memo.assert.js（3 条）。
+- 详见 docs/legacy-memo.md。

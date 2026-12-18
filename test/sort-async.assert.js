@@ -177,6 +177,52 @@ function readCol(n) {
     ok(asyncFs.filter(Boolean).length === 50, '异步排序后 50 个公式全部保留', asyncFs.filter(Boolean).length);
   }
 
+  /* ---- 6. 随机工作簿：同步排序与异步排序结果逐格一致 ---- */
+  {
+    let seed = 20261218;
+    const R = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    const COL = n => { let s2 = ''; n = n + 1; while (n > 0) { const r = (n - 1) % 26; s2 = String.fromCharCode(65 + r) + s2; n = Math.floor((n - 1) / 26); } return s2; };
+    let same = 0;
+    const BATCHES = Number(process.env.RS_DIFF_BATCHES || 5);
+    for (let b = 0; b < BATCHES; b++) {
+      const sd = 77000 + b * 7919;
+      const build = function () {
+        seed = sd;
+        run('sheets=[mkSheet("S")];curSheet=0;');
+        ctx.setGridRows(120);
+        for (let r = 0; r < 60; r++) for (let c = 0; c < 4; c++) {
+          const k = R();
+          if (k < 0.2) continue;
+          const o = ctx.ensureCell(r, c); o.f = '';
+          const t = R();
+          o.v = t < 0.35 ? String((R() * 1000) | 0) : (t < 0.5 ? ('文本' + r + '_' + c) : (t < 0.6 ? '' : 'v' + r + '_' + c));
+          if (R() < 0.2) o.f = '=SUM(A1:B' + (r + 1) + ')';
+          if (R() < 0.15) o.s = ctx.internStyle({ b: 1 });
+          if (R() < 0.12) o.cmt = '注' + r;
+        }
+        ctx.CS()._store.compact();
+        run('CS().sel = { r1: 0, c1: 0, r2: 59, c2: 3 };');
+      };
+      const dumpState = function () {
+        const st = ctx.CS()._store, out = [];
+        for (let r = 0; r < 60; r++) for (let c = 0; c < 4; c++) {
+          out.push(r + '_' + c + '|' + String(st.readV(r, c)) + '|' + String(st.readF(r, c)) +
+            '|' + JSON.stringify(st.readS(r, c)) + '|' + st.readCmt(r, c));
+        }
+        return out.join('\n');
+      };
+      const desc = b % 2 === 1;
+      const ns = { r1: 0, c1: 0, r2: 59, c2: 3 };
+      build(); ctx.doSort(0, desc, false, ns);
+      const syncState = dumpState();
+      build(); await ctx.doSortAsync(0, desc, false, ns, {});
+      const asyncState = dumpState();
+      if (syncState === asyncState) same++;
+    }
+    ok(same === BATCHES, '随机工作簿：' + BATCHES + ' 批上同步排序与异步排序逐格一致（含值/公式/样式/批注）',
+      { same: same, batches: BATCHES });
+  }
+
   console.log('\n=== 异步分片排序断言汇总 ===');
   console.log('PASS ' + pass + ' / FAIL ' + fail);
   if (fail) console.log('失败项：\n  - ' + bad.join('\n  - '));

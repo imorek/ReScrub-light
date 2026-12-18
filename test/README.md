@@ -15,6 +15,7 @@
 | `undo-gate.bench.js` | 10 万变化格新旧差分内存/耗时对照 | 无 |
 | `scale.assert.js` | 视口/layout/40 步整簿撤销链 13 条 | jsdom |
 | `incremental.assert.js` | 依赖图、错误恢复与易失缓存 17 条，含 2 万公式格性能探针 | 无 |
+| `legacy-memo.assert.js` | 环路兜底记忆化：重叠区间公式不再指数爆炸 3 条 | 无 |
 | `calc.assert.js` | 缓存/依赖图/撤销自愈 14 条 | jsdom |
 | `stylepool.assert.js` | 样式池、冻结共享、复制-on-write 与快照 9 条 | jsdom |
 | `snapshot.assert.js` | 流式快照逐字节兼容、键序、特殊字符与多表 20 条 | jsdom |

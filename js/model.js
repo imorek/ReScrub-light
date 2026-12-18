@@ -186,6 +186,29 @@ SheetStore.prototype.putBulk = function (r, c, o) {
   else if (blk.empty) blk.empty[i] = 0;
   blk.rev++;
 };
+/* 覆盖写：先清掉该格的 live 覆盖，再直写列块。
+   S6.19：读路径是「live 优先于列块」，若不先清掉 live 覆盖，
+   直写列块的样式/值会被旧 live 对象盖住（写进去却读不出来）。
+   选区级写操作用它取代逐格 ensureCell——后者会把整个选区物化成 live 活对象
+   （30 万行 × 4 列实测多出 120 万个活对象、堆 +206 MB）。 */
+/* 只改样式：写进列块的样式索引，不物化活对象、也不必重读其余字段。
+   S6.19：选区级「设置单元格格式」原本逐格 ensureCell + 改样式，
+   会把整个选区物化成 live 活对象（30 万行 × 4 列实测多出 120 万个、堆 +206 MB）。
+   live 里的格仍**原地改**（与旧实现逐字一致，且不丢它的值）；
+   其余的格直接把样式写进列块。 */
+SheetStore.prototype.setStyleBulk = function (r, c, s) {
+  const idx = r * this.maxc + c;
+  const live = this.live.get(idx);
+  if (live !== undefined) { live.s = s; return; }
+  const b = (r / STORE_BLK) | 0, blk = this.blk(c, b, true), i = r - b * STORE_BLK;
+  if (!blk.s) blk.s = new Int32Array(blk.n);
+  blk.s[i] = s ? styleIdOf(s) : 0;
+  blk.rev++;
+};
+SheetStore.prototype.putBulkOverride = function (r, c, o) {
+  this.live.delete(r * this.maxc + c);
+  this.putBulk(r, c, o);
+};
 /* 一次性把行容量抬到 need（只增不减）。restore() 用它替代逐行 ensureRow：
    逐行扩容会把已建列块反复重建，30 万行时是 O(n²)。 */
 SheetStore.prototype.ensureRows = function (need) {

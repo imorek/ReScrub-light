@@ -286,3 +286,12 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 实测 30 万行 × 4 列选区：只读扫描 898 → 238 ms（3.8×），新增 live 活对象 120 万 → 0。
 - 新增 test/lock-range.assert.js（14 条）；test/cells-enum.assert.js 9 → 16 条。
 - 详见 docs/lock-range.md。
+
+## S6.19 选区级格式写入不物化活对象（已完成）
+
+- 新增 SheetStore.setStyleBulk()：live 格原地改样式（不丢值），其余格把样式索引直写列块——不物化、不读其余字段。
+- applyFormat / numFmtApply 改用该接口，并按原样式缓存合并结果（internStyle 要建键字符串，逐格调用很贵）。
+- 实测 30 000 行 × 4 列：结果逐格一致；耗时 215 → 226 ms（+5%）；新增 live 活对象 120 000 → 0。
+- 第一版「读 6 字段 + 整体重写」慢 92%，改为只写样式索引后回到持平。
+- 新增 test/format-bulk.assert.js（8 条），已并入 CI 第 6 步。
+- 详见 docs/format-bulk.md。

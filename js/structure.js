@@ -181,11 +181,20 @@ function insertCellsShiftDown() {
 }
 /* 格式操作 */
 function applyFormat(patch) {
-  const ns = normSel();
+  const ns = normSel(), sh = CS(), store = sh._store;
   pushUndo();
+  /* S6.19：改为直写列块，不再逐格 ensureCell——
+     后者会把整个选区物化成 live 活对象（30 万行 × 4 列多出 120 万个、堆 +206 MB）。
+     读路径是 live 优先，所以先按块读取当前值与字段，再整体覆盖写回（putBulkOverride 会清掉 live 覆盖）。 */
+  /* 合并后的样式只取决于「原样式」，而原样式来自样式池（对象身份稳定），
+     因此按原样式缓存合并结果：internStyle 要为样式建键字符串，逐格调用很贵。 */
+  const merged = new Map();
   for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) {
-    const ct = ensureCell(r, c);
-    ct.s = internStyle(Object.assign({}, ct.s || {}, patch));
+    const oldS = store.readS(r, c);
+    let s = merged.get(oldS);
+    if (s === undefined) { s = internStyle(Object.assign({}, oldS || {}, patch)); merged.set(oldS, s); }
+    store.setStyleBulk(r, c, s);
+    markDirtyKey(sh.name, r + '_' + c);
   }
   renderGrid();
 }

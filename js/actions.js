@@ -98,10 +98,16 @@ function colorPatch(key, color) {
   toast((key === 'col' ? '字体颜色' : '填充颜色') + '：' + color);
 }
 function numFmtApply(name) {
-  const ns = normSel(); pushUndo();
+  const ns = normSel(), sh = CS(), store = sh._store; pushUndo();
+  /* S6.19：同 applyFormat——直写列块，避免把整个选区物化成 live 活对象 */
+  /* 同 applyFormat：按原样式缓存合并结果，避免逐格 internStyle */
+  const merged = new Map();
   for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) {
-    const ct = ensureCell(r, c);
-    ct.s = internStyle(Object.assign({}, ct.s || {}, { fmt: name }));
+    const oldS = store.readS(r, c);
+    let s = merged.get(oldS);
+    if (s === undefined) { s = internStyle(Object.assign({}, oldS || {}, { fmt: name })); merged.set(oldS, s); }
+    store.setStyleBulk(r, c, s);
+    markDirtyKey(sh.name, r + '_' + c);
   }
   renderGrid(); toast('数字格式：' + name);
 }

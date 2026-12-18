@@ -312,3 +312,10 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 实测 20 行 × 3 列粘贴：结果逐格一致；新增 live 活对象 60 → 6（只剩公式格）。
 - 新增 test/paste-bulk.assert.js（6 条），已并入 CI 第 6 步。
 - 详见 docs/paste-bulk.md。
+
+## S6.22 计算层不物化（已完成）
+
+- computeCell 改用 readF 读公式，不再用 getCell（后者只为判断「有没有公式」却把格物化成 live）；脏键登记显式补上，语义不变。
+- 实测：粘贴含公式的区域后 live 6 → 0；全量异步重算 5 万公式格后 live = 0（此前有残留）。
+- 新增 test/calc-nolive.assert.js（10 条，含依赖图与撤销验证），已并入 CI 第 6 步。
+- 详见 docs/calc-nolive.md。

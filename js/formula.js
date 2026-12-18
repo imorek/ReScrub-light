@@ -556,9 +556,14 @@ function evalFormula(text, stack, at, preToks) {
 /* 单元格公式计算：重建该格入边后求值。下游重算由调用方决定（增量走 recalcFrom，
    全量走 recalcAll）；这样 charts / 填充等批量路径外层的 recalcAll 仍能兜底。 */
 function computeCell(r, c) {
-  const ct = getCell(r, c);
-  if (!ct || !ct.f) return;
-  const st = CS()._store;
+  const s = CS(), st = s._store;
+  /* S6.22：改用 readF 读公式，不再用 getCell——后者只是为了判断「有没有公式」，
+     却会把该格**物化成 live 活对象**（粘贴一整片公式时，每个公式格都进 live）。
+     readF 直接读列块，不物化。
+     脏键登记照旧（旧实现由 getCell 顺带登记，这里显式补上）。 */
+  const fml = st.readF(r, c);
+  if (!fml) return;
+  markDirtyKey(s.name, r + '_' + c);
   recalcFrom([r * st.maxc + c]);
 }
 /* 显式全量重算：重建整张表的依赖图，再按依赖深度优先一遍求值（替代原固定 4 轮全表扫）。

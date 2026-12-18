@@ -27,8 +27,19 @@ echo "   端口:     $PORT"
 echo "   配置档:   $PROFILE"
 
 cleanup() {
-  [ -n "${FF_PID:-}" ] && kill "$FF_PID" 2>/dev/null
-  [ -n "${SRV_PID:-}" ] && kill "$SRV_PID" 2>/dev/null
+  # Firefox 会派生子进程（内容进程等）：只杀父进程会让脚本挂在等待 coproc 关闭上。
+  # 先 TERM 整个子树，再 KILL 兜底。
+  for p in "${FF_PID:-}" "${SRV_PID:-}"; do
+    [ -n "$p" ] || continue
+    pkill -TERM -P "$p" 2>/dev/null || true
+    kill -TERM "$p" 2>/dev/null || true
+  done
+  sleep 0.3
+  for p in "${FF_PID:-}" "${SRV_PID:-}"; do
+    [ -n "$p" ] || continue
+    pkill -KILL -P "$p" 2>/dev/null || true
+    kill -KILL "$p" 2>/dev/null || true
+  done
   return 0
 }
 trap cleanup EXIT

@@ -153,6 +153,13 @@ function sheetCompactJsonInto(parts, sh) {
      性能：不能用「每列从 maxr-1 往下扫 existsRC」——100 列 × 30 万行就是 3000 万次调用；
      这里按列块直读一遍 tag/字段索引，顺带得到该列最后占用行。 */
   const cols = [], colLen = [], colIndex = [];
+  /* S6.39：一次扫出 live 中每列的最大行，避免每个列重复全量扫 live */
+  const liveMaxRow = new Map();
+  st.live.forEach(function (cell, idx) {
+    const rr = (idx / st.maxc) | 0, cc = idx - rr * st.maxc;
+    const cur = liveMaxRow.get(cc);
+    if (cur === undefined || rr > cur) liveMaxRow.set(cc, rr);
+  });
   for (let c = 0; c < st.maxc; c++) {
     const col = st.cols[c] || [];
     let last = -1;
@@ -172,10 +179,9 @@ function sheetCompactJsonInto(parts, sh) {
     }
     /* live 里的格（交互期未 compact）可能落在列块之外：只延长它自己那一列，
        不能把别的列的行数也拉长（否则数组被大量空串填充，体积反增）。 */
-    st.live.forEach(function (o, idx) {
-      const rr = (idx / st.maxc) | 0, cc = idx - rr * st.maxc;
-      if (cc === c && rr > last) last = rr;
-    });
+    /* S6.39：同异步版 —— live 的每列最大行一次扫出，避免每列重复全量扫 live */
+    const lm = liveMaxRow.get(c);
+    if (lm !== undefined && lm > last) last = lm;
     if (last >= 0) { colIndex.push(c); colLen.push(last + 1); }
   }
   const maxLen = colLen.reduce((a, b) => (b > a ? b : a), 0);
@@ -255,6 +261,13 @@ async function sheetCompactJsonIntoAsync(parts, sh, opts) {
   }
   /* 列有效长度：与同步版同样从后往前找最后占用行 */
   const cols = [], colLen = [], colIndex = [];
+  /* S6.39：一次扫出 live 中每列的最大行，避免每个列重复全量扫 live */
+  const liveMaxRow = new Map();
+  st.live.forEach(function (cell, idx) {
+    const rr = (idx / st.maxc) | 0, cc = idx - rr * st.maxc;
+    const cur = liveMaxRow.get(cc);
+    if (cur === undefined || rr > cur) liveMaxRow.set(cc, rr);
+  });
   for (let c = 0; c < st.maxc; c++) {
     const col = st.cols[c] || [];
     let last = -1;
@@ -271,10 +284,11 @@ async function sheetCompactJsonIntoAsync(parts, sh, opts) {
       }
       if (last >= 0) break;
     }
-    st.live.forEach(function (cell, idx) {
-      const rr = (idx / st.maxc) | 0, cc = idx - rr * st.maxc;
-      if (cc === c && rr > last) last = rr;
-    });
+    /* S6.39：live 的「每列最大行」一次扫出（liveMaxRow），
+       原实现在**每个列**都全量扫一遍 live —— 100 列 × 8 万活对象 = 800 万次；
+       在真实浏览器里实测多出 151 ms 的独占（本机 Node 的基准因为总先 compact 而没暴露）。 */
+    const lm = liveMaxRow.get(c);
+    if (lm !== undefined && lm > last) last = lm;
     if (last >= 0) { colIndex.push(c); colLen.push(last + 1); }
   }
   const maxLen = colLen.reduce((a, b) => (b > a ? b : a), 0);

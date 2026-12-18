@@ -74,8 +74,15 @@ function doReplace(dlg, all) {
   recalcAll(); renderGrid();
   box.innerHTML = n ? '已完成 ' + (all ? '全部' : '首个') + '替换，共 ' + n + ' 处' : '未找到匹配项';
 }
+/* 排序写回一格：直写列块（不建 live 活对象）。
+   S6.40：原实现逐格 ensureCell 把整个排序范围物化成 live ——
+   8 万格实测 live=80000，随后的快照因此慢 20 倍。
+   只搬 v/f/s/cmt 四个字段，与原实现逐字一致（目标格刚被清空过，err/link 本就为空）。 */
+function sortWriteCell(st, r, c, cell) {
+  st.putBulkOverride(r, c, { v: cell.v, f: cell.f, s: cell.s, cmt: cell.cmt });
+}
 function doSort(colIdx, desc, hasHeader, ns) {
-  const s = CS();
+  const s = CS(), st = s._store;
   const start = hasHeader ? ns.r1 + 1 : ns.r1;
   /* 键取扁平形态（数值或字符串），整行快照后一次排序：比较器不再逐次做 String() 转换，
      文本通道复用进程内唯一 Collator，纯数值列完全不进文本比较。 */
@@ -96,9 +103,9 @@ function doSort(colIdx, desc, hasHeader, ns) {
     for (let j = 0; j < src.length; j++) {
       const cell = src[j];
       if (!cell) continue;
-      const t = ensureCell(r, ns.c1 + j);
-      t.v = cell.v; t.f = cell.f; t.s = cell.s; t.cmt = cell.cmt;
-      if (t.f) computeCell(r, ns.c1 + j);
+      /* S6.40：直写列块，不物化 live 活对象（见 doSortAsync 的同名改动） */
+      sortWriteCell(st, r, ns.c1 + j, cell);
+      if (cell.f) computeCell(r, ns.c1 + j);
     }
   });
   recalcAll(); renderGrid();
@@ -113,7 +120,7 @@ async function doSortAsync(colIdx, desc, hasHeader, ns, opts) {
   const onProgress = typeof o.onProgress === 'function' ? o.onProgress : null;
   const yieldTo = typeof o.yieldTo === 'function' ? o.yieldTo : defaultYieldToMain;
   const signal = o.signal || null;
-  const s = CS();
+  const s = CS(), st = s._store;
   const start = hasHeader ? ns.r1 + 1 : ns.r1;
   const total = ns.r2 - start + 1;
   const rows = [], keys = [];
@@ -170,9 +177,11 @@ async function doSortAsync(colIdx, desc, hasHeader, ns, opts) {
       for (let j = 0; j < src.length; j++) {
         const cell = src[j];
         if (!cell) continue;
-        const t = ensureCell(r, ns.c1 + j);
-        t.v = cell.v; t.f = cell.f; t.s = cell.s; t.cmt = cell.cmt;
-        if (t.f) computeCell(r, ns.c1 + j);
+        /* S6.40：直写列块，不物化 live 活对象。
+           原实现逐格 ensureCell → 整个排序范围变成 live（8 万格实测 live=80000），
+           既吃内存，又让随后的快照慢 20 倍（真实浏览器实测 175 ms vs 8 ms）。
+           公式的值由阶段 5 的 recalcAllAsync 统一重算（原实现的行内 computeCell 是冗余的）。 */
+        sortWriteCell(st, r, ns.c1 + j, cell);
       }
     }
     if (onProgress) onProgress({ phase: 'write', done: end, total: order.length });

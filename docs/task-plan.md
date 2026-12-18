@@ -441,3 +441,13 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 冲突时不静默覆盖：面板给出「仍然覆盖保存 / 放弃改动并加载已存版本 / 取消」。
 - 新增 test/multitab-conflict.assert.js（11 条，假 IndexedDB + 假 locks）；完整 CI 全绿。
 - 详见 docs/multitab-conflict.md。
+
+## S6.39 / S6.40 真实浏览器实测揪出的两处 live 膨胀（已完成）
+
+- 起因：Node 基准总是先 compact，live 恒为空 → 凡是复杂度依赖 live.size 的路径都测不出来。
+- 真实浏览器实测（Firefox 162，8 万格）：排序后异步 v2 快照 291 ms / 独占 151 ms，live=80000。
+- S6.39：v2 快照列长度循环里「每列全量扫一遍 live」→ 一次扫出每列最大行（O(列×live) → O(live)）。
+- S6.40：排序写回逐格 ensureCell → 直写列块 putBulkOverride；同步/异步两条路径都改；live 80000 → 1。
+- 结果：排序后的异步 v2 快照 291 → 11 ms、最长独占 151 → 0 ms；异步排序最长独占 38 ms（同步版 223 ms 全程无心跳）。
+- 新增 test/live-bloat-guard.assert.js（10 条，按「live 遍历次数」计数判定，不靠计时）；完整 CI 全绿。
+- 详见 docs/browser-perf-live-bloat.md。

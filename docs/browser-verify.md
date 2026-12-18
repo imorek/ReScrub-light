@@ -99,3 +99,10 @@ WebDriver:NewSession → WebDriver:Navigate → WebDriver:ExecuteScript
 | 冷存储的 IndexedDB 真实读写 | **仍未验证**（本机 Firefox 的 IDB 后台进程报错；Chrome 未安装）。可用 fake-IDB 断言兜底，但真实环境仍缺证据 |
 | 多标签页并发写入的实际行为 | **前提已验证**（Web Locks 可用），**实现尚未做** → 现在可以开工 |
 | Worker 通道在真实浏览器里的**端到端**（`CalcWorker.run` 走我们的代码，而非探针里的最小 Worker） | 前提已验证；我们的 `js/calc-worker.js` 尚未在真实浏览器里跑过一次完整往返 → 可在下一轮补 |
+
+## 补充：真实浏览器的性能实测（S6.39/S6.40）
+
+- 新增 `test/browser/app-perf.js`：在真实浏览器里用 1 ms 心跳测「最长主线程独占」。
+- 实测揪出两处 Node 基准看不见的 live 膨胀（详见 `docs/browser-perf-live-bloat.md`）。
+- 修复后：异步排序最长独占 **38 ms**；同步排序 **223 ms 全程无心跳**（完全阻塞）；排序后异步快照 **11 ms / 独占 0 ms**。
+- IndexedDB 在本机 Firefox 的七种环境组合下均报同一个内部错误（`PBackgroundIDBFactory: message was deserialized, but contained an illegal value`）→ 判定为环境/浏览器问题，非本项目代码问题 ⚠️。

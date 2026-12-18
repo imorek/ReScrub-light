@@ -474,6 +474,8 @@ function autoSaveHint() {
   if (dot) dot.style.background = '#f0a92b';
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => { if (dot) dot.style.background = '#35b76a'; }, 900);
+  /* S6.42：这次改动算「有未保存内容」→ 触发自动保存计时（backend.js 提供实现） */
+  if (typeof beAutoSaveMarkDirty === 'function') beAutoSaveMarkDirty();
 }
 /* =======================================================================
    剪贴板

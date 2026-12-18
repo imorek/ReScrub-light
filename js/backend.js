@@ -184,6 +184,95 @@ function bePersistedMeta() {
     return rec || null;
   }).catch(function () { return null; });
 }
+/* ---------- S6.42 另存为 / 最近文件 ----------
+   原先「另存为」只弹一句「已另存为新工作簿」、
+   「最近使用」直接硬编码三条假数据 —— 都是假功能。
+   现在：另存为写入一条**独立命名**的快照记录（不覆盖 current），
+        最近文件列出真实存在的命名快照与 current。 */
+const BE_NAMED_PREFIX = 'named:';
+/* 列出本地已保存的快照（{ id, at, name }）；不支持时返回空数组（不编造） */
+function beListSnapshots() {
+  return beOpenSnapshotDB().then(function (db) {
+    return new Promise(function (resolve) {
+      let store;
+      try { store = beSnapshotTx(db, 'readonly'); } catch (e) { resolve([]); return; }
+      if (!store.getAll) { resolve([]); return; }
+      const req = store.getAll();
+      req.onsuccess = function () {
+        const rows = (req.result || []).map(function (r) {
+          return { id: r && r.id ? r.id : '', at: Number(r && r.at) || 0,
+            name: r && r.id && r.id.indexOf(BE_NAMED_PREFIX) === 0 ? r.id.slice(BE_NAMED_PREFIX.length) : (r && r.id === 'current' ? '当前工作簿' : '') };
+        });
+        rows.sort(function (a, b) { return b.at - a.at; });
+        resolve(rows);
+      };
+      req.onerror = function () { resolve([]); };
+    });
+  }).catch(function () { return []; });
+}
+/* 另存为：写一条命名快照（不覆盖 current，也不改变当前页的保存基线） */
+function saveWorkbookNamed(name) {
+  const nm = String(name || '').trim();
+  if (!nm) return Promise.resolve('empty-name');
+  if (typeof rsIsBusy === 'function' && rsIsBusy()) { if (typeof toast === 'function') toast('正在处理，请稍候'); return Promise.resolve('busy'); }
+  const at = Date.now(), snapshotId = blockOverflowNewSnapshotId();
+  if (typeof rsBusyEnter === 'function') rsBusyEnter();
+  const takeSnapshot = function () {
+    if (typeof snapshotCompactAsync === 'function') return snapshotCompactAsync({});
+    if (typeof snapshotCompact === 'function') return Promise.resolve(snapshotCompact());
+    return Promise.resolve(snapshot());
+  };
+  return takeSnapshot().then(function (json) {
+    return beOpenSnapshotDB().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        const tx = db.transaction(BE_SNAPSHOT_STORE, 'readwrite'), store = tx.objectStore(BE_SNAPSHOT_STORE);
+        store.put({ id: BE_NAMED_PREFIX + nm, json: json, at: at, snapshotId: snapshotId });
+        tx.oncomplete = function () { resolve(snapshotId); };
+        tx.onerror = function () { reject(tx.error || new Error('IndexedDB 写入失败')); };
+        tx.onabort = function () { reject(tx.error || new Error('IndexedDB 写入中止')); };
+      });
+    }).then(function () { return 'indexeddb'; }).catch(function () {
+      try { localStorage.setItem(BE_NAMED_PREFIX + nm, json); return 'localStorage'; } catch (e) { return 'failed'; }
+    });
+  }).then(function (where) {
+    if (typeof rsBusyLeave === 'function') rsBusyLeave();
+    return where;
+  }, function (e) {
+    if (typeof rsBusyLeave === 'function') rsBusyLeave();
+    throw e;
+  });
+}
+/* 打开一条命名快照（恢复工作簿） */
+function loadWorkbookNamed(id) {
+  const key = String(id || '');
+  if (!key) return Promise.resolve('empty');
+  return beOpenSnapshotDB().then(function (db) {
+    return new Promise(function (resolve) {
+      const req = beSnapshotTx(db, 'readonly').get(key);
+      req.onsuccess = function () { resolve(req.result || null); };
+      req.onerror = function () { resolve(null); };
+    });
+  }).then(function (rec) {
+    if (!rec || !rec.json) {
+      try { const j = localStorage.getItem(key); if (j) return { id: key, json: j, at: 0, snapshotId: '' }; } catch (e) { /* ignore */ }
+      return null;
+    }
+    return rec;
+  }).then(function (rec) {
+    if (!rec) return 'empty';
+    const json = String(rec.json);
+    try {
+      if (typeof restore === 'function') restore(json);
+      else { const data = JSON.parse(json); if (typeof applySnapshot === 'function') applySnapshot(data); }
+    } catch (e) { return 'error'; }
+    if (typeof renderGrid === 'function') renderGrid();
+    if (typeof renderSheetTabs === 'function') renderSheetTabs();
+    if (typeof layout === 'function') layout();
+    if (typeof invalidateGraph === 'function') invalidateGraph();
+    beTabSnapshotId = rec.snapshotId || '';
+    return 'indexeddb';
+  }).catch(function () { return 'error'; });
+}
 function beSaveLocalFallback(json, at, snapshotId) {
   try {
     localStorage.setItem(BE_SNAPSHOT_LS, json);
@@ -233,7 +322,11 @@ function saveWorkbookIDB(opts) {
         if (beSaveLocalFallback(json, at, snapshotId)) {
           return blockOverflowCompleteSnapshot(snapshotId, token).then(function () { return 'localStorage'; });
         }
-        return 'memory';
+        /* S6.42：IndexedDB 与 localStorage 都写不进去（如隐私模式 / 存储被禁用）。
+           旧实现返回 'memory'，界面却据此说「已回退到 localStorage 保存」——**这是谎报**。
+           实测：本机 headless Firefox 的 IndexedDB 与 localStorage 同时报 NS_ERROR_FAILURE。
+           现在如实返回 'failed'，界面明确告知没有保存成功。 */
+        return 'failed';
       });
     };
     return takeSnapshot().then(function (json) {
@@ -322,6 +415,61 @@ function beShowTable(dlg, headers, rows, note) {
 }
 function beShowText(dlg, text) { dlg.querySelector('.be-out').innerHTML = '<div class="empty">' + esc(text) + '</div>'; }
 /* S6.38：检测到别的标签页保存过 → 不静默覆盖，让用户选。 */
+/* S6.42：文件菜单「保存」与「自动保存」的统一出口。
+   返回值语义与 saveWorkbookIDB 一致：indexeddb / localStorage / conflict / busy / unavailable。
+   conflict（别的标签页保存过）**不自动覆盖**：弹独立对话框让用户选。 */
+function beSaveWorkbookUI(opts) {
+  if (typeof saveWorkbookIDB !== 'function') {
+    toast('当前环境不支持本地保存，请用「导出」保存为文件。');
+    return Promise.resolve('unavailable');
+  }
+  return saveWorkbookIDB(opts || {}).then(function (where) {
+    if (where === 'conflict') {
+      if (typeof bePromptSaveConflict === 'function') bePromptSaveConflict();
+      else toast('检测到其它标签页已保存过，请手动处理冲突。');
+      return where;
+    }
+    if (where === 'busy') { toast('正在处理其它操作，请稍候再保存。'); return where; }
+    if (where === 'indexeddb') toast('已保存到 IndexedDB。');
+    else if (where === 'localStorage') toast('IndexedDB 不可用，已回退到 localStorage 保存。');
+    else if (where === 'failed') toast('保存失败：浏览器拒绝了本地存储写入（可能是隐私模式或磁盘受限）。请改用「导出」保存为文件。');
+    else toast('保存未完成，请稍后重试。');
+    if (typeof beAutoSaveClearDirty === 'function') beAutoSaveClearDirty();
+    return where;
+  });
+}
+/* 独立弹窗形式的冲突处理（文件菜单 / 自动保存触发时用；面板里用 beShowSaveConflict 内嵌版） */
+function bePromptSaveConflict() {
+  if (typeof openDialog !== 'function') { toast('检测到其它标签页已保存过，请手动处理冲突。'); return; }
+  openDialog('saveConflictDlg');
+}
+/* ---- 自动保存（S6.42）：把 SYS_CFG.autoSave / autoSaveMin 从「摆设」变成真功能 ---- */
+let beAutoSaveTimer = null, beAutoSaveDirty = false;
+function beAutoSaveClearDirty() { beAutoSaveDirty = false; }
+function beAutoSaveMarkDirty() {
+  beAutoSaveDirty = true;
+  beAutoSaveSchedule();
+}
+function beAutoSaveSchedule() {
+  if (beAutoSaveTimer) { clearTimeout(beAutoSaveTimer); beAutoSaveTimer = null; }
+  if (typeof SYS_CFG === 'undefined' || !SYS_CFG.autoSave) return;
+  const min = SYS_CFG.autoSaveMin > 0 ? SYS_CFG.autoSaveMin : 10;
+  beAutoSaveTimer = setTimeout(function () {
+    beAutoSaveTimer = null;
+    if (!beAutoSaveDirty) { beAutoSaveSchedule(); return; }   /* 没有新改动就不必存 */
+    if (typeof saveWorkbookIDB !== 'function') return;
+    saveWorkbookIDB().then(function (where) {
+      if (where === 'busy') { beAutoSaveSchedule(); return; }        /* 忙则稍后再试 */
+      if (where === 'conflict') {
+        /* 自动保存**不覆盖**别人的版本：提示用户去处理 */
+        toast('检测到其它标签页已保存过，自动保存已暂停，请手动处理冲突。');
+        return;
+      }
+      if (where === 'indexeddb' || where === 'localStorage') beAutoSaveDirty = false;
+      beAutoSaveSchedule();
+    });
+  }, min * 60000);
+}
 function beShowSaveConflict(dlg) {
   const out = dlg.querySelector('.be-out');
   const html = [];
@@ -382,7 +530,10 @@ function beRun(cmd, dlg) {
     saveWorkbookIDB().then(function (where) {
       if (where === 'conflict') { beShowSaveConflict(dlg); return; }
       if (where === 'busy') { beShowText(dlg, '正在处理其它操作，请稍候再保存。'); return; }
-      beShowText(dlg, where === 'indexeddb' ? '已保存到 IndexedDB（current）。' : 'IndexedDB 不可用或写入失败，已回退到 localStorage 保存。');
+      if (where === 'indexeddb') beShowText(dlg, '已保存到 IndexedDB（current）。');
+      else if (where === 'localStorage') beShowText(dlg, 'IndexedDB 不可用或写入失败，已回退到 localStorage 保存。');
+      else if (where === 'failed') beShowText(dlg, '保存失败：浏览器拒绝了本地存储写入（IndexedDB 与 localStorage 均不可用）。请改用「导出」保存为文件。');
+      else beShowText(dlg, '保存未完成，请稍后重试。');
     });
     return;
   }

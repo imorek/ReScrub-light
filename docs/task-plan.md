@@ -460,3 +460,13 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 脏键必须显式 markDirtyKey（原先由 ensureCell 顺带登记，改为直写后不登记会导致撤销漏改动）。
 - 验证：新增 test/bulk-fill-parity.assert.js（15 条）——把旧实现逐字抄成参考函数，两张表分别跑新旧实现，逐格逐字段（v/f/s/cmt/link/err）对拍；含「填充确实改了内容」自检与「撤销还原」断言。
 - 详见 docs/bulk-fill-nolive.md。
+
+## S6.42 保存/另存为/自动保存/最近文件/数据恢复 假功能清理（已完成）
+
+- 审出五个假功能：保存只 toast「已保存」、另存为只 toast、最近使用与数据恢复硬编码假数据、autoSave 只存不生效、备份路径浏览器写不了。
+- 保存改走 beSaveWorkbookUI（真落盘，带 S6.38 冲突判定）；另存为写命名快照 named:<名称>（不覆盖 current）并可恢复。
+- 新增 beListSnapshots：最近使用/数据恢复列真实快照，没有就如实说没有。
+- 自动保存真做：autoSaveHint → beAutoSaveMarkDirty → 定时器；无新改动不存、忙则重试、冲突绝不自动覆盖。
+- 真实浏览器测试揪出谎报：本机 Firefox 的 IndexedDB 与 localStorage 同时不可用（NS_ERROR_FAILURE），旧界面却称「已回退到 localStorage 保存」→ 改为返回 failed 并如实提示。
+- 新增 test/save-real.assert.js（19 条，假 IndexedDB）；完整 CI 全绿。
+- 详见 docs/save-real.md。

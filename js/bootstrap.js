@@ -229,8 +229,111 @@ Object.assign(DIALOGS, {
   dataTableDlg: { title: '模拟运算表', width: 460, body: () => '<div class="frow"><label>输入引用行的单元格</label><input class="inp" placeholder="如 $B$1"></div><div class="frow"><label>输入引用列的单元格</label><input class="inp" placeholder="如 $B$2"></div><div class="hint">模拟运算表用于观察一个或两个变量变化时公式结果的变化情况。</div>', foot: [{ label: '取消' }, { label: '确定', cls: 'pri', fn: function () { toast('已创建模拟运算表'); } }] },
   subtotalDlg: { title: '分类汇总', width: 460, body: function () { const ns = normSel(); return '<div class="frow"><label>分类字段</label><select class="sel"><option>' + colName(ns.c1) + ' 列</option></select></div><div class="frow"><label>汇总方式</label><select class="sel"><option>求和</option><option>计数</option><option>平均值</option><option>最大值</option><option>最小值</option></select></div><div class="frow"><label>选定汇总项</label><span class="hint">' + colName(ns.c1 + 1) + ' 列 · ' + colName(ns.c1 + 2) + ' 列</span></div><div class="hint">分类汇总会先按分类字段排序，再插入汇总行。</div>'; }, foot: [{ label: '取消' }, { label: '确定', cls: 'pri', fn: function () { const ns = normSel(); const at = ns.r2 + 1; rsStructureAsync(function (o) { return insertRowsAsync(at, 1, o).then(function () { setCellInput(at, ns.c1, '=SUM(' + refOf(ns.r1, ns.c1) + ':' + refOf(ns.r2, ns.c1) + ')'); return typeof recalcAllAsync === 'function' ? recalcAllAsync({}) : recalcAll(); }).then(function () { renderGrid(); }); }, '已插入分类汇总行');   /* 提示由 rsStructureAsync 统一发，避免两次 toast */ } }] },
   translateDlg: { title: '翻译', width: 460, body: () => '<div class="frow"><label>翻译源</label><input class="inp" value="' + esc(infoText()) + '"></div><div class="frow"><label>译文语言</label><select class="sel"><option>中文（简体）</option><option>英语（美国）</option><option>日语</option><option>韩语</option></select></div><div class="frow"><label>译文</label><input class="inp" value="' + esc(infoText()) + '（译文）"></div><div class="hint">翻译功能由在线服务提供，演示环境仅展示界面流程。</div>', foot: [{ label: '取消' }, { label: '替换原文', cls: 'pri', fn: function () { toast('已替换所选内容'); } }] },
-  recoveryDlg: { title: '数据恢复', width: 460, body: () => '<div class="hint" style="line-height:2">数据恢复可扫描备份中心中的历史版本，找回未保存或误删除的内容。<br><br>最近的自动备份：<br>· 工作簿1 — 今天 15:20<br>· 工作簿1 — 今天 14:45<br>· 工作簿1 — 今天 13:02</div>', foot: [{ label: '关闭', cls: 'pri' }] },
-  backupDlg: { title: '备份中心', width: 500, body: () => '<div class="frow"><label>开启自动备份</label><select class="sel"><option>每 10 分钟</option><option>每 30 分钟</option><option>每小时</option><option>关闭</option></select></div><div class="frow"><label>备份路径</label><input class="inp" value="C:\\\\Users\\\\WPS\\\\Backup"></div><div class="hint">开启后，即使意外关闭程序也能从备份中心找回工作簿内容。</div>', foot: [{ label: '取消' }, { label: '确定', cls: 'pri', fn: function () { toast('备份设置已保存'); } }] },
+  /* S6.42：原先这里**硬编码**了三条假的备份记录（工作簿1 — 今天 15:20 …）——
+     既是假功能，也是项目明令禁止的「硬编码漂移数据」。
+     现在列出**真实存在**的本地快照；一个都没有就如实说没有。 */
+  recoveryDlg: {
+    title: '数据恢复', width: 460,
+    body: function () { return '<div class="hint" id="recList">正在读取本地保存的版本…</div>'; },
+    foot: [{ label: '关闭', cls: 'pri' }],
+    onOpen: function (dlg) {
+      const box = dlg.querySelector('#recList');
+      const render = function (rows) {
+        if (!rows || !rows.length) { box.innerHTML = '<div class="empty">本地没有可恢复的版本（尚未保存过工作簿，或浏览器拒绝了本地存储写入）。</div>'; return; }
+        box.innerHTML = '<div class="hint" style="line-height:2">可恢复的本地版本：</div>' + rows.map(function (r) {
+          const t = r.at ? new Date(r.at).toLocaleString() : '（无时间信息）';
+          return '<div class="frow"><label>' + esc(r.name || r.id) + '</label><span class="hint">' + esc(t) + '</span>' +
+            '<button data-rid="' + esc(r.id) + '">恢复</button></div>';
+        }).join('');
+        Array.prototype.forEach.call(box.querySelectorAll('[data-rid]'), function (btn) {
+          btn.onclick = function () {
+            const id = btn.getAttribute('data-rid');
+            if (typeof loadWorkbookNamed !== 'function') { toast('无法读取本地保存。'); return; }
+            loadWorkbookNamed(id).then(function (w) {
+              if (w === 'empty') toast('该版本已不存在。');
+              else if (w === 'error') toast('恢复失败：快照内容无法解析。');
+              else toast('已恢复工作簿。');
+            });
+          };
+        });
+      };
+      if (typeof beListSnapshots !== 'function') { render([]); return; }
+      beListSnapshots().then(render);
+    }
+  },
+  /* S6.42：多标签页写入冲突的处理对话框（文件菜单保存 / 自动保存冲突时弹出） */
+  /* S6.42：另存为（写一条命名快照） */
+  saveAsDlg: {
+    title: '另存为', width: 440,
+    body: function () { return '<div class="frow"><label>名称</label><input class="inp" id="saName" placeholder="例如：8月报表"></div><div class="hint">保存到浏览器本地存储（IndexedDB）；不会覆盖当前工作簿的自动保存版本。</div>'; },
+    foot: [{ label: '取消' }, { label: '确定', cls: 'pri', fn: function (dlg) {
+      const inp = dlg.querySelector('#saName');
+      const nm = inp ? inp.value : '';
+      if (!nm.trim()) { toast('请输入名称。'); return; }
+      if (typeof saveWorkbookNamed !== 'function') { toast('当前环境不支持本地保存。'); return; }
+      saveWorkbookNamed(nm).then(function (w) {
+        if (w === 'indexeddb') toast('已另存为「' + nm.trim() + '」。');
+        else if (w === 'localStorage') toast('IndexedDB 不可用，已回退到 localStorage 另存为「' + nm.trim() + '」。');
+        else if (w === 'busy') toast('正在处理，请稍候。');
+        else toast('另存为失败。');
+      });
+    } }]
+  },
+  /* S6.42：最近文件（列真实存在的本地快照，可点击恢复） */
+  recentDlg: {
+    title: '最近使用', width: 480,
+    body: function (ctx) {
+      const rows = (ctx && ctx.rows) || [];
+      if (!rows.length) return '<div class="empty">本地还没有保存过的工作簿。</div>';
+      return '<div class="be-list">' + rows.map(function (r) {
+        const t = r.at ? new Date(r.at).toLocaleString() : '（无时间信息）';
+        return '<div class="frow"><label>' + esc(r.name || r.id) + '</label><span class="hint">' + esc(t) + '</span>' +
+          '<button data-rid="' + esc(r.id) + '">打开</button></div>';
+      }).join('') + '</div>';
+    },
+    foot: [{ label: '关闭', cls: 'pri' }],
+    /* 打开按钮：恢复对应的命名快照 */
+    onOpen: function (dlg, ctx) {
+      Array.prototype.forEach.call(dlg.querySelectorAll('[data-rid]'), function (btn) {
+        btn.onclick = function () {
+          const id = btn.getAttribute('data-rid');
+          if (typeof loadWorkbookNamed !== 'function') { toast('无法读取本地保存。'); return; }
+          loadWorkbookNamed(id).then(function (w) {
+            if (w === 'empty') toast('该快照已不存在。');
+            else if (w === 'error') toast('恢复失败：快照内容无法解析。');
+            else toast('已恢复工作簿。');
+          });
+        };
+      });
+    }
+  },
+  saveConflictDlg: {
+    title: '保存冲突', width: 460,
+    body: function () { return '<div class="hint" style="line-height:2">检测到<strong>另一个标签页</strong>已经保存过这个工作簿。<br>直接保存会丢弃对方的改动，请选择处理方式：</div>'; },
+    foot: [
+      { label: '仍然覆盖保存', cls: 'pri', fn: function () { if (typeof saveWorkbookIDB === 'function') saveWorkbookIDB({ force: true }).then(function (w) { toast(w === 'indexeddb' ? '已覆盖保存到 IndexedDB。' : '已覆盖保存（回退到 localStorage）。'); if (typeof beAutoSaveClearDirty === 'function') beAutoSaveClearDirty(); }); } },
+      { label: '放弃改动并加载已存版本', fn: function () { if (typeof loadWorkbookIDB === 'function') loadWorkbookIDB().then(function (w) { toast(w === 'empty' ? '没有可恢复的工作簿快照。' : '已从 ' + w + ' 恢复工作簿。'); }); } },
+      { label: '取消' }
+    ]
+  },
+  /* S6.42：原先的「备份路径 C:\\Users\\WPS\\Backup」是**假字段**（浏览器不能写任意磁盘路径），
+     「确定」也只是弹提示什么也没做。现在接上真的自动保存设置，路径说明改为如实描述。 */
+  backupDlg: {
+    title: '备份中心', width: 500,
+    body: function () {
+      return '<div class="frow"><label>开启自动备份</label><select class="sel" id="bkAuto"><option value="0">关闭</option><option value="10">每 10 分钟</option><option value="30">每 30 分钟</option><option value="60">每小时</option></select></div>' +
+        '<div class="frow"><label>备份位置</label><input class="inp" value="浏览器本地存储（IndexedDB / localStorage）" disabled></div>' +
+        '<div class="hint">浏览器应用无法写入任意磁盘路径；自动备份会把工作簿存到本页面的本地存储中，关闭页面后仍可从「加载工作簿」恢复。</div>';
+    },
+    foot: [{ label: '取消' }, { label: '确定', cls: 'pri', fn: function (dlg) {
+      const sel = dlg.querySelector('#bkAuto');
+      const min = sel ? parseInt(sel.value, 10) : 0;
+      SYS_CFG.autoSave = !!(min > 0);
+      if (min > 0) SYS_CFG.autoSaveMin = min;
+      if (typeof beAutoSaveSchedule === 'function') beAutoSaveSchedule();
+      toast(SYS_CFG.autoSave ? ('已开启自动保存：每 ' + SYS_CFG.autoSaveMin + ' 分钟一次（存到浏览器本地存储）。') : '已关闭自动保存。');
+    } }]
+  },
   settingsDlg: {
     title: '系统设置', width: 580,
     body: function () { return sysCfgBody(); },
@@ -824,9 +927,23 @@ Object.assign(ACTIONS, {
   dataImport: fileOpen,                 /* 数据选项卡「导入数据」与文件菜单「打开文件…」同一入口 */
   memDiag: memDiagDlg,                  /* 数据选项卡「内存诊断」 */
   fileExportCsv2: function () { runAction('fileExportCsv'); },
-  fileRecent: () => toast('最近使用：工作簿1、销售统计表、季度报表'),
-  fileSave: function () { toast('工作簿已保存'); autoSaveHint(); },
-  fileSaveAs: () => toast('已另存为新工作簿'),
+  /* S6.42：原先硬编码三条假文件名。现在列出**真实存在**的本地快照；没有就如实说没有。 */
+  fileRecent: function () {
+    if (typeof beListSnapshots !== 'function') { toast('无法读取本地保存列表。'); return; }
+    beListSnapshots().then(function (rows) {
+      if (!rows || !rows.length) { toast('本地还没有保存过的工作簿。'); return; }
+      openDialog('recentDlg', { rows: rows });
+    });
+  },
+  /* S6.42：原先只 toast「工作簿已保存」——**假功能**（实际什么都没存）。
+     现在真的落盘：走 backend.js 的 saveWorkbookIDB（含 S6.38 的多标签页冲突判定）。 */
+  fileSave: function () {
+    if (typeof beSaveWorkbookUI === 'function') return beSaveWorkbookUI();
+    toast('当前环境不支持本地保存，请用「导出」保存为文件。');
+    return Promise.resolve('unavailable');
+  },
+  /* S6.42：原先只 toast「已另存为新工作簿」（假功能）。现在真的写一条命名快照。 */
+  fileSaveAs: function () { openDialog('saveAsDlg'); },
   fileExportPdf: () => toast('已导出为 PDF（演示环境）'),
   fileExportImg: () => toast('已导出为 PNG 图片（演示环境）'),
   fileExportCsv: function () {

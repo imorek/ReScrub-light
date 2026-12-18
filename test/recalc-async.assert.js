@@ -150,6 +150,34 @@ function ok(cond, name, detail) {
     ok(run('curSheet') === 1, '多表异步重算结束后恢复原活动表（回到调用前的当前表）', run('curSheet'));
   }
 
+  /* ---- 9. 并发重算不互相污染（互证发现的真实缺陷回归锁定） ---- */
+  {
+    run('sheets=[mkSheet("A"),mkSheet("B")];curSheet=0;setGridRows(400);');
+    for (let si = 0; si < 2; si++) {
+      run('curSheet=' + si + ';');
+      for (let r = 0; r < 300; r++) {
+        const a0 = ctx.ensureCell(r, 0); a0.v = String(r); a0.f = '';
+        const f = ctx.ensureCell(r, 1); f.f = '=A' + (r + 1) + '*2'; f.v = '';
+      }
+      ctx.CS()._store.compact();
+    }
+    run('curSheet=0;');
+    const seen = [];
+    const bsName = () => run('buildingSheet===null?"null":buildingSheet.name');
+    const p1 = ctx.recalcAllAsync({ sliceMs: 0.001, onProgress: () => { seen.push('A:' + bsName()); } });
+    await new Promise(res => setTimeout(res, 2));
+    run('curSheet=1;');
+    const p2 = ctx.recalcAllAsync({ sliceMs: 0.001, onProgress: () => { seen.push('B:' + bsName()); } });
+    await p1; await p2;
+    ok(!seen.some(x => x.indexOf('null') >= 0), '并发重算期间 buildingSheet 始终有效（不为 null）', seen.slice(0, 4));
+    ok(seen.filter(x => x[0] === 'A').every(x => x.endsWith('A')), 'A 轮重算全程以 A 表为 buildingSheet', seen.filter(x => x[0] === 'A').slice(0, 3));
+    ok(seen.filter(x => x[0] === 'B').every(x => x.endsWith('B')), 'B 轮重算全程以 B 表为 buildingSheet', seen.filter(x => x[0] === 'B').slice(0, 3));
+    const aRefs = run('sheets[0]._ref ? sheets[0]._ref.size : -1');
+    const bRefs = run('sheets[1]._ref ? sheets[1]._ref.size : -1');
+    ok(aRefs === 300, 'A 表依赖图完整（300 条引用全部记在 A 表上）', aRefs);
+    ok(bRefs === 300, 'B 表依赖图完整（300 条引用全部记在 B 表上）', bRefs);
+  }
+
   console.log('\n=== 异步分片重算断言汇总 ===');
   console.log('PASS ' + pass + ' / FAIL ' + fail);
   if (fail) console.log('失败项：\n  - ' + bad.join('\n  - '));

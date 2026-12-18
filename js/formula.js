@@ -579,6 +579,10 @@ function recalcGraphAll() {
    实测 30 万公式格的同步 recalcAll() 独占主线程 1775 ms，是目前最长的一条阻塞。
    依赖求值仍在 evalWindow 内部递归完成（cellValue → evalWindow），
    因此切片边界不会破坏拓扑顺序：每次外层 evalWindow 调用都是自洽的。 */
+/* 互证发现：并发两次异步重算会互相污染——后一轮把全局 buildingSheet 换掉后，
+   前一轮继续求值时 evalWindow 记的是**后一轮那张表**的 _ref / _dep，
+   于是前一轮的引用关系被记到了错误的表上（实测 A 表 300 条引用全进了 B 表的图）。
+   详见下方 recalcAllAsync 的串行化说明。 */
 async function recalcGraphAllAsync(opts) {
   const o = opts || {};
   const sliceMs = o.sliceMs > 0 ? o.sliceMs : 12;
@@ -605,13 +609,30 @@ async function recalcGraphAllAsync(opts) {
       }
     }
   } finally {
-    buildingSheet = null;
+    /* 只有仍是最新的一轮才清理全局窗口状态 */
+    buildingSheet = null; pendingSet = null;
   }
   /* 循环依赖仍走旧版 4 轮递归（同步、罕见路径），语义与 recalcAll 保持一致 */
   if (s._hasCycle) recalcAllLegacy();
+  return { cancelled: false, superseded: false, cells: 0 };
 }
+/* 互证发现：并发两次异步重算会互相污染——计算层用**全局**窗口状态
+   （buildingSheet / curRefs / pendingSet / recalcWin），两次重算重叠时后一轮
+   会把 buildingSheet 换掉，前一轮继续求值就把引用记到了**错的表**上
+   （实测 A 表 300 条引用全进了 B 表的依赖图，后续增量重算随之失真）。
+   对照树用「世代号」让旧轮自我终止，但那样旧表的依赖图会停在半途
+   （实测 A 表只记了 100/300 条），后续增量重算同样不可靠。
+   这里改用**串行化**：重算排队，前一轮结束才跑下一轮——
+   全局窗口状态因此始终独占，依赖图也必然完整。 */
+let recalcChain = Promise.resolve();
 /* 异步全量重算：冷块先预加载，再分片重算。 */
 async function recalcAllAsync(opts) {
+  const task = function () { return recalcAllAsyncInner(opts); };
+  const p = recalcChain.then(task, task);
+  recalcChain = p.then(function () {}, function () {});
+  return p;
+}
+async function recalcAllAsyncInner(opts) {
   const s = CS();
   s._recalcPending = false;
   if (s._store.hasCold()) {

@@ -234,7 +234,15 @@ function blockOverflowGetAdapter(store) {
   if (!blockOverflowAdapter) blockOverflowAdapter = blockOverflowDefaultAdapter();
   return blockOverflowAdapter;
 }
-function blockOverflowSetAdapter(adapter) { blockOverflowAdapter = adapter; }
+function blockOverflowSetAdapter(adapter) {
+  if (adapter === blockOverflowAdapter) return;
+  blockOverflowAdapter = adapter;
+  /* 适配器更换（测试注入 / 降级重建）：旧适配器上的落盘标记不再可信，
+     表与 intern 映射保留（id 命名空间连续），但后续要整片重写。 */
+  blockOverflowStrFlushMark = 0;
+  blockOverflowStrShardRevs = new Map();
+  blockOverflowStrRev = 0;
+}
 /* 批量写入口：适配器没有 putMany 时退回逐条 put（兼容旧注入与测试桩）。 */
 function blockOverflowPutMany(adapter, records) {
   if (!records || !records.length) return Promise.resolve('none');
@@ -244,39 +252,279 @@ function blockOverflowPutMany(adapter, records) {
   }, Promise.resolve());
 }
 
+/* ===========================================================================
+ * B1 跨块共享字符串（块记录 v3 + strtab 分片持久化）
+ * ---------------------------------------------------------------------------
+ * 背景：v2 块记录把字符串字面量内联，同一字符串在 N 个块存 N 份；200 万格换出
+ *       后磁盘 59.8 MB。本模块把字符串提升为**工作簿级冷资产**：
+ *         · 块记录 v3 的字符串槽位（vals 文本格、extras 的 f/cmt/err/link）
+ *           只存全局字符串表 id；数值槽位不变；
+ *         · 字符串表按 65536 条/片持久化为独立记录（id 形如 strtab:0001），
+ *           append-only：换出时只写新增/变更片；
+ *         · manifest 的 strtab 段钉住每片 id + rev，换入 v3 前校验 rev 并重建
+ *           整表；清单丢失时扫全量 strtab:* 记录兜底重建。
+ * 边界：内存态 SheetStore 的 strTab/strMap（表级 intern）结构不动；本表是冷资产
+ *       级、跨换出/换入稳定的 id 命名空间，且只增不减（压实留作后续）。
+ * ========================================================================== */
+const BLOCK_OVERFLOW_STR_SHARD = 65536;        /* strtab 分片容量 */
+const BLOCK_OVERFLOW_STR_PREFIX = 'strtab:';
+let blockOverflowStrTab = [];                  /* 工作簿级字符串表：全局 id = 下标 */
+let blockOverflowStrMap = new Map();           /* 字面量 → 全局 id（intern 语义） */
+let blockOverflowStrSession = false;          /* 本会话已 intern/已装载 → 模块态即权威 */
+let blockOverflowStrFlushMark = 0;             /* 已落盘片覆盖到的全局 id 上界 */
+let blockOverflowStrShardRevs = new Map();     /* 片 from → rev（manifest 钉住用） */
+let blockOverflowStrRev = 0;                   /* strtab 段 rev（每次落片 +1） */
+let blockOverflowStrLoadError = null;          /* strtab 装载失败原因（换入 v3 前检查） */
+function blockOverflowStrShardId(k) { return 'strtab:' + String(k + 1).padStart(4, '0'); }
+/* 字面量 intern 进工作簿级表，返回全局 id（strMap 已是去重，不引入内容哈希）。 */
+function blockOverflowInternStr(s) {
+  let id = blockOverflowStrMap.get(s);
+  if (id === undefined) {
+    id = blockOverflowStrTab.length;
+    blockOverflowStrTab.push(s); blockOverflowStrMap.set(s, id);
+    blockOverflowStrSession = true;
+  }
+  return id;
+}
+/* 需要落盘的片：[start, 当前长度)，start 为上次落盘标记所在片边界（含未满尾片的
+ * 追加重写）；无新增则返回空。flushMark 之后追加的字符串会重写其所在片。 */
+function blockOverflowStrShardRecords() {
+  const out = [];
+  const len = blockOverflowStrTab.length;
+  if (len <= blockOverflowStrFlushMark) return out;
+  for (let from = Math.floor(blockOverflowStrFlushMark / BLOCK_OVERFLOW_STR_SHARD) * BLOCK_OVERFLOW_STR_SHARD;
+       from < len; from += BLOCK_OVERFLOW_STR_SHARD) {
+    const rev = ++blockOverflowSeq, id = blockOverflowStrShardId((from / BLOCK_OVERFLOW_STR_SHARD) | 0);
+    blockOverflowStrShardRevs.set(from, rev);
+    out.push({ id: id, version: 3, rev: rev, at: Date.now(), from: from,
+      strs: blockOverflowStrTab.slice(from, Math.min(from + BLOCK_OVERFLOW_STR_SHARD, len)) });
+  }
+  return out;
+}
+function blockOverflowStrMarkFlushed() {
+  if (blockOverflowStrTab.length > blockOverflowStrFlushMark) {
+    blockOverflowStrFlushMark = blockOverflowStrTab.length; blockOverflowStrRev++;
+  }
+}
+/* manifest 的 strtab 段：钉住全部已落盘片的 id + rev + from（校验锚点）。 */
+function blockOverflowStrTabSegment() {
+  if (!blockOverflowStrTab.length) return null;
+  const shards = [];
+  const count = Math.ceil(blockOverflowStrTab.length / BLOCK_OVERFLOW_STR_SHARD);
+  for (let k = 0; k < count; k++) {
+    const from = k * BLOCK_OVERFLOW_STR_SHARD, rev = blockOverflowStrShardRevs.get(from);
+    if (rev !== undefined) shards.push({ id: blockOverflowStrShardId(k), rev: rev, from: from });
+  }
+  return { rev: blockOverflowStrRev, shards: shards };
+}
+/* 由片记录重建整表：片必须自 0 起无缝衔接（from 连续、字面量全为字符串）。 */
+function blockOverflowStrTabInstallShards(shards) {
+  shards.sort(function (a, b) { return a.from - b.from; });
+  const table = [];
+  for (let i = 0; i < shards.length; i++) {
+    const sh = shards[i];
+    if (!sh || sh.version !== 3 || !Number.isInteger(sh.from) || sh.from < 0 ||
+        sh.from % BLOCK_OVERFLOW_STR_SHARD !== 0 || sh.from !== table.length ||
+        !Array.isArray(sh.strs)) throw new Error('strtab 片格式非法');
+    for (let j = 0; j < sh.strs.length; j++) {
+      if (typeof sh.strs[j] !== 'string') throw new Error('strtab 片内容非法');
+      table.push(sh.strs[j]);
+    }
+    blockOverflowStrShardRevs.set(sh.from, sh.rev);
+  }
+  blockOverflowStrTab = table;
+  blockOverflowStrMap = new Map();
+  for (let i = 0; i < table.length; i++) if (!blockOverflowStrMap.has(table[i])) blockOverflowStrMap.set(table[i], i);
+  /* 装载来源即当前适配器：视为已落盘，本会话后续只写新增字符串所在片 */
+  blockOverflowStrFlushMark = table.length;
+  blockOverflowStrSession = true;
+}
+/* 换入 v3 前确保字符串表就绪：本会话已 intern 则模块态即权威；否则按清单装载，
+ * 清单缺失/无段时扫全量 strtab:* 记录兜底（崩溃后自救）。校验失败不 reject，
+ * 记录在 blockOverflowStrLoadError，由 loadBlock 在 v3 安装前抛出。 */
+function blockOverflowEnsureStrTab(adapter) {
+  if (blockOverflowStrSession) return Promise.resolve();
+  const ad = adapter || blockOverflowGetAdapter();
+  blockOverflowStrLoadError = null;
+  return ad.get(BLOCK_OVERFLOW_MANIFEST).then(function (manifest) {
+    const seg = manifest && manifest.strtab;
+    if (seg && Array.isArray(seg.shards)) {
+      return Promise.all(seg.shards.map(function (pin) { return ad.get(pin.id); })).then(function (shards) {
+        for (let i = 0; i < seg.shards.length; i++) {
+          const sh = shards[i], pin = seg.shards[i];
+          if (!sh || sh.version !== 3 || sh.rev !== pin.rev || sh.from !== pin.from)
+            throw new Error('strtab 片 rev 校验失败：' + pin.id);
+        }
+        blockOverflowStrTabInstallShards(shards.slice());
+      });
+    }
+    if (typeof ad.all !== 'function') { blockOverflowStrSession = true; return; }
+    return ad.all().then(function (records) {
+      if (!records) { blockOverflowStrSession = true; return; }
+      const byId = new Map();
+      records.forEach(function (r) {
+        if (r && typeof r.id === 'string' && r.id.lastIndexOf(BLOCK_OVERFLOW_STR_PREFIX, 0) === 0)
+          byId.set(r.id, blockOverflowNewest(byId.get(r.id), r));
+      });
+      const shards = Array.from(byId.values()).sort(function (a, b) { return a.from - b.from; });
+      if (shards.length) blockOverflowStrTabInstallShards(shards);
+      else blockOverflowStrSession = true;
+    });
+  }).catch(function (e) {
+    blockOverflowStrLoadError = e && e.message ? e : new Error('strtab 读取失败');
+  });
+}
+/* v3 记录 → v2 形态：把字符串 id 还原为字面量（越界/非法即拒），之后走 v2 安装路径。 */
+function blockOverflowRecordV3ToV2(record, strTab) {
+  if (!Array.isArray(strTab)) throw new Error('v3 Block 记录缺少字符串表（strtab 未就绪）');
+  if (record.strs !== undefined && !Array.isArray(record.strs)) throw new Error('Block v3 strs 非法');
+  if (!Array.isArray(record.pos) || !Array.isArray(record.vals) || record.pos.length !== record.vals.length)
+    throw new Error('Block 紧凑记录无效');
+  const vals = new Array(record.pos.length);
+  for (let i = 0; i < record.pos.length; i++) {
+    const v = record.vals[i];
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      const id = v.str;
+      if (!Number.isInteger(id) || id < 0 || id >= strTab.length) throw new Error('Block 字符串 id 越界');
+      vals[i] = strTab[id];
+    } else if (typeof v === 'number' || v === '') vals[i] = v;
+    else throw new Error('Block v3 值槽非法');
+  }
+  const ex = record.extras || {};
+  const resolved = { f: [], s: [], cmt: [], err: [], link: [] };
+  const fields = ['f', 'cmt', 'err', 'link'];
+  for (let fi = 0; fi < fields.length; fi++) {
+    const key = fields[fi], list = ex[key] || [];
+    for (let j = 0; j < list.length; j++) {
+      const at = list[j] && list[j][0], id = list[j] && list[j][1];
+      if (!Number.isInteger(at) || at < 0 || at >= record.n) throw new Error('Block 稀疏字段无效');
+      if (!Number.isInteger(id) || id < 0 || id >= strTab.length) throw new Error('Block 字符串 id 越界');
+      resolved[key].push([at, strTab[id]]);
+    }
+  }
+  const sList = ex.s || [];
+  for (let j = 0; j < sList.length; j++) resolved.s.push([sList[j][0], sList[j][1]]);
+  return { id: record.id, version: 2, rev: record.rev, at: record.at, sheet: record.sheet,
+    baseSnapshotId: record.baseSnapshotId, baseLoaded: record.baseLoaded,
+    c: record.c, b: record.b, n: record.n, pos: record.pos, vals: vals, extras: resolved };
+}
+/* 旧 v1/v2 记录 → v3：字面量 intern 进工作簿级表，id 化后重发；保留原 id/rev/at，
+ * 同 id 覆盖即「删旧块记录」，冷块元数据的 rev/at 口径保持连续。 */
+function blockOverflowMigrateRecord(record) {
+  if (!record || (record.version !== 1 && record.version !== 2)) return null;
+  const pos = [], vals = [], extras = { f: [], s: [], cmt: [], err: [], link: [] };
+  const newIds = new Set();
+  const base = blockOverflowStrTab.length;
+  const putStr = function (s) { const id = blockOverflowInternStr(s); if (id >= base) newIds.add(id); return id; };
+  if (record.version === 2) {
+    for (let i = 0; i < record.pos.length; i++) {
+      const v = record.vals[i];
+      pos.push(record.pos[i]);
+      vals.push(typeof v === 'string' ? { str: putStr(v) } : v);
+    }
+    const ex = record.extras || {};
+    for (const key of ['f', 'cmt', 'err', 'link']) {
+      const list = ex[key] || [];
+      for (let j = 0; j < list.length; j++)
+        extras[key].push([list[j][0], typeof list[j][1] === 'string' ? putStr(list[j][1]) : list[j][1]]);
+    }
+    const sList = ex.s || [];
+    for (let j = 0; j < sList.length; j++) extras.s.push([sList[j][0], sList[j][1]]);
+  } else {
+    for (let i = 0; i < record.cells.length; i++) {
+      const entry = record.cells[i], at = entry[0], cell = entry[1];
+      pos.push(at);
+      vals.push(typeof cell.v === 'string' ? { str: putStr(cell.v) } : cell.v);
+      for (const key of ['f', 's', 'cmt', 'err', 'link']) {
+        const val = cell[key], def = key === 's' ? null : '';
+        if (val === def || val === undefined || val === null) continue;
+        if (key === 's') extras.s.push([at, val]);
+        else extras[key].push([at, putStr(val)]);
+      }
+    }
+  }
+  const strs = Array.from(newIds).sort(function (a, b) { return a - b; })
+    .map(function (id) { return blockOverflowStrTab[id]; });
+  return { id: record.id, version: 3, rev: record.rev, at: record.at, sheet: record.sheet,
+    baseSnapshotId: record.baseSnapshotId, baseLoaded: record.baseLoaded,
+    c: record.c, b: record.b, n: record.n, pos: pos, vals: vals, extras: extras,
+    strs: strs, cells: null };
+}
+/* 旧工作簿首次换出时整体升级：adapter 里存在同快照基线的 v1/v2 记录就统一迁移。
+ * 返回迁移记录数组（空数组 = 无需迁移）；适配器不能枚举时返回 null（跳过）。 */
+function blockOverflowMigrateOldRecords(adapter) {
+  if (!adapter || typeof adapter.all !== 'function') return Promise.resolve(null);
+  return adapter.all().then(function (records) {
+    if (!records) return null;
+    const olds = records.filter(function (r) {
+      return r && (r.version === 1 || r.version === 2) && typeof r.sheet === 'string' &&
+        r.baseSnapshotId === blockOverflowSnapshotId;
+    });
+    if (!olds.length) return null;
+    const migrated = [];
+    for (let i = 0; i < olds.length; i++) {
+      const v3 = blockOverflowMigrateRecord(olds[i]);
+      if (v3) migrated.push(v3);
+    }
+    if (!migrated.length) return null;
+    return blockOverflowPutMany(adapter, migrated).then(function () {
+      return blockOverflowStrShardRecords().length ? blockOverflowPutMany(adapter, blockOverflowStrShardRecords()).then(function () {
+        blockOverflowStrMarkFlushed();
+      }) : null;
+    }).then(function () { return migrated; });
+  });
+}
+
 /* 只导出占用位；winW/winD 是求值临时状态，绝不进入 Block 记录。 */
-/* Block 记录（紧凑格式 v2）：与快照 v2 同思路，不再为每格建 {v,f,s,cmt,err,link} 对象。
-   旧格式每块 100 个结构对象，2 万块 = 200 万个对象，实测构造即占 285 MB heap，
-   是「换出反而更占内存」的根因。紧凑格式改为：
-     vals: [按块内行号的值数组]（只含占用格，值为空串表示空值格）
-     pos:  [对应的块内行号]
-     extras: { f:[[at,v]…], s:…, cmt:…, err:…, link:… }（只记非默认字段）
-   兼容：读取端同时接受旧 version=1 的 cells 形态。 */
+/* Block 记录（紧凑格式 v3）：与快照 v2 同思路，不再为每格建 {v,f,s,cmt,err,link} 对象。
+   在 v2 基础上把**字符串槽位 id 化**：vals 的文本格存 { str: 全局字符串表 id }（数值格
+   存数字不变）；extras 的 f/cmt/err/link 存字符串表 id（数字），s 仍是样式池 id。
+   字符串本体进工作簿级 strtab 分片（65536 条/片，append-only），同一字符串跨块只存
+   一份。记录尾部 strs = 本块新增字符串字面量（按 id 升序），供安装时重建该块的字符串
+   表视图；安装仍以全局 strtab（清单钉住的片）为准。
+   兼容：读取端同时接受旧 version=1 的 cells 形态与 v2 的内联字面量形态。 */
 SheetStore.prototype.blockRecord = function (c, b, sheetName) {
   const blk = this.readBlock(c, b);
   if (!blk) return null;
   const vals = [], pos = [], extras = { f: [], s: [], cmt: [], err: [], link: [] };
   const fields = ['f', 's', 'cmt', 'err', 'link'];
+  const base = blockOverflowStrTab.length;      /* 本块新增字符串的 id 起点 */
+  const newIds = new Set();
   for (let i = 0; i < blk.n; i++) {
     if (!blkOcc(blk, i)) continue;
     const o = this.unpack(blk, i);
     pos.push(i);
-    vals.push(o.v === undefined || o.v === null ? '' : o.v);
+    if (typeof o.v === 'string') {
+      const id = blockOverflowInternStr(o.v);
+      if (id >= base) newIds.add(id);
+      vals.push({ str: id });
+    } else vals.push(o.v);
     for (let fi = 0; fi < fields.length; fi++) {
       const key = fields[fi], val = o[key];
       const def = key === 's' ? null : '';
-      if (val === def || val === undefined) continue;
-      extras[key].push([i, val]);
+      if (val === def || val === undefined || val === null) continue;
+      if (key === 's') extras.s.push([i, val]);
+      else {
+        const id = blockOverflowInternStr(val);
+        if (id >= base) newIds.add(id);
+        extras[key].push([i, id]);
+      }
     }
   }
   if (!pos.length) return null;
-  return { id: blockOverflowId(sheetName, c, b), version: 2, rev: ++blockOverflowSeq, at: Date.now(),
+  const strs = Array.from(newIds).sort(function (a, b) { return a - b; })
+    .map(function (id) { return blockOverflowStrTab[id]; });
+  return { id: blockOverflowId(sheetName, c, b), version: 3, rev: ++blockOverflowSeq, at: Date.now(),
     sheet: sheetName, baseSnapshotId: blockOverflowSnapshotId, baseLoaded: blockOverflowSnapshotLoaded,
-    c: c, b: b, n: blk.n, pos: pos, vals: vals, extras: extras, cells: null };
+    c: c, b: b, n: blk.n, pos: pos, vals: vals, extras: extras, strs: strs, cells: null };
 };
-/* 安装块记录：兼容 v1（cells 数组）与 v2（pos/vals/extras 紧凑格式）。 */
-SheetStore.prototype.installBlockRecord = function (record) {
-  if (!record || (record.version !== 1 && record.version !== 2)) throw new Error('Block 记录格式无效');
+/* 安装块记录：兼容 v1（cells 数组）、v2（内联字面量紧凑格式）与 v3（字符串槽位存
+ * 全局表 id）。v3 安装前由调用方（loadBlock）确保 strtab 就绪，把 id 还原为字面量
+ * 后按 v2 路径安装；旧记录照常可读。 */
+SheetStore.prototype.installBlockRecord = function (record, strTab) {
+  if (!record || (record.version !== 1 && record.version !== 2 && record.version !== 3))
+    throw new Error('Block 记录格式无效');
+  if (record.version === 3) record = blockOverflowRecordV3ToV2(record, strTab);
   const compact = record.version === 2;
   const c = record.c, b = record.b, n = record.n;
   if (!Number.isInteger(c) || !Number.isInteger(b) || !Number.isInteger(n) ||
@@ -360,6 +608,9 @@ SheetStore.prototype.evictBlock = function (c, b, sheetName, deferPrune) {
     this.cold.set(key, { id: record.id, c: c, b: b, n: blk.n, count: record.pos.length,
       at: record.at, rev: record.rev, where: where });
     blockOverflowNoteBlock(sheetName, record);
+    /* 旧工作簿首次换出：同基线的 v1/v2 记录统一升级为 v3（同 id 覆盖即删旧），
+       升级与落片完成后才排清单，保证清单钉住的片已存在。 */
+    await blockOverflowMigrateOldRecords(blockOverflowGetAdapter(this));
     blockOverflowScheduleManifest();
     if (!deferPrune) this.pruneStrings();
     return true;
@@ -367,15 +618,46 @@ SheetStore.prototype.evictBlock = function (c, b, sheetName, deferPrune) {
   this.evicting.set(key, promise);
   return promise;
 };
+/* v3 记录是否引用字符串表 id（vals 的 {str:} 槽位或 extras 的字符串字段 id）。
+ * 纯数值记录不引用表，可跳过 strtab 装载直接安装。 */
+function blockOverflowRecordNeedsStrTab(record) {
+  if (!record || record.version !== 3) return false;
+  const vals = record.vals;
+  if (Array.isArray(vals)) {
+    for (let i = 0; i < vals.length; i++) {
+      const v = vals[i];
+      if (v && typeof v === 'object' && !Array.isArray(v) && v.str !== undefined) return true;
+    }
+  }
+  const ex = record.extras || {};
+  const keys = ['f', 'cmt', 'err', 'link'];
+  for (let ki = 0; ki < keys.length; ki++) {
+    const list = ex[keys[ki]];
+    if (!Array.isArray(list)) continue;
+    for (let j = 0; j < list.length; j++) {
+      if (typeof list[j][1] === 'number') return true;
+    }
+  }
+  return false;
+}
 SheetStore.prototype.loadBlock = function (c, b) {
   const key = this.coldKey(c, b), meta = this.cold.get(key);
   if (!meta) return Promise.resolve(this.cols[c][b] || null);
   if (this.loading.has(key)) return this.loading.get(key);
-  const promise = blockOverflowGetAdapter(this).get(meta.id).then(record => {
+  const self = this, adapter = blockOverflowGetAdapter(this);
+  /* 记录读取同步发起（调用方同步 release 契约）；只有真正引用字符串 id 的 v3
+     记录才需要先确保 strtab 就绪——纯数值 v3 记录与 v1/v2 记录零额外 IO。 */
+  const promise = adapter.get(meta.id).then(function (record) {
     if (!record) throw new Error('冷块记录不存在：' + meta.id);
-    this.installBlockRecord(record);
-    /* 非破坏性换入：保留外部记录与覆盖清单，直到新完整快照提交。 */
-    return this.cols[c][b];
+    if (record.version === 3 && blockOverflowRecordNeedsStrTab(record)) {
+      return blockOverflowEnsureStrTab(adapter).then(function () {
+        if (blockOverflowStrLoadError) throw blockOverflowStrLoadError;
+        self.installBlockRecord(record, blockOverflowStrTab);
+        return self.cols[c][b];
+      });
+    }
+    self.installBlockRecord(record, blockOverflowStrTab);
+    return self.cols[c][b];
   }).finally(() => { this.loading.delete(key); });
   this.loading.set(key, promise);
   return promise;
@@ -413,11 +695,18 @@ function blockOverflowManifestRecord() {
   return { id: BLOCK_OVERFLOW_MANIFEST, version: 2, at: Date.now(), rev: ++blockOverflowSeq,
     baseSnapshotId: blockOverflowCoverage.baseSnapshotId,
     baseLoaded: blockOverflowCoverage.baseLoaded,
-    sheets: blockOverflowCopySheets(blockOverflowCoverage.sheets) };
+    sheets: blockOverflowCopySheets(blockOverflowCoverage.sheets),
+    strtab: blockOverflowStrTabSegment() };
 }
 function blockOverflowWriteManifest(adapter, epoch) {
   if (epoch !== blockOverflowManifestEpoch) return Promise.resolve('stale');
-  return (adapter || blockOverflowGetAdapter()).put(blockOverflowManifestRecord());
+  const ad = adapter || blockOverflowGetAdapter();
+  /* strtab 片先于清单落盘：清单钉住的 rev 必须已存在于适配器，
+     否则崩溃恢复会出现「清单有片、磁盘无片」的不可安装状态。 */
+  return blockOverflowPutMany(ad, blockOverflowStrShardRecords()).then(function () {
+    blockOverflowStrMarkFlushed();
+    return ad.put(blockOverflowManifestRecord());
+  });
 }
 function blockOverflowScheduleManifest() {
   if (blockOverflowManifestTimer !== null) return;
@@ -481,7 +770,8 @@ function blockOverflowRecoverUnlisted() {
     if (records === null) return { status: 'unavailable', cold: 0 };
     const grouped = new Map();
     (records || []).forEach(function (record) {
-      if (!record || (record.version !== 1 && record.version !== 2) || !record.baseLoaded ||
+      if (!record || (record.version !== 1 && record.version !== 2 && record.version !== 3) ||
+          !record.baseLoaded ||
           record.baseSnapshotId !== blockOverflowSnapshotId || typeof record.sheet !== 'string') return;
       let entry = grouped.get(record.sheet);
       if (!entry) { entry = { name: record.sheet, blocks: [] }; grouped.set(record.sheet, entry); }
@@ -543,20 +833,27 @@ function blockOverflowEvictBatch(plans) {
   if (!plans.length) return Promise.resolve(0);
   const adapter = blockOverflowGetAdapter(plans[0].store);
   const records = plans.map(function (p) { return p.record; });
-  return blockOverflowPutMany(adapter, records).then(function (where) {
-    let n = 0;
-    for (let i = 0; i < plans.length; i++) {
-      const p = plans[i], store = p.store;
-      /* 写入期间可能又发生写入/live：这种块不换出，避免旧快照覆盖新数据 */
-      if (store.cols[p.c][p.b] !== p.blk || p.blk.rev !== p.rev || store.hasLiveIn(p.c, p.b)) continue;
-      store.cols[p.c][p.b] = null;
-      store.cold.set(store.coldKey(p.c, p.b), { id: p.record.id, c: p.c, b: p.b, n: p.blk.n,
-        count: p.record.pos ? p.record.pos.length : p.record.cells.length, at: p.record.at, rev: p.record.rev, where: where });
-      blockOverflowNoteBlock(p.sheet.name, p.record);
-      n++;
-    }
-    for (let i = 0; i < plans.length; i++) plans[i].store.pruneStrings();
-    return n;
+  return blockOverflowMigrateOldRecords(adapter).then(function (migrated) {
+    let all = migrated ? records.concat(migrated) : records;
+    /* 新增/变更的 strtab 片与块记录同批写出（一次 putMany），写成功才断内存块。 */
+    const shards = blockOverflowStrShardRecords();
+    if (shards.length) all = all.concat(shards);
+    return blockOverflowPutMany(adapter, all).then(function (where) {
+      if (shards.length) blockOverflowStrMarkFlushed();
+      let n = 0;
+      for (let i = 0; i < plans.length; i++) {
+        const p = plans[i], store = p.store;
+        /* 写入期间可能又发生写入/live：这种块不换出，避免旧快照覆盖新数据 */
+        if (store.cols[p.c][p.b] !== p.blk || p.blk.rev !== p.rev || store.hasLiveIn(p.c, p.b)) continue;
+        store.cols[p.c][p.b] = null;
+        store.cold.set(store.coldKey(p.c, p.b), { id: p.record.id, c: p.c, b: p.b, n: p.blk.n,
+          count: p.record.pos ? p.record.pos.length : p.record.cells.length, at: p.record.at, rev: p.record.rev, where: where });
+        blockOverflowNoteBlock(p.sheet.name, p.record);
+        n++;
+      }
+      for (let i = 0; i < plans.length; i++) plans[i].store.pruneStrings();
+      return n;
+    });
   });
 }
 function blockOverflowEvictSheet(sheet, hot) {

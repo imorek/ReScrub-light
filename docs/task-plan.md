@@ -26,8 +26,8 @@
 > 最新提交 `f675631`（S6.45）；S6.46（互斥单入口）已完成并随后提交。
 > 本节数字全部引自各专项文档的实测记录（注明出处），本次整理不产生新测量。
 
-**门禁**：`bash test/ci.sh` 9 步（第 6 步串联全部断言脚本，`test/` 现有 **65** 个 `*.assert.js`，含
-S6.45 的 undo-baseline 29 条与 S6.46 的 write-mutex 13 条）；公式门禁 **178/178**；
+**门禁**：`bash test/ci.sh` 9 步（第 6 步串联全部断言脚本，`test/` 现有 **66** 个 `*.assert.js`，含
+S6.45 的 undo-baseline 29 条、S6.46 的 write-mutex 13 条与 S6.47 的 agg-async 10 条）；公式门禁 **178/178**；
 2026-12-20 S6.45/S6.46 落地后复跑 `--quick` 全绿。
 30 万行基准以 `test/bench-baseline.json`（2026-12-17，本机 i7-10750H / Node 20）为锚，劣化即失败。
 
@@ -72,9 +72,9 @@ Blob Worker 与 Web Locks 可用且本项目 calc-worker 链路端到端验证�
 |---|---|---|---|
 | B1 | **跨块共享字符串**：换出后磁盘 59.8 MB / 200 万格——块记录 v2 把字符串内联存储，跨块未共享 | 真实 heap 降幅已实测（169.2 → 10.0 MB），磁盘侧未优化 | `docs/audit-s6.md` §5.2、`docs/block-batch.md` |
 <!-- B2 已于 S6.46 完成归档（rsRunWrite 单一写入口），见 §五 -->
-| B3 | **单区间公式切分异步求值**：分片按公式格切，一个 `SUM(A1:Z10000)` 仍独占 ~30 ms（旧实现 ~170 ms） | 架构级改动；彻底消除需把单个区间公式也切开 | `docs/aggregate-fused.md` §4 |
+<!-- B3 已于 S6.47 完成归档（大区间单聚合公式异步切分），见 §五 -->
 | B4 | **大区间聚合直读优化**：`SUM(A1:Z1000)` 26 000 格 ~38 ms、78 000 格 ~455 ms（线性，不爆炸） | 收益常数倍；异步化已让它不阻塞界面 → 低优先级 | `docs/aggregate-fused.md` §4 |
-| B5 | **beFileChunks 兜底分支**：调用侧把整份文件切成 64 KB 片段放进数组（主路径已是流式） | 优先级不高 | `docs/json-stream-memory.md` |
+| B5 | **beFileChunks 兜底分支**：调用侧把整份文件切成 64 KB 片段放进数组（主路径已是流式） | 2026-12-20 核查：`js/backend.js:736` 仅在流式读取接口不可用时触发，属防御性兜底（exotic 环境）；保留不优化 | `docs/json-stream-memory.md` |
 | B6 | **结构搬移按列块 copyWithin**：插入行数为块大小整数倍时整块下移可一次完成 | 涉及块边界拆分、live 层迁移，改动面大、数据正确性风险高 → 需单独立项并配对拍 | `docs/audit-s6.md` §8.3、`docs/struct-async.md` §5 |
 | B7 | **对拍覆盖面扩批**：随机对拍批次 5 批可提到几十批（耗时线性增长）；结构操作（插入/删除行列）异步路径仍无随机对拍 | 已有对拍框架（`recalc-differential` / `async-snapshot-differential` / `struct-differential`） | `docs/async-snapshot-differential.md` §5 |
 
@@ -603,6 +603,15 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
   structure.js / charts.js 手工配对清零；删除 rsRecalcThen 影子重复定义。
 - 并发全表写从「拒绝 + toast」改「排队串行」；busy-gate 三条旧断言更新为新不变量。
 - 详见 `docs/write-mutex.md`（断言 13 条）。
+
+### S6.47 大区间单聚合公式异步切分求值（2026-12-20 完成）
+
+- `rangeValuesAsync` 与同步融合规约逐语义等价（遍历顺序不变 → 浮点累加逐位一致），
+  按时间预算（默认 8 ms）让出；live 命中退回同步路径。
+- `recalcGraphAllAsync` 收集大区间公式（单一 AGG、>4096 格、live 为空）排干后异步求值，
+  依赖照旧登记，增量重算不断链。
+- 实测：30 万格区间按 1 ms 预算让出数十次；2 万行 `SUM(A1:A20000)` 端到端值正确（9990000）。
+- 详见 `docs/agg-async.md`（断言 10 条）。
 
 ### 双树互证：对照树「工程版-1bf49f9」（已完成）
 

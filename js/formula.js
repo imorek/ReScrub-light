@@ -401,6 +401,97 @@ function rangeValues(ref, ctx) {
   }
   return { range: true, values: values, rows: Math.abs(r2 - r1) + 1, cols: Math.abs(c2 - c1) + 1 };
 }
+/* S6.47（B3）：大区间单聚合公式的**异步切分**求值。与同步融合规约逐语义等价：
+   遍历顺序完全一致（行外层、列内层），只在线程块边界让出 → 浮点累加顺序不变，
+   SUM 末位与同步路径逐位一致。live 命中与公式格回落规则与同步版相同。 */
+async function rangeValuesAsync(ref, ctx, opts) {
+  const o = opts || {};
+  const parts = ref.replace(/\$/g, '').split(':');
+  const a = /^([A-Za-z]{1,3})([0-9]+)$/.exec(parts[0]);
+  const b = /^([A-Za-z]{1,3})([0-9]+)$/.exec(parts[1]);
+  if (!a || !b) throwErr('#REF!');
+  const c1 = colIndex(a[1]), r1 = parseInt(a[2], 10) - 1, c2 = colIndex(b[1]), r2 = parseInt(b[2], 10) - 1;
+  if (r1 < 0 || c1 < 0 || r1 >= MAXR || c1 >= MAXC || r2 < 0 || c2 < 0 || r2 >= MAXR || c2 >= MAXC) throwErr('#REF!');
+  const stack = ctx.stack || [];
+  const rLo = Math.min(r1, r2), rHi = Math.max(r1, r2), cLo = Math.min(c1, c2), cHi = Math.max(c2, c1);
+  const sh = buildingSheet || CS(), st = sh._store;
+  if (!evalAggName || AGG_FN[evalAggName] !== 1) {
+    /* 非聚合区间：B3 只管 AGG，退回同步路径（口径完全一致） */
+    return Promise.resolve(rangeValues(ref, ctx));
+  }
+  /* live 命中：与同步版一致——live 里的格优先，按位置改写；live 覆盖的区间不融合 */
+  const liveHits = [];
+  st.live.forEach(function (cell, idx) {
+    const r = (idx / st.maxc) | 0, cc = idx - r * st.maxc;
+    if (r >= rLo && r <= rHi && cc >= cLo && cc <= cHi) liveHits.push({ r: r, c: cc, cell: cell });
+  });
+  if (liveHits.length) return rangeValues(ref, ctx);
+  const nCols = cHi - cLo + 1;
+  const blkCache = new Array(nCols).fill(null), blkAt = new Array(nCols).fill(-1);
+  let sum = 0, count = 0, mn = Infinity, mx = -Infinity, nonEmpty = 0, product = 1;
+  const yieldTo = typeof o.yieldTo === 'function' ? o.yieldTo : defaultYieldToMain;
+  const sliceMs = o.sliceMs > 0 ? o.sliceMs : 8;
+  const signal = o.signal || null;
+  let t0 = Date.now();
+  for (let r = rLo; r <= rHi; r++) {
+    const bIdx = (r / STORE_BLK) | 0;
+    for (let c = cLo; c <= cHi; c++) {
+      const ci = c - cLo;
+      if (blkAt[ci] !== bIdx) { blkAt[ci] = bIdx; blkCache[ci] = st.readBlock(c, bIdx); }
+      const blk = blkCache[ci];
+      let v = '';
+      if (blk) {
+        const i = r - bIdx * STORE_BLK;
+        const tag = blk.tag[i];
+        if (blk.f !== null && blk.f[i] >= 0) v = cellValue(r, c, stack);
+        else {
+          v = tag === 1 ? blk.num[i] : (tag === 2 ? st.strTab[blk.vstr[i]] : '');
+          if (curRefs !== null) curRefs.push(r * st.maxc + c);
+        }
+      }
+      if (v !== '' && v != null) nonEmpty++;
+      const n = asNum(v);
+      if (n != null) { sum += n; count++; if (n < mn) mn = n; if (n > mx) mx = n; product *= n; }
+      if (Date.now() - t0 > sliceMs) { if (signal && signal.aborted) throw new Error('区间求值已取消'); await yieldTo(); t0 = Date.now(); }
+    }
+  }
+  return { range: true, agg: { sum: sum, count: count, min: count ? mn : 0, max: count ? mx : 0, nonEmpty: nonEmpty, product: product, len: (rHi - rLo + 1) * nCols }, rows: Math.abs(r2 - r1) + 1, cols: Math.abs(c2 - c1) + 1 };
+}
+/* 大区间单聚合公式判定：单一 AGG(range) 且格数超阈值（无 live 命中）才走异步切分 */
+const BIG_AGG_RE = /^\s*(SUM|AVERAGE|AVG|MAX|MIN|COUNT|COUNTA|COUNTBLANK|PRODUCT)\s*\(\s*\$?([A-Za-z]{1,3})\$?([0-9]+)\s*:\s*\$?([A-Za-z]{1,3})\$?([0-9]+)\s*\)\s*$/i;
+function evalWindowIsBigAgg(fml, st) {
+  const m = BIG_AGG_RE.exec(String(fml || '').replace(/^=/, ''));
+  if (!m || !AGG_FN[m[1].toUpperCase()]) return false;
+  const r1 = parseInt(m[3], 10) - 1, r2 = parseInt(m[5], 10) - 1;
+  const c1 = colIndex(m[2]), c2 = colIndex(m[4]);
+  const rLo = Math.min(r1, r2), rHi = Math.max(r1, r2), cLo = Math.min(c1, c2), cHi = Math.max(c2, c1);
+  if (rLo < 0 || cLo < 0 || rHi >= MAXR || cHi >= MAXC) return false;
+  const cells = (rHi - rLo + 1) * (cHi - cLo + 1);
+  return cells > 4096 && st.live.size === 0;
+}
+async function evalWindowBigAggAsync(idx, st, opts) {
+  const r = (idx / st.maxc) | 0, c = idx - r * st.maxc;
+  const fml = st.readF(r, c);
+  if (!fml) return;
+  const m = BIG_AGG_RE.exec(String(fml).replace(/^=/, ''));
+  const ref = m[2].toUpperCase() + m[3] + ':' + m[4].toUpperCase() + m[5];
+  const outer = curRefs, refs = [];
+  curRefs = refs;
+  const outerAgg = evalAggName; evalAggName = m[1].toUpperCase();   /* 与 evalFormula 同口径的融合窗口 */
+  let v = '', err = null;
+  try {
+    const res = await rangeValuesAsync(ref, {}, { yieldTo: (opts && opts.yieldTo) || defaultYieldToMain, signal: (opts && opts.signal) || null });
+    v = FN[m[1].toUpperCase()]([res]);
+  } catch (e) { v = ''; err = e.fnErr || '#ERROR!'; }
+  evalAggName = outerAgg;
+  curRefs = outer;
+  st.writeV(r, c, v); st.writeErr(r, c, err);
+  st.setWin(idx, recalcWin); st.setDone(idx, recalcWin);
+  if (buildingSheet) {
+    markDirtyKey(buildingSheet.name, r + '_' + c);
+    setCellRefs(idx, refs, buildingSheet._ref, buildingSheet._dep);
+  }
+}
 /* ===========================================================================
  * S3 计算层：依赖图 + 值缓存 + 拓扑增量求值
  * ---------------------------------------------------------------------------
@@ -734,7 +825,13 @@ async function recalcGraphAllAsync(opts) {
   recalcWin++;
   pendingSet = null;
   buildingSheet = s;
-  const cursor = st.eachFormulaCursor(function (r, c) { evalWindow(r * st.maxc + c, st); });
+  /* S6.47（B3）：大区间单聚合公式先收集、游标排干后按块切分异步求值，
+     其余公式格仍走同步 evalWindow（区间格数 > 4096 且无 live 命中才切分） */
+  const bigAggs = [];
+  const cursor = st.eachFormulaCursor(function (r, c) {
+    const idx = r * st.maxc + c;
+    if (evalWindowIsBigAgg(st.readF(r, c), st)) bigAggs.push(idx); else evalWindow(idx, st);
+  });
   let units = 0, sliceStart = Date.now();
   try {
     while (cursor.step()) {
@@ -743,6 +840,17 @@ async function recalcGraphAllAsync(opts) {
         units = 0;
         if (onProgress) onProgress({ done: units, phase: 'recalc' });
         if (signal && signal.aborted) throw new Error('重算已取消');
+        await yieldTo();
+        sliceStart = Date.now();
+      }
+    }
+    for (let i = 0; i < bigAggs.length; i++) {
+      if (signal && signal.aborted) throw new Error('重算已取消');
+      await evalWindowBigAggAsync(bigAggs[i], st, { yieldTo: yieldTo, signal: signal });
+      units++;
+      if (units >= maxUnits || Date.now() - sliceStart >= sliceMs) {
+        units = 0;
+        if (onProgress) onProgress({ done: units, phase: 'recalc' });
         await yieldTo();
         sliceStart = Date.now();
       }

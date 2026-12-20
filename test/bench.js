@@ -204,6 +204,9 @@ inVm('(function(){var c=CS().cells;for(var r=0;r<' + ROWS + ';r++){for(var q=0;q
 /* structOfSheets() 每次都全量重建，可重复采样；产品里「仅首次」指冷启动只算一次 */
 const vBase = vmFn('function(){ globalThis._s1base = structOfSheets(); }');
 const tBaseMs = median(SAMPLES, function () { return timeIt(vBase); });
+/* S6.45 对照：旧 Map 版基线构建耗时（_s1baseLegacy 不参与后续流程，纯测量） */
+const vBaseLegacy = vmFn('function(){ globalThis._s1baseLegacy = structOfSheetsLegacy(); }');
+const tBaseLegacyMs = median(SAMPLES, function () { return timeIt(vBaseLegacy); });
 row('structOfSheets() 建基线（仅首次）', tBaseMs.toFixed(0) + ' ms（之后按脏键增量维护）');
 /* 记脏与结算是亚毫秒级，按 SAMPLES 轮取中位数，每轮的写入值都不同：
    若每轮写成同一个值，opsFromDirty 会判为「无变化」，结算退化成空操作、
@@ -350,6 +353,8 @@ row('快照 v2 写出（紧凑格式）', tSnapV2Write.toFixed(0) + ' ms，JSON 
 const tSnapV2Parse = median(SAMPLES, function () { return timeIt(function () { ctx.__parsedV2 = JSON.parse(ctx.__snapV2); }); });
 row('快照 v2 JSON.parse（V8，参照）', tSnapV2Parse.toFixed(0) + ' ms');
 gc();
+/* S6.45 对照行放最后 push：不打乱前面 flat() 已按索引对齐的 out[N] */
+row('structOfSheetsLegacy() 建基线（S6.45 前对照）', tBaseLegacyMs.toFixed(0) + ' ms');
 
 /* ---- 输出 ---- */
 console.log('指标'.padEnd(30) + '实测'.padEnd(10) + '目标');
@@ -380,6 +385,7 @@ flat('结算（脏集 → 差分）', out[11][1], null);
 flat('applyCellOps() 撤销一次', out[12][1], 'undo.diffRestoreMs');
 flat('单层撤销内存（单格改动）', out[13][1], null);
 flat('60 层栈（每层千格改动）', out[14][1], 'undo.diffStack60MB');
+flat('structOfSheetsLegacy() 建基线（S6.45 前对照）', out[out.length - 1][1], 'undoDiff.legacyBaseMs');
 flat('排序管线：旧式（asNum + localeCompare）', out[15][1], null);
 flat('排序管线：产品（sortValOf + Collator）', out[16][1], null);
 flat('排序管线：产品 @ 5 万键（默认容量全表）', out[17][1], 'sort.localeCompareMs');
@@ -412,7 +418,7 @@ const result = {
   store: { heapMB: parseFloat(out[0][1]) },
 
   undoDiff: {
-    baseMs: tBaseMs, opMs: tOpMs, settleMs: tSetMs, applyMs: tApplyMs,
+    baseMs: tBaseMs, legacyBaseMs: tBaseLegacyMs, opMs: tOpMs, settleMs: tSetMs, applyMs: tApplyMs,
     layerBytes1: L1, layerBytes100: L100, layerBytes1000: L1000,
     stack60OneCellMB: parseFloat(MB(L1 * 60)), stack60KCellMB: parseFloat(MB(L1000 * 60)),
   },

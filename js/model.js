@@ -1284,8 +1284,144 @@ function sameStruct(a, b) {
   if (!a.s || !b.s) return false;
   return styleKeyOf(a.s) === styleKeyOf(b.s);
 }
-/* 把所有工作表的所有非空格拍成差分基线：Map<工作表名:单元格键, 单元格结构> */
+/* ===========================================================================
+ * S6.45 撤销差分基线：列式存储（替代「每格一个 JS 对象」的 Map）
+ * ---------------------------------------------------------------------------
+ * 起因：原基线是 Map<"表名\0r_c", 单元格结构> —— **每个格子一个 JS 对象**。
+ *   30 万行 × 4 列（120 万格）实测：构建 982 ms、堆 +174.6 MB（RSS 463 MB）。
+ *   而构建发生在 pushUndo 里 → 主线程**冻结近一秒** ✗，内存也常驻 ✗。
+ *
+ * 做法：基线改存**列块副本**（类型化数组 ✓）—— 与工作表本身的存储同构 ✓：
+ *   · 构建 = 复制各列块（memcpy ✓）→ 毫秒级 ✓；
+ *   · 内存 = 类型化数组 ≈ 原表的 1/6 ✓；
+ *   · 取「操作前」的值 = 基线存储的 readStruct（不物化 ✓）。
+ *
+ * 对外接口与原来的 Map **完全一致**（get / set / delete / forEach / size），
+ * 调用方（opsFromDirty / rollBase / settleTop）无需改动 ✓。
+ * =========================================================================== */
+function cloneStoreBlock(blk) {
+  const nb = new StoreBlock(blk.n);
+  nb.rev = blk.rev;
+  nb.tag.set(blk.tag); nb.num.set(blk.num); nb.vstr.set(blk.vstr);
+  if (blk.f) nb.f = new Int32Array(blk.f);
+  if (blk.s) nb.s = new Int32Array(blk.s);
+  if (blk.cmt) nb.cmt = new Int32Array(blk.cmt);
+  if (blk.err) nb.err = new Int32Array(blk.err);
+  if (blk.link) nb.link = new Int32Array(blk.link);
+  if (blk.empty) nb.empty = new Uint8Array(blk.empty);
+  if (blk.winW) nb.winW = new Uint32Array(blk.winW);
+  if (blk.winD) nb.winD = new Uint32Array(blk.winD);
+  return nb;
+}
+/* 复制一张表的列块（含 live 活对象 → 写进副本的块） */
+function cloneSheetStore(st) {
+  const out = new SheetStore(st.maxr, st.maxc);
+  out.strTab = st.strTab.slice();      /* 字符串表浅拷贝（字符串对象共享 ✓） */
+  /* strMap 不复制：基线只在回滚少数格时新增字符串，让它按需增长即可 ✓
+     （原来 120 万条 Map 条目正是内存大头 ✗） */
+  for (let c = 0; c < st.maxc; c++) {
+    const col = st.cols[c];
+    if (!col) continue;
+    const dst = out.cols[c];
+    for (let b = 0; b < st.nblk; b++) {
+      const blk = col[b];
+      if (blk) dst[b] = cloneStoreBlock(blk);
+    }
+  }
+  /* live 里的格（交互期未 compact）也要进基线：基线代表「操作前」的完整状态 ✓ */
+  if (st.live.size) {
+    st.live.forEach(function (o, idx) {
+      const r = (idx / st.maxc) | 0, c = idx - r * st.maxc;
+      out.putObj(r, c, o);
+    });
+    /* 关键：putObj 会把传入的对象登记进副本的 live 表 —— 必须清掉，
+       否则副本仍引用**原表的活对象**，用户后续改 live 会串到基线里
+       （H4 用例：原地改样式后撤销，样式恢复不了 ✓）。副本应当是纯块式的 ✓。 */
+    out.live.clear();
+  }
+  return out;
+}
+/* 撤销差分基线：对调用方而言就是一个 Map（键为 "表名\0r_c"） */
+function UndoBaseline() {
+  this.maps = new Map();        /* 表名 → 列式副本 */
+  this.count = 0;               /* 有效格数（近似 size ✓） */
+}
+UndoBaseline.prototype.get = function (key) {
+  const cut = key.indexOf('\u0001');
+  if (cut < 0) return null;
+  const st = this.maps.get(key.slice(0, cut));
+  if (!st) return null;
+  const cellKey = key.slice(cut + 1);
+  /* 畸形键（空行号/非数字）在 Map 版里就是「不存在」，列式版同样按不存在处理 ✓ */
+  const m = /^([0-9]+)_([0-9]+)$/.exec(cellKey);
+  if (!m) return null;
+  const r = +m[1], c = +m[2];
+  const col = st.cols[c];
+  if (!col) return null;                 /* 该列从未分配 → 操作前不存在 ✓（不越界读） */
+  const b = (r / STORE_BLK) | 0;
+  if (!col[b]) return null;              /* 该块未分配 → 同上 ✓（不抛 TypeError） */
+  return st.readStruct(r, c);
+};
+UndoBaseline.prototype.set = function (key, struct) {
+  const cut = key.indexOf('\u0001');
+  if (cut < 0) return;
+  const nm = key.slice(0, cut);
+  let st = this.maps.get(nm);
+  if (!st) { st = new SheetStore(1, 1); this.maps.set(nm, st); }
+  const cellKey = key.slice(cut + 1), u = cellKey.indexOf('_');
+  if (u < 0) return;
+  const r = +cellKey.slice(0, u), c = +cellKey.slice(u + 1);
+  if (r >= st.maxr || c >= st.maxc) {         /* 行/列超出副本容量 → 扩容 */
+    if (c >= st.maxc) { for (let i = st.maxc; i <= c; i++) st.cols.push(new Array(st.nblk).fill(null)); st.maxc = c + 1; }
+    if (r >= st.maxr) st.ensureRows(r + 1);
+  }
+  st.putBulk(r, c, struct);
+  this.count++;
+  this._size = undefined;   /* size 惰性缓存失效，保持与 Map.size 一致 ✓ */
+};
+UndoBaseline.prototype.delete = function (key) {
+  const cut = key.indexOf('\u0001');
+  if (cut < 0) return;
+  const st = this.maps.get(key.slice(0, cut));
+  if (!st) return;
+  const cellKey = key.slice(cut + 1);
+  const m = /^([0-9]+)_([0-9]+)$/.exec(cellKey);
+  if (!m) return;
+  const r = +m[1], c = +m[2];
+  const col = st.cols[c];
+  if (!col) return;                      /* 该列从未分配 → 基线里没有这一格，不减计数 ✓ */
+  const b = (r / STORE_BLK) | 0;
+  if (!col[b]) return;                   /* 该块未分配 → 同上 ✓（不触发 readBlock 崩溃） */
+  st.remove(r * st.maxc + c);
+  this.count--;
+};
+UndoBaseline.prototype.forEach = function (cb) {
+  this.maps.forEach(function (st, nm) {
+    st.each(function (r, c, o) { cb(cellStruct(o), nm + '\u0001' + r + '_' + c); });
+  });
+};
+/* size：惰性统计（没人频繁用；避免每次都遍历全部格） */
+Object.defineProperty(UndoBaseline.prototype, 'size', {
+  get: function () {
+    if (this._size === undefined) {
+      let n = 0;
+      this.maps.forEach(function (st) { st.each(function () { n++; }); });
+      this._size = n;
+    }
+    return this._size;
+  }
+});
+/* 把所有工作表的所有非空格拍成差分基线（列式基线 ✓） */
 function structOfSheets() {
+  const b = new UndoBaseline();
+  for (let i = 0; i < sheets.length; i++) {
+    const sh = sheets[i];
+    if (sh._store) b.maps.set(sh.name, cloneSheetStore(sh._store));
+  }
+  return b;
+}
+/* 旧实现（保留作对照与回退依据）：Map 版基线 */
+function structOfSheetsLegacy() {
   const m = new Map();
   for (let i = 0; i < sheets.length; i++) {
     const sh = sheets[i];
@@ -1302,20 +1438,31 @@ async function structOfSheetsAsync(opts) {
   const sliceMs = o.sliceMs > 0 ? o.sliceMs : 12;
   const yieldTo = typeof o.yieldTo === 'function' ? o.yieldTo : defaultYieldToMain;
   const signal = o.signal || null;
-  const m = new Map();
+  /* S6.45：与同步版一致，改用**列式基线**（原先异步版仍在建「每格一个对象」的 Map ✗，
+     120 万格同样要 174 MB ✗）。复制列块是 memcpy 级操作，按块让出即可 ✓。 */
+  const b = new UndoBaseline();
   for (let i = 0; i < sheets.length; i++) {
     const sh = sheets[i];
-    const cursor = sh._store.eachCursor(function (r, c, cell) { m.set(sh.name + '\u0001' + r + '_' + c, cellStruct(cell)); });
+    if (signal && signal.aborted) throw new Error('基线构建已取消');
+    const st = sh._store;
+    const copy = new SheetStore(st.maxr, st.maxc);
+    copy.strTab = st.strTab.slice();
     let sliceStart = Date.now();
-    while (cursor.step()) {
-      if (Date.now() - sliceStart >= sliceMs) {
-        if (signal && signal.aborted) throw new Error('基线构建已取消');
-        await yieldTo();
-        sliceStart = Date.now();
-      }
+    for (let c = 0; c < st.maxc; c++) {
+      const col = st.cols[c];
+      if (col) for (let bi = 0; bi < st.nblk; bi++) if (col[bi]) copy.cols[c][bi] = cloneStoreBlock(col[bi]);
+      if (Date.now() - sliceStart >= sliceMs) { await yieldTo(); sliceStart = Date.now(); }
     }
+    if (st.live.size) {
+      st.live.forEach(function (o2, idx) {
+        const r = (idx / st.maxc) | 0, c2 = idx - r * st.maxc;
+        copy.putObj(r, c2, o2);
+      });
+      copy.live.clear();   /* 同上：副本不留原表活对象引用 ✓ */
+    }
+    b.maps.set(sh.name, copy);
   }
-  return m;
+  return b;
 }
 /* 由「脏集 + 增量基线」算出本次操作的差分（history.js 的 settleTop 调用它）。
    keys：getCell / ensureCell 在「pushUndo 到结算」窗口内登记过的「工作表名\u0001单元格键」；

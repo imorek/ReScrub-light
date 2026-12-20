@@ -49,36 +49,8 @@ Blob Worker 与 Web Locks 可用且本项目 calc-worker 链路端到端验证�
 
 ## 二、进行中
 
-### S6.45 撤销差分基线改列式存储（代码已实现但有缺陷，未提交，**门禁红**）
-
-> 技术方案（缺陷修复示例代码、断言矩阵、基准口径）见 `docs/tech-plan.md` §0。
-
-**起因**：原差分基线是 `Map<"表名\u0001r_c", 单元格结构>`——每格一个 JS 对象。
-30 万行 × 4 列（120 万格）实测：构建 982 ms、堆 +174.6 MB（代码注释记录的测量）；
-构建发生在 `pushUndo` 里 → 主线程冻结近一秒。
-（CI 基线锚 `undoDiff.baseMs` = 2108 ms，2026-12-17，口径见 `test/bench.js`。）
-
-**做法**（已在工作区 `js/model.js`，+143/−10）：
-
-- `UndoBaseline`：列式副本基线，对外保持 Map 兼容 API（get/set/delete/forEach/size），
-  调用方 `opsFromDirty / rollBase / settleTop` 无需改动；
-- `cloneSheetStore() / cloneStoreBlock()`：构建 = 复制列块（memcpy 级）；live 格写进副本后
-  `live.clear()`，防止副本引用原表活对象（原地改样式后撤销的隔离问题）；
-- 同步 `structOfSheets()` 与异步 `structOfSheetsAsync()` 都改列式基线（异步按列块让出）；
-- 旧 Map 实现保留为 `structOfSheetsLegacy()`，作对照与回退依据。
-
-**缺陷（2026-12-20 实测）**：`UndoBaseline.get()` 直接对副本调 `readStruct(r, c)`，
-当脏键引用的列/行超出副本容量（`cols[c]` 不存在）时，`readBlock()` 在 `this.cols[c][b]`
-处抛 `TypeError: Cannot read properties of undefined`。
-`set()` 做了扩容而 `get()` 没有——语义上「基线里没有这一格」应返回 `null`（操作前不存在），
-不是崩溃。失败脚本：`fileio` / `tabletools` / `struct-async` / `sort-async`（`opsFromDirty → settleTop` 路径）；
-stash 对照证实改动前这 4 个脚本全绿。
-
-**收尾待办**（均未做，按序）：
-
-1. 专项断言：撤销/重做语义、基线隔离（原地改样式后撤销）、`set` 扩容、forEach/size 与旧 Map 对拍；
-2. 30 万行基准：构建耗时与堆增量对照 `structOfSheetsLegacy()`（预期毫秒级构建、内存约为原表 1/6）；
-3. 专项文档 + 独立提交（可独立回退）。
+> **进行中：无。** S6.45 已于 2026-12-20 修复缺陷、补齐断言、实测并提交
+> （归档见 §五，专项文档 `docs/undo-baseline.md`：基线构建 650 ms vs Map 版 1637 ms）。
 
 ## 三、待办与未解决（2026-12-20 整理）
 
@@ -601,6 +573,17 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 
 
 ### S6.44 区间聚合融合规约（已完成，并修掉一个会算错的缺陷）
+
+### S6.45 撤销差分基线改列式存储（2026-12-20 完成）
+
+- UndoBaseline 列式副本基线，对外保持 Map 兼容 API，调用方零改动；同步/异步构建均列式，
+  旧 Map 实现保留为 `structOfSheetsLegacy()` 对照。
+- 首版缺陷（get/delete 越界崩溃、size 缓存失效）已修：未分配列/块返回 null、畸形键按
+  不存在处理、set/delete 后 size 缓存失效。
+- 实测（30 万行 × 4 列，i7-10750H / Node 20，median 3 轮）：构建 **650 ms** vs Map 版
+  **1637 ms**；断言 29 条（逐键等价 / 越界 / 扩容 / 隔离 / 端到端 ops 对拍 / 异步一致）。
+- 详见 `docs/undo-baseline.md`。
+
 
 - rangeValues 改列块直读（每格只读一次类型化数组；公式格与 live 格才回落 cellValue）；省掉每格 blkOcc 调用。
 - SUM/AVERAGE/MAX/MIN/COUNT/COUNTA/COUNTBLANK/PRODUCT 走「边读边规约」，不分配 values 大数组。

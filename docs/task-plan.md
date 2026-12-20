@@ -26,8 +26,8 @@
 > 最新提交 `f675631`（S6.45）；S6.46（互斥单入口）已完成并随后提交。
 > 本节数字全部引自各专项文档的实测记录（注明出处），本次整理不产生新测量。
 
-**门禁**：`bash test/ci.sh` 9 步（第 6 步串联全部断言脚本，`test/` 现有 **66** 个 `*.assert.js`，含
-S6.45 的 undo-baseline 29 条、S6.46 的 write-mutex 13 条与 S6.47 的 agg-async 10 条）；公式门禁 **178/178**；
+**门禁**：`bash test/ci.sh` 9 步（第 6 步串联全部断言脚本，`test/` 现有 **67** 个 `*.assert.js`，含
+S6.45 的 undo-baseline 29 条、S6.46 的 write-mutex 13 条、S6.47 的 agg-async 10 条与 S6.48 的 block-shared-str 37 条）；公式门禁 **178/178**；
 2026-12-20 S6.45/S6.46 落地后复跑 `--quick` 全绿。
 30 万行基准以 `test/bench-baseline.json`（2026-12-17，本机 i7-10750H / Node 20）为锚，劣化即失败。
 
@@ -70,7 +70,7 @@ Blob Worker 与 Web Locks 可用且本项目 calc-worker 链路端到端验证�
 
 | # | 事项 | 证据 / 目标 | 出处 |
 |---|---|---|---|
-| B1 | **跨块共享字符串**：换出后磁盘 59.8 MB / 200 万格——块记录 v2 把字符串内联存储，跨块未共享 | 真实 heap 降幅已实测（169.2 → 10.0 MB），磁盘侧未优化 | `docs/audit-s6.md` §5.2、`docs/block-batch.md` |
+<!-- B1 已于 S6.48 完成归档（块记录 v3 + strtab 分片），见 §五 -->
 <!-- B2 已于 S6.46 完成归档（rsRunWrite 单一写入口），见 §五 -->
 <!-- B3 已于 S6.47 完成归档（大区间单聚合公式异步切分），见 §五 -->
 | B4 | **大区间聚合直读优化**：`SUM(A1:Z1000)` 26 000 格 ~38 ms、78 000 格 ~455 ms（线性，不爆炸） | 收益常数倍；异步化已让它不阻塞界面 → 低优先级 | `docs/aggregate-fused.md` §4 |
@@ -612,6 +612,17 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
   依赖照旧登记，增量重算不断链。
 - 实测：30 万格区间按 1 ms 预算让出数十次；2 万行 `SUM(A1:A20000)` 端到端值正确（9990000）。
 - 详见 `docs/agg-async.md`（断言 10 条）。
+
+### S6.48 跨块共享字符串：块记录 v3 + strtab 分片持久化（2026-12-20 完成）
+
+- 块记录 v3：字符串槽位 id 化（vals 文本格 / extras 的 f/cmt/link），记录尾部 strs
+  供安装重建视图；strtab 按 65536 条/片落独立记录（strtab:0001…，append-only），
+  manifest 增 strtab 段钉住每片 id+rev+from。
+- 换入：loadBlock → ensureStrTab 按清单装载（记录 rev ≠ pin 即拒；清单缺失扫全量
+  strtab:* 兜底）→ v3→v2 还原字面量后走 v2 安装；installBlockRecord 兼容 v1/v2/v3。
+- 旧簿首次换出整体迁移 v3；断言 37 条（往返对拍 / 满片 / rev 篡改拒绝 / 兜底恢复 /
+  迁移 / 旧记录兼容）。
+- 详见 `docs/block-shared-str.md`。
 
 ### 双树互证：对照树「工程版-1bf49f9」（已完成）
 

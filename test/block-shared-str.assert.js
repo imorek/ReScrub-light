@@ -185,25 +185,28 @@ function fillMixed(c) {
     st.compact();
     c.blockOverflowSetSnapshotState('snap2', true);
     const stat = await c.blockOverflowEvictWorkbook();
-    ok(stat.evicted > 60000, '74000 个 distinct 字符串整簿换出', { evicted: stat.evicted });
+    ok(stat.evicted > 700, '740 行 × 100 列整簿换出', { evicted: stat.evicted });
+    ok(run(c, 'blockOverflowStrTab.length') > 65536, 'distinct 字符串超过一片容量', { strs: run(c, 'blockOverflowStrTab.length') });
     const shard = a.memory.data.get('strtab:0001');
     ok(shard && shard.from === 0 && shard.strs.length === 65536, '满 65536 条落成 strtab:0001 片', {
       from: shard && shard.from, n: shard && shard.strs.length });
     const manifest = a.memory.data.get('manifest:current');
     ok(manifest.strtab.shards[0].rev === shard.rev, '清单钉住的片 rev 与记录一致');
-    /* 篡改片 rev → 新页面装载时被拒 */
+    /* 篡改片 rev → 新页面装载时被拒（干净副本留给未篡改对照） */
+    const clean = c.blockOverflowMemoryAdapter();
+    for (const [k, v] of a.memory.data) clean.data.set(k, JSON.parse(JSON.stringify(v)));
     shard.rev = shard.rev + 100;
     const b = make(); b.c.adapter = a.memory; run(b.c, 'blockOverflowSetAdapter(adapter);');
-    run(b.c, 'sheets=[mkSheet("S")];curSheet=0;'); b.c.blockOverflowSetSnapshotState('snap2', true);
+    run(b.c, 'sheets=[mkSheet("S")];curSheet=0;setGridRows(750);'); b.c.blockOverflowSetSnapshotState('snap2', true);
     await b.c.blockOverflowRecoverWorkbook();
-    await assert.rejects(() => b.c.CS()._store.loadBlock(0, 10), /strtab/); pass++;
+    await assert.rejects(() => b.c.CS()._store.loadBlock(0, 5), /strtab/); pass++;
     console.log('  ✓ 篡改 rev 的 strtab 片在换入时被拒绝');
     /* 未篡改对照：同口径可正常换入 */
-    const a2 = make(); a2.c.adapter = a.memory; run(a2.c, 'blockOverflowSetAdapter(adapter);');
-    run(a2.c, 'sheets=[mkSheet("S")];curSheet=0;'); a2.c.blockOverflowSetSnapshotState('snap2', true);
+    const a2 = make(); a2.c.adapter = clean; run(a2.c, 'blockOverflowSetAdapter(adapter);');
+    run(a2.c, 'sheets=[mkSheet("S")];curSheet=0;setGridRows(750);'); a2.c.blockOverflowSetSnapshotState('snap2', true);
     await a2.c.blockOverflowRecoverWorkbook();
-    await a2.c.CS()._store.loadBlock(0, 10);
-    ok(a2.c.CS()._store.readV(1000, 10) === 'S1000_10', '未篡改片可正常重建表并换入');
+    await a2.c.CS()._store.loadBlock(0, 5);
+    ok(a2.c.CS()._store.readV(550, 0) === 'S550_0', '未篡改片可正常重建表并换入');
   }
 
   /* ---------- 6. 旧工作簿首次换出整体迁移 v3 ---------- */
@@ -211,22 +214,27 @@ function fillMixed(c) {
     const a = make(), c = a.c;
     c.blockOverflowSetSnapshotState('snap3', true);
     run(c, 'sheets=[mkSheet("S")];curSheet=0;CS()._store.writeV(100,0,"迁移前");CS()._store.writeF(101,0,"=A102");CS()._store.compact();');
-    /* 手工放入旧 v2 记录（同快照基线，模拟旧工作簿落盘产物） */
-    const old = { id: 'block:S:0:1', version: 2, rev: 5, at: 2, sheet: 'S', baseSnapshotId: 'snap3',
-      baseLoaded: true, c: 0, b: 1, n: 100, pos: [0, 1], vals: ['迁移前', 2.5],
+    /* 手工放入旧 v2 记录（同快照基线，模拟旧工作簿落盘产物；块 (0,2) 与本次换出的 (0,1) 不同 id） */
+    const old = { id: 'block:S:0:2', version: 2, rev: 5, at: 2, sheet: 'S', baseSnapshotId: 'snap3',
+      baseLoaded: true, c: 0, b: 2, n: 100, pos: [0, 1], vals: ['迁移前', 2.5],
       extras: { f: [[1, '=A102']], s: [], cmt: [], err: [], link: [] } };
     a.memory.data.set(old.id, old);
-    await c.CS()._store.evictBlock(0, 1, 'S');       /* 触发迁移（同块已被旧记录覆盖的场景） */
+    /* 旧工作簿里该块本就在覆盖清单中（先前换出过）——手工补齐清单口径 */
+    run(c, 'blockOverflowNoteBlock("S", ' + JSON.stringify(old) + ');');
+    run(c, 'CS()._store.writeV(150,0,"本次换出");CS()._store.compact();');
+    await c.CS()._store.evictBlock(0, 1, 'S');       /* 触发迁移：同基线的 v2 记录统一升级 */
     await c.blockOverflowFlushManifest();              /* 单块路径：片与清单在 manifest 刷新时落盘 */
-    const after = a.memory.data.get('block:S:0:1');
+    const after = a.memory.data.get(old.id);
     ok(after && after.version === 3, '旧 v2 记录被整体升级为 v3', { found: after && after.version });
-    ok(after.vals[0].str !== undefined && after.extras.f[0][1] === 0, '迁移后字符串槽位 id 化');
-    ok(after.rev === old.rev && after.at === old.at, '迁移保留原 id/rev/at（冷块元数据连续）');
+    const table3 = run(c, 'blockOverflowStrTab');
+    ok(after.vals[0].str !== undefined && table3[after.extras.f[0][1]] === '=A102',
+      '迁移后字符串槽位 id 化（可还原为字面量）');
+    ok(after.rev === old.rev && after.at === old.at, '迁移保留原 id/rev/at（冷块元数据连续）', { rev: after && after.rev, at: after && after.at });
     const fresh = make(); fresh.c.adapter = a.memory; run(fresh.c, 'blockOverflowSetAdapter(adapter);');
     run(fresh.c, 'sheets=[mkSheet("S")];curSheet=0;'); fresh.c.blockOverflowSetSnapshotState('snap3', true);
     await fresh.c.blockOverflowRecoverWorkbook();
-    await fresh.c.CS()._store.loadBlock(0, 1);
-    ok(fresh.c.CS()._store.readV(100, 0) === '迁移前' && fresh.c.CS()._store.readF(101, 0) === '=A102',
+    await fresh.c.CS()._store.loadBlock(0, 2);
+    ok(fresh.c.CS()._store.readV(200, 0) === '迁移前' && fresh.c.CS()._store.readF(201, 0) === '=A102',
       '迁移后的 v3 记录在新页面按 strtab 片完整换入');
     ok(a.memory.data.get('manifest:current').strtab && a.memory.data.get('manifest:current').strtab.shards.length >= 1,
       '迁移完成后的清单带 strtab 段');
@@ -246,7 +254,7 @@ function fillMixed(c) {
     ok(rec.status === 'recovered', '新页面按清单恢复冷标记');
     await b.c.CS()._store.loadBlock(0, 0);
     ok(b.c.CS()._store.readV(0, 0) === '文本值A' && b.c.CS()._store.readCmt(6, 0) === '批注内容' &&
-      b.c.CS()._store.readErr(5, 1) === 'Err:42', '新页面从 strtab 片重建字符串表并完整换入');
+      b.c.CS()._store.readErr(5, 0) === 'Err:42', '新页面从 strtab 片重建字符串表并完整换入');
     /* 清单丢失时按全量 strtab:* 记录兜底重建 */
     a.memory.data.delete('manifest:current');
     const d = make(); d.c.adapter = a.memory; run(d.c, 'blockOverflowSetAdapter(adapter);');

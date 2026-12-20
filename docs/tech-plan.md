@@ -59,7 +59,7 @@ UndoBaseline.prototype.get = function (key) {
 - 30 万行 × 4 列跑 `node test/bench.js --samples 3`，数字写入 `docs/undo-baseline.md`。
 - 独立提交（含 js/model.js + 新断言 + 文档 + bench 基线更新），提交后 `bash test/ci.sh` 全绿才算收尾。
 
-## 1 · B1 跨块共享字符串（磁盘 59.8 MB → 目标减半量级）
+## 1 · B1 跨块共享字符串（✅ 2026-12-20 完成，见 docs/block-shared-str.md）
 
 **现状**：块记录 v2（`js/block-overflow.js` `blockRecord` / `installBlockRecord`）把字符串
 **内联**在每条记录里；同一字符串在 N 个块出现 N 次。200 万格换出后磁盘 59.8 MB。

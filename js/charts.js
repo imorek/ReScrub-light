@@ -114,7 +114,15 @@ function doSort(colIdx, desc, hasHeader, ns) {
    实测 30 万行 × 4 列的同步排序独占主线程 3383 ms：
      提取键与行快照 1432 ms + 原生排序 24 ms + 清空原区域 1021 ms + 写回 906 ms。
    原生 sort 本身很快（24 ms），不分片；其余三个阶段都按行块让出。 */
-async function doSortAsync(colIdx, desc, hasHeader, ns, opts) {
+/* B2（S6.46）：排序是整表写，经 rsRunWrite 串行化；分片让出语义不变 */
+function doSortAsync(colIdx, desc, hasHeader, ns, opts) {
+  return rsRunWrite('sort', function (signal) {
+    const merged = Object.assign({}, opts || {});
+    if (signal) merged.signal = signal;
+    return doSortWork(colIdx, desc, hasHeader, ns, merged);
+  });
+}
+async function doSortWork(colIdx, desc, hasHeader, ns, opts) {
   const o = opts || {};
   const rowChunk = o.rowChunk > 0 ? o.rowChunk : 2000;
   const onProgress = typeof o.onProgress === 'function' ? o.onProgress : null;
@@ -195,16 +203,12 @@ async function doSortAsync(colIdx, desc, hasHeader, ns, opts) {
 }
 /* S6.11 排序入口的统一封装：置忙碌闸门 → 异步排序 → 恢复；
    失败时也必须恢复闸门，否则用户会被永久锁死。 */
+/* S6.46（B2）：闸门与串行化交给 doSortAsync → rsRunWrite；并发排序排队执行 */
 function rsSortAsync(colIdx, desc, hasHeader, ns, doneMsg) {
-  if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return; }
-  if (typeof rsBusyEnter === 'function') rsBusyEnter();
   pushUndo();                       /* 与原同步路径保持一致：命令层先入一层，doSort 内再入一层 */
-  const p = doSortAsync(colIdx, desc, hasHeader, ns, {});
-  return p.then(function () {
-    if (typeof rsBusyLeave === 'function') rsBusyLeave();
+  return doSortAsync(colIdx, desc, hasHeader, ns, {}).then(function () {
     toast(doneMsg || '排序完成');
   }, function (e) {
-    if (typeof rsBusyLeave === 'function') rsBusyLeave();
     toast('排序失败：' + (e && e.message ? e.message : e));
     throw e;
   });

@@ -214,9 +214,9 @@ function beListSnapshots() {
 function saveWorkbookNamed(name) {
   const nm = String(name || '').trim();
   if (!nm) return Promise.resolve('empty-name');
-  if (typeof rsIsBusy === 'function' && rsIsBusy()) { if (typeof toast === 'function') toast('正在处理，请稍候'); return Promise.resolve('busy'); }
+  /* S6.46（B2）：闸门与串行化交给 rsRunWrite，并发另存为排队执行 */
+  return rsRunWrite('saveAs', function () {
   const at = Date.now(), snapshotId = blockOverflowNewSnapshotId();
-  if (typeof rsBusyEnter === 'function') rsBusyEnter();
   const takeSnapshot = function () {
     if (typeof snapshotCompactAsync === 'function') return snapshotCompactAsync({});
     if (typeof snapshotCompact === 'function') return Promise.resolve(snapshotCompact());
@@ -235,11 +235,8 @@ function saveWorkbookNamed(name) {
       try { localStorage.setItem(BE_NAMED_PREFIX + nm, json); return 'localStorage'; } catch (e) { return 'failed'; }
     });
   }).then(function (where) {
-    if (typeof rsBusyLeave === 'function') rsBusyLeave();
     return where;
-  }, function (e) {
-    if (typeof rsBusyLeave === 'function') rsBusyLeave();
-    throw e;
+  });
   });
 }
 /* 打开一条命名快照（恢复工作簿） */
@@ -284,24 +281,18 @@ function beSaveLocalFallback(json, at, snapshotId) {
 function saveWorkbookIDB(opts) {
   const force = !!(opts && opts.force);
   /* 整簿 JSON 是完整外部契约：序列化前必须把冷块全部换入，不能只保存热区。 */
-  /* S6.26：开始前必须查闸门——若排序/结构操作正在跑，
-     此时拍下的快照会是**操作进行到一半**的工作簿（漏排一半 / 半结构），
-     存下来就与用户看到的对不上。原实现只置闸门、不查闸门。 */
-  if (typeof rsIsBusy === 'function' && rsIsBusy()) {
-    if (typeof toast === 'function') toast('正在处理，请稍候');
-    return Promise.resolve('busy');
-  }
+  /* S6.26 原先查闸门拒绝并发保存；S6.46（B2）后改为经 rsRunWrite 串行排队——
+     快照仍取「整簿一致」点（排序/结构要么没开始、要么已结束），不再有半状态快照。 */
   /* S6.4：保存前若已超水位，先换出非视口块，降低常驻内存（失败不影响保存） */
   const ready = (typeof blockOverflowLoadAll === 'function' ? blockOverflowLoadAll() : Promise.resolve())
     .then(function () { return typeof blockOverflowMaybeRun === 'function' ? blockOverflowMaybeRun(false) : null; });
+  return rsRunWrite('save', function () {
   return ready.then(function () {
     const token = blockOverflowCaptureSnapshot();
     /* S6.3：内部持久化改用紧凑格式 v2（体积约 1/5、JSON.parse 快一个量级），
        读取端 restore() 同时接受 v1 / v2，因此旧版留下的 v1 快照照常可恢复。
        S6.12：改用异步分片版本，保存大工作簿时不再独占主线程约 0.6 s。 */
     const at = Date.now(), snapshotId = blockOverflowNewSnapshotId();
-    /* 保存期间用忙碌闸门挡住编辑：否则用户改的格子可能不在刚拍下的快照里。 */
-    if (typeof rsBusyEnter === 'function') rsBusyEnter();
     const takeSnapshot = function () {
       if (typeof snapshotCompactAsync === 'function') return snapshotCompactAsync({});
       if (typeof snapshotCompact === 'function') return Promise.resolve(snapshotCompact());
@@ -341,14 +332,11 @@ function saveWorkbookIDB(opts) {
         });
       });
     }).then(function (where) {
-      if (typeof rsBusyLeave === 'function') rsBusyLeave();
       if (where === 'conflict') return 'conflict';
       if (where === 'indexeddb' || where === 'localStorage') beTabSnapshotId = snapshotId;
       return where;
-    }, function (e) {
-      if (typeof rsBusyLeave === 'function') rsBusyLeave();
-      throw e;
     });
+  });
   });
 }
 function beRestoreSnapshot(json, snapshotId, where) {

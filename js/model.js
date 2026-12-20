@@ -973,45 +973,44 @@ function mkSheet(name) {
    同步版本整段跑在一个同步块里，用户不可能插进来；异步分片后这个窗口变长，
    必须显式挡住编辑与撤销，否则「取数 → 写回」之间用户改的格子会被覆盖。 */
 /* 用**计数器**而不是布尔量：两个全表异步操作可能重叠（例如保存与排序），
-   布尔量会让先结束的那个把闸门放掉，另一个还在跑时用户就能编辑了。 */
+   布尔量会让先结束的那个把闸门放掉，另一个还在跑时用户就能编辑了。
+   S6.46（B2）后计数器由 rsRunWrite 内部自动维护，外部仅剩兼容层。 */
 let rsBusyCount = 0;
 function rsBusyEnter() { rsBusyCount++; }
 function rsBusyLeave() { if (rsBusyCount > 0) rsBusyCount--; }
 /* 兼容旧调用点：true = 进入，false = 离开 */
 function rsSetBusy(v) { if (v) rsBusyEnter(); else rsBusyLeave(); }
-/* 改了多个格、必须全量重算的命令的统一出口：
-   置忙碌闸门 → 异步全量重算（不独占主线程）→ 释放闸门 → 续接回调。
-   S6.33：原先这些命令直接调同步 recalcAll()，在 10 万公式格的工作簿上
-   每次都独占主线程约 421 ms；改异步后界面可继续响应。
-   续接回调在闸门释放**之后**执行（渲染时用户已可继续操作）。 */
-function rsRecalcThen(then, opts) {
-  if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return Promise.resolve(); }
+/* B2：单一写入口——所有全表写操作（排序 / 结构 / 全量重算 / 保存）经此串行化。
+   原先是「计数闸门 + 逐入口记得配对 enter/leave」：两个全表异步操作可重叠、
+   漏配对就永久忙碌。入口内 FIFO promise 链保证串行；闸门计数降为兼容层
+   （由入口自动 enter/leave）。链尾只挂「不会 reject 的尾巴」：一次写失败
+   不会卡死后续所有写操作 ✓ */
+let rsWriteChain = Promise.resolve();
+function rsRunWrite(label, fn, opts) {
+  opts = opts || {};
+  /* 调用即置闸：排队等待期间同样挡住编辑（快照一致性从「发起」点开始保证） */
   if (typeof rsBusyEnter === 'function') rsBusyEnter();
-  const p = typeof recalcAllAsync === 'function' ? recalcAllAsync(opts || {}) : Promise.resolve(recalcAll());
-  return p.then(function () {
-    if (typeof rsBusyLeave === 'function') rsBusyLeave();
-    if (then) then();
-  }, function (e) {
-    if (typeof rsBusyLeave === 'function') rsBusyLeave();
-    throw e;
+  const run = rsWriteChain.then(function () {
+    return Promise.resolve()
+      .then(function () { return fn(opts.signal); })
+      .then(function (v) { if (typeof rsBusyLeave === 'function') rsBusyLeave(); return v; },
+            function (e) { if (typeof rsBusyLeave === 'function') rsBusyLeave(); throw e; });
   });
+  rsWriteChain = run.then(function () {}, function () {});
+  return run;
 }
 /* 改了多个格、必须全量重算的命令的统一出口：
    置忙碌闸门 → 异步全量重算（不独占主线程）→ 释放闸门 → 续接回调。
    S6.33：原先这些命令直接调同步 recalcAll()，在 10 万公式格的工作簿上
    每次都独占主线程约 421 ms；改异步后界面可继续响应。
-   续接回调在闸门释放**之后**执行（渲染时用户已可继续操作）。 */
+   S6.46（B2）：闸门与串行化交给 rsRunWrite——并发调用串行排队而非被拒，
+   续接回调仍在闸门释放**之后**执行（渲染时用户已可继续操作）。 */
 function rsRecalcThen(then, opts) {
-  if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return Promise.resolve(); }
-  if (typeof rsBusyEnter === 'function') rsBusyEnter();
-  const p = typeof recalcAllAsync === 'function' ? recalcAllAsync(opts || {}) : Promise.resolve(recalcAll());
-  return p.then(function () {
-    if (typeof rsBusyLeave === 'function') rsBusyLeave();
-    if (then) then();
-  }, function (e) {
-    if (typeof rsBusyLeave === 'function') rsBusyLeave();
-    throw e;
-  });
+  return rsRunWrite('recalc', function (signal) {
+    const o = opts || {};
+    o.signal = signal;
+    return typeof recalcAllAsync === 'function' ? recalcAllAsync(o) : Promise.resolve(recalcAll());
+  }).then(function () { if (then) then(); });
 }
 function rsIsBusy() { return rsBusyCount > 0; }
 function CS() { return sheets[curSheet]; }

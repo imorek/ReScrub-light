@@ -91,17 +91,18 @@ function reset() {
     run("CS()._store.readV(0,0)"));
 }
 
-/* ---- 5. 保存路径在忙碌时拒绝执行（源码级检查：必须先查闸门再置闸门） ---- */
+/* ---- 5. 保存路径经单一写入口串行化（S6.46/B2：手工「先查后进」被结构性保证取代） ---- */
 {
   const src = fs.readFileSync(path.join(ROOT, 'js', 'backend.js'), 'utf8');
   const fnStart = src.indexOf('function saveWorkbookIDB(');   /* S6.38：函数签名多了 opts 参数 */
   const fnEnd = src.indexOf('\nfunction beRestoreSnapshot', fnStart);
   const body = src.slice(fnStart, fnEnd > 0 ? fnEnd : undefined);
-  const checkAt = body.indexOf('rsIsBusy()');
-  const enterAt = body.indexOf('rsBusyEnter()');
-  ok(checkAt >= 0, '保存路径在开始前检查了忙碌闸门');
-  ok(enterAt >= 0, '保存路径使用了进入闸门的接口');
-  ok(checkAt >= 0 && enterAt > checkAt, '保存路径是「先查后进」的顺序（查在进之前）');
+  ok(body.indexOf("rsRunWrite('save'") >= 0, '保存路径经 rsRunWrite 串行化（并发保存排队而非拒绝）');
+  ok(body.indexOf('rsBusyEnter()') < 0, '保存路径不再手工置闸门（由入口自动维护）');
+  ok(body.indexOf('rsIsBusy()') < 0, '保存路径不再手工查闸门（串行化后查询冗余）');
+  const namedStart = src.indexOf('function saveWorkbookNamed(');
+  const namedBody = src.slice(namedStart, src.indexOf('\nfunction loadWorkbookNamed', namedStart) > 0 ? src.indexOf('\nfunction loadWorkbookNamed', namedStart) : undefined);
+  ok(namedBody.indexOf("rsRunWrite('saveAs'") >= 0 && namedBody.indexOf('rsBusyEnter()') < 0, '另存为同样经 rsRunWrite 且无手工闸门');
 }
 
 console.log('\n=== 忙碌闸门语义断言汇总 ===');

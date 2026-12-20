@@ -38,7 +38,15 @@ function relayoutCells(fn) {
    实测 30 万行 × 4 列上同步重排会独占主线程约 3.3 s（整表逐格搬移），
    期间页面完全无响应。切片后最长连续独占降到几十毫秒。
    依赖：eachCursor（model.js）——每次 step() 处理一个块或一个 live 活对象。 */
-async function relayoutCellsAsync(fn, opts) {
+/* B2（S6.46）：结构搬移是整表写，经 rsRunWrite 串行化；按块让出语义不变 */
+function relayoutCellsAsync(fn, opts) {
+  return rsRunWrite('relayout', function (signal) {
+    const merged = Object.assign({}, opts || {});
+    if (signal) merged.signal = signal;
+    return relayoutCellsWork(fn, merged);
+  });
+}
+async function relayoutCellsWork(fn, opts) {
   const o = opts || {};
   const sliceMs = o.sliceMs > 0 ? o.sliceMs : 12;
   const yieldTo = typeof o.yieldTo === 'function' ? o.yieldTo : defaultYieldToMain;
@@ -119,16 +127,11 @@ async function insertCellsShiftDownAsync(opts) {
   renderGrid(); toast('已插入单元格（活动单元格下移）');
 }
 /* 界面入口统一封装：置忙碌闸门 → 异步结构操作 → 恢复（失败也必须恢复）。 */
+/* B2（S6.46）：闸门与串行化交给 rsRunWrite；失败 toast 保留在入口链外 */
 function rsStructureAsync(task, doneMsg) {
-  if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return Promise.resolve(); }
-  if (typeof rsBusyEnter === 'function') rsBusyEnter();
-  return task({}).then(function () {
-    if (typeof rsBusyLeave === 'function') rsBusyLeave();
-    if (doneMsg) toast(doneMsg);
-  }, function (e) {
-    if (typeof rsBusyLeave === 'function') rsBusyLeave();
-    toast('操作失败：' + (e && e.message ? e.message : e));
-    throw e;
+  return rsRunWrite('structure', function () {
+    return task({}).then(function () { if (doneMsg) toast(doneMsg); },
+      function (e) { toast('操作失败：' + (e && e.message ? e.message : e)); throw e; });
   });
 }
 

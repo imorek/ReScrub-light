@@ -96,7 +96,7 @@ SheetStore.prototype.blockRecord = function (c, b, sheetName) {
 （构造 200 万格 × 高重复率，磁盘占用对照）；旧 v1/v2 记录仍可换入；manifest 崩溃恢复
 （复用 block-idb-tx 断言框架）。基准：`docs/block-batch.md` 口径复测磁盘 MB。
 
-## 2 · B2 异步操作互斥（计数器 → 单入口串行化）
+## 2 · B2 异步操作互斥（✅ 2026-12-20 完成，见 docs/write-mutex.md）
 
 **现状**：`rsBusyCount` 计数器（`js/model.js:977`）只保证「不被提前放行」，
 两个异步全表操作可重叠；查闸门是逐入口约定（mutator-guard 源码断言兜底）。

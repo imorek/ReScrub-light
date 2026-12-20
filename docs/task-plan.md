@@ -10,7 +10,7 @@
 > 历史计划：`docs/followup-plan.md`（六天排期，已全部完成）、`docs/next-recommendation.md`（2026-12-18 推荐排序，推荐项已执行）。
 > 审计证据：`docs/audit-s6.md`（承诺 ↔ 证据对照，含未解决清单）。配套测试：`test/`（`bash test/ci.sh` 一键门禁）。
 >
-> **阅读指引**：§一 当前状态 → §二 进行中（S6.45）→ §三 待办与未解决 → §四 P0–P3 原始清单（已完成）→ §五 S6 已完成归档 → §六 工程门禁 → §七 合并记录。
+> **阅读指引**：§一 当前状态 → §二 进行中（无——S6.45/S6.46 均已归档）→ §三 待办与未解决 → §四 P0–P3 原始清单（已完成）→ §五 S6 已完成归档 → §六 工程门禁 → §七 合并记录。
 
 ## 优先级定义
 
@@ -23,11 +23,12 @@
 
 ## 一、当前状态总览（2026-12-20 整理）
 
-> 最新提交 `b07baff`（S6.44）；工作区有**未提交**的 S6.45 改动（`js/model.js`，见 §二）。
+> 最新提交 `f675631`（S6.45）；S6.46（互斥单入口）已完成并随后提交。
 > 本节数字全部引自各专项文档的实测记录（注明出处），本次整理不产生新测量。
 
-**门禁**：`bash test/ci.sh` 9 步（第 6 步串联全部断言脚本，`test/` 现有 63 个 `*.assert.js`）；
-公式门禁 **178/178**；2026-12-20 复跑 `--quick` 全绿（含未提交的 S6.45 改动）。
+**门禁**：`bash test/ci.sh` 9 步（第 6 步串联全部断言脚本，`test/` 现有 **65** 个 `*.assert.js`，含
+S6.45 的 undo-baseline 29 条与 S6.46 的 write-mutex 13 条）；公式门禁 **178/178**；
+2026-12-20 S6.45/S6.46 落地后复跑 `--quick` 全绿。
 30 万行基准以 `test/bench-baseline.json`（2026-12-17，本机 i7-10750H / Node 20）为锚，劣化即失败。
 
 **主线程独占**（30 万行 × 4 列；出处 `docs/audit-s6.md` §8.1、`docs/browser-perf-live-bloat.md`）：
@@ -70,7 +71,7 @@ Blob Worker 与 Web Locks 可用且本项目 calc-worker 链路端到端验证�
 | # | 事项 | 证据 / 目标 | 出处 |
 |---|---|---|---|
 | B1 | **跨块共享字符串**：换出后磁盘 59.8 MB / 200 万格——块记录 v2 把字符串内联存储，跨块未共享 | 真实 heap 降幅已实测（169.2 → 10.0 MB），磁盘侧未优化 | `docs/audit-s6.md` §5.2、`docs/block-batch.md` |
-| B2 | **异步操作互斥**：忙碌闸门是计数器，只保证「不被提前放行」，不阻止两个异步操作重叠；查闸门是逐入口约定（有源码级断言兜底），非结构性保证 | 彻底解法：每个全表操作一把互斥锁，或所有写操作统一走单一入口（如 `rsRunWrite(fn)`） | `docs/busy-gate.md`、`docs/mutator-guard.md` |
+<!-- B2 已于 S6.46 完成归档（rsRunWrite 单一写入口），见 §五 -->
 | B3 | **单区间公式切分异步求值**：分片按公式格切，一个 `SUM(A1:Z10000)` 仍独占 ~30 ms（旧实现 ~170 ms） | 架构级改动；彻底消除需把单个区间公式也切开 | `docs/aggregate-fused.md` §4 |
 | B4 | **大区间聚合直读优化**：`SUM(A1:Z1000)` 26 000 格 ~38 ms、78 000 格 ~455 ms（线性，不爆炸） | 收益常数倍；异步化已让它不阻塞界面 → 低优先级 | `docs/aggregate-fused.md` §4 |
 | B5 | **beFileChunks 兜底分支**：调用侧把整份文件切成 64 KB 片段放进数组（主路径已是流式） | 优先级不高 | `docs/json-stream-memory.md` |
@@ -594,6 +595,14 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 新增 test/aggregate-parity.assert.js（12 条，旧语义参考函数逐函数对拍）；完整 CI 全绿。
 - 详见 docs/aggregate-fused.md。
 
+
+### S6.46 全表写单一入口互斥 rsRunWrite（2026-12-20 完成）
+
+- FIFO promise 链串行化 + 调用即置闸（排队期间也挡编辑）+ 失败不卡死；闸门计数降为兼容层。
+- 迁移 rsRecalcThen / rsStructureAsync / relayoutCellsAsync / rsSortAsync→doSortAsync / 保存与另存为；
+  structure.js / charts.js 手工配对清零；删除 rsRecalcThen 影子重复定义。
+- 并发全表写从「拒绝 + toast」改「排队串行」；busy-gate 三条旧断言更新为新不变量。
+- 详见 `docs/write-mutex.md`（断言 13 条）。
 
 ### 双树互证：对照树「工程版-1bf49f9」（已完成）
 

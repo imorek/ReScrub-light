@@ -103,11 +103,11 @@ const ctx = vm.createContext({
     querySelectorAll() { return []; },
     querySelector() { return { addEventListener() {}, classList: { toggle() {} }, style: {}, value: '', innerHTML: '' }; }
   },
-  renderGrid() {}, renderSheetTabs() {}, updateUndoBtns() {}, layout() {}, invalidateGraph() {},
+  renderGrid() {}, renderSheetTabs() {}, updateUndoBtns() {}, layout() {}, invalidateGraph() {}, toast() {},
   RSLog: { error() {}, warn() {}, log() {} }
 });
 const ROOT = path.resolve(__dirname, '..');
-for (const f of ['model.js', 'formula.js', 'history.js', 'snapshot-v2.js']) {
+for (const f of ['model.js', 'formula.js', 'history.js', 'structure.js', 'snapshot-v2.js']) {
   let source = fs.readFileSync(path.join(ROOT, 'js', f), 'utf8');
   /* 模型默认 MAXR=500，而基准要模拟 ROWS 行。若不改这里，=A501… 全是 #REF!，
      测到的只是预检拒绝速度而非正常公式吞吐；F2.2 的按需引用校验会因此被误判。 */
@@ -356,6 +356,29 @@ gc();
 /* S6.45 对照行放最后 push：不打乱前面 flat() 已按索引对齐的 out[N] */
 row('structOfSheetsLegacy() 建基线（S6.45 前对照）', tBaseLegacyMs.toFixed(0) + ' ms');
 
+/* ---- 9b. B6（S6.50）结构搬移块对齐零拷贝（真实 SheetStore + 真实 insertRows/insertCols）----
+   同机对照（30 万行 × 4 列，2026-12-20）：旧逐格 relayout 路径 insertRows(200000,100)
+   约 3406 ms / insertCols(2,1) 约 3887 ms / deleteRows(100000,100) 约 4526 ms；
+   B6 快速路径分别约 1100 / 1655 / 1447 ms（2.4～3.1×）。剩余成本是搬动区
+   逐格登记脏键（撤销差分必需），与搬动比例成正比。 */
+const b6StoreBuild = vmFn('function(){ sheets = [mkSheet("Sheet1")]; curSheet = 0;'
+   + ' var st = new SheetStore(' + (ROWS + 200) + ', ' + COLS + ');'
+   + ' for (var r = 0; r < ' + ROWS + '; r++) { for (var c = 0; c < ' + COLS + '; c++) {'
+   + " st.putObj(r, c, { v: c === 0 ? r : ('文本' + r + '_' + c), f: '', s: null, cmt: '' }); } }"
+   + ' st.compact(); sheets[0]._store = st; globalThis.__b6Store = st; }');
+function b6Time(label, src) {
+  let t = Infinity;
+  for (let s = 0; s < Math.min(3, SAMPLES); s++) {
+    inVm('dirtyKeys = null; globalThis.__b6Store = null');   /* 上一轮的脏键未结算（产品里下一次 pushUndo 才结算），重建前先关掉 */
+    b6StoreBuild();
+    t = Math.min(t, timeIt(function () { inVm(src); }));
+  }
+  row(label, t.toFixed(1) + ' ms');
+}
+b6Time('insertRows(100000,100) 块对齐零拷贝', 'insertRows(100000, 100)');
+b6Time('insertCols(2,1) 整块搬移', 'insertCols(2, 1)');
+b6Time('deleteRows(100000,100) 块对齐零拷贝', 'deleteRows(100000, 100)');
+
 /* ---- 输出 ---- */
 console.log('指标'.padEnd(30) + '实测'.padEnd(10) + '目标');
 console.log('-'.repeat(78));
@@ -399,6 +422,10 @@ flat('整簿快照（旧 toPlain 物化）', out[24][1], null);
 flat('整簿快照 JSON 体积', out[25][1], null);
 flat('快照瞬时分配量（流式，未 gc）', out[26][1], null);
 flat('快照瞬时分配量（旧物化，未 gc）', out[27][1], null);
+/* B6（S6.50）结构搬移：追加在 out 末尾，按尾部索引取（不打乱前面按索引对齐的条目） */
+flat('insertRows(100000,100) 块对齐零拷贝', out[out.length - 3][1], null);
+flat('insertCols(2,1) 整块搬移', out[out.length - 2][1], null);
+flat('deleteRows(100000,100) 块对齐零拷贝', out[out.length - 1][1], null);
 console.log('-'.repeat(78));
 console.log('附：撤销栈若保留 60 层整簿快照，最坏约 ' + MB(snap.length * 60) + ' MB（S1 差分撤销已把它降到 ' + MB(L1000 * 60) + ' MB 量级）');
 console.log('（内存数字未用 --expose-gc 时为近似值，趋势与量级可靠）');

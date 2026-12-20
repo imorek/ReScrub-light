@@ -75,7 +75,7 @@ Blob Worker 与 Web Locks 可用且本项目 calc-worker 链路端到端验证�
 <!-- B3 已于 S6.47 完成归档（大区间单聚合公式异步切分），见 §五 -->
 | B4 | **大区间聚合直读优化**：`SUM(A1:Z1000)` 26 000 格 ~38 ms、78 000 格 ~455 ms（线性，不爆炸） | 收益常数倍；异步化已让它不阻塞界面 → 低优先级 | `docs/aggregate-fused.md` §4 |
 | B5 | **beFileChunks 兜底分支**：调用侧把整份文件切成 64 KB 片段放进数组（主路径已是流式） | 2026-12-20 核查：`js/backend.js:736` 仅在流式读取接口不可用时触发，属防御性兜底（exotic 环境）；保留不优化 | `docs/json-stream-memory.md` |
-| B6 | **结构搬移按列块 copyWithin**：插入行数为块大小整数倍时整块下移可一次完成 | 涉及块边界拆分、live 层迁移，改动面大、数据正确性风险高 → 需单独立项并配对拍 | `docs/audit-s6.md` §8.3、`docs/struct-async.md` §5 |
+| B6 | **结构搬移按列块 copyWithin**：插入行数为块大小整数倍时整块下移可一次完成 | ✅ S6.50 完成：`shiftRowsCore` / `shiftColsCore` 块引用搬移（详见 §五 S6.50 与 `docs/struct-block-move.md`） | `docs/audit-s6.md` §8.3、`docs/struct-async.md` §5 |
 <!-- B7 已于 S6.49 完成归档（批次默认 30 + 结构对拍补两种插入单元格操作），见 §五 -->
 
 ### C · 暂缓（有明确理由，不是漏做）
@@ -631,6 +631,19 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - `struct-differential` 补两种此前无随机对拍的操作：**插入单元格右移 / 下移**
   （作用于选区，同步↔异步逐格一致 + 撤销回退各 30 批）；断言 9 → 13 条。
 - 口径：对拍脚本固定种子可复现，失败输出最小反例（既有框架）。
+
+### S6.50 结构搬移块对齐零拷贝（B6，2026-12-20 完成）
+
+- `shiftRowsCore` / `shiftColsCore`（同步+异步）：对齐块时整块引用 splice 搬移
+  （列是原子单位，无对齐要求），跳过逐格 putBulk；脏键按旧布局登记（含 live 遍历），
+  live 重映射，undo 基线无需同步（操作前拍定）。
+- 实测踩坑四个：块槽须插 `null` 而非「null 数组」；脏键须搬移前登记；live 不在块里
+  须补遍历；行/列脏键条件拆分（`markRowMoved` / `markColMoved`）。
+- 性能（30 万行 × 4 列同机对照）：insertRows ~3406→~1100 ms、insertCols ~3887→~1655 ms、
+  deleteRows ~4526→~1447 ms（2.4～3.1×）；剩余成本为搬动区逐格登记脏键（撤销差分必需）。
+- struct-differential 补 B6 段（30 批）：块对齐插入/删除行（开头/中间/末尾）+ 整块搬移
+  插入/删除列，强制 live 活对象，自检批内 live 非空，同步↔异步逐格一致 + 撤销回退。
+- 详见 `docs/struct-block-move.md`。
 
 ### 双树互证：对照树「工程版-1bf49f9」（已完成）
 

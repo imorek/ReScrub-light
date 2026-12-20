@@ -111,6 +111,65 @@ const OPS = [
       { undoOk: undoOk, batches: BATCHES });
   }
 
+  /* B6（S6.50）：块对齐零拷贝搬移路径 —— 100 行对齐 + live 活对象覆盖。
+     与上面的普通对拍互补：那里 at/n 非对齐且 compact 后无 live，走的是逐格路径；
+     这里强制对齐块并保留 live 活对象，块引用 splice 与 live 重映射才真正被执行。 */
+  {
+    const B6 = Number(process.env.RS_DIFF_BATCHES || 30);
+    const B6OPS = [
+      { name: '插入行（块对齐）', at: 100, n: 100, fn: (at, n) => run(`insertRows(${at},${n})`), afn: (at, n) => ctx.insertRowsAsync(at, n, {}) },
+      { name: '插入行（块对齐，末尾）', at: 200, n: 100, fn: (at, n) => run(`insertRows(${at},${n})`), afn: (at, n) => ctx.insertRowsAsync(at, n, {}) },
+      { name: '删除行（块对齐）', at: 100, n: 100, fn: (at, n) => run(`deleteRows(${at},${n})`), afn: (at, n) => ctx.deleteRowsAsync(at, n, {}) },
+      { name: '删除行（块对齐，开头）', at: 0, n: 100, fn: (at, n) => run(`deleteRows(${at},${n})`), afn: (at, n) => ctx.deleteRowsAsync(at, n, {}) },
+      { name: '插入列（整块搬移）', at: 3, n: 2, fn: (at, n) => run(`insertCols(${at},${n})`), afn: (at, n) => ctx.insertColsAsync(at, n, {}) },
+      { name: '删除列（整块搬移）', at: 2, n: 3, fn: (at, n) => run(`deleteCols(${at},${n})`), afn: (at, n) => ctx.deleteColsAsync(at, n, {}) }
+    ];
+    for (const op of B6OPS) {
+      let same = 0, undoOk = 0, liveSeen = 0;
+      for (let b = 0; b < B6; b++) {
+        const sd = 7000 + b * 104729 + op.name.length;
+        seed = sd;
+        run(`sheets=[mkSheet("甲"),mkSheet("乙")];curSheet=0;setGridRows(260);`);
+        for (let si = 0; si < 2; si++) {
+          run('curSheet=' + si + ';');
+          for (let r = 0; r < 260; r++) for (let c = 0; c < 6; c++) {
+            if (R() < 0.5) continue;
+            const o = ctx.ensureCell(r, c); o.f = '';
+            o.v = (R() < 0.4) ? String((R() * 1000) | 0) : ('文本' + r + '_' + c);
+            if (R() < 0.15) o.f = '=SUM(A1:B' + (r + 1) + ')';
+            if (R() < 0.1) o.s = ctx.internStyle({ b: 1 });
+          }
+          /* 不 compact：保留 live 活对象，重映射路径才被执行 */
+        }
+        if (run('sheets[0]._store.live.size') > 0 || run('sheets[1]._store.live.size') > 0) liveSeen++;
+        const before = dumpAll();
+        op.fn(op.at, op.n);
+        const syncState = dumpAll();
+        seed = sd;
+        run(`sheets=[mkSheet("甲"),mkSheet("乙")];curSheet=0;setGridRows(260);`);
+        for (let si = 0; si < 2; si++) {
+          run('curSheet=' + si + ';');
+          for (let r = 0; r < 260; r++) for (let c = 0; c < 6; c++) {
+            if (R() < 0.5) continue;
+            const o = ctx.ensureCell(r, c); o.f = '';
+            o.v = (R() < 0.4) ? String((R() * 1000) | 0) : ('文本' + r + '_' + c);
+            if (R() < 0.15) o.f = '=SUM(A1:B' + (r + 1) + ')';
+            if (R() < 0.1) o.s = ctx.internStyle({ b: 1 });
+          }
+        }
+        await op.afn(op.at, op.n);
+        const asyncState = dumpAll();
+        if (syncState === asyncState) same++;
+        ctx.undo();
+        if (dumpAll() === before) undoOk++;
+      }
+      ok(same === B6, op.name + '：' + B6 + ' 批随机工作簿上同步与异步结果逐格一致',
+        { same: same, batches: B6 });
+      ok(undoOk === B6, op.name + '：异步执行后撤销能回到操作前', { undoOk: undoOk, batches: B6 });
+      ok(liveSeen === B6, op.name + '：（自检）批内确实存在 live 活对象', { liveSeen: liveSeen, batches: B6 });
+    }
+  }
+
   /* 自检：随机工作簿确实有内容（否则「都等于空」也会一致） */
   {
     seed = 5000; buildRandom();

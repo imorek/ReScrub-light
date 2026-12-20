@@ -1,11 +1,16 @@
 # ReScrub-light · 任务清单与改进计划
 
-> **当前分支（`~/Item/ReScrub-light`）是唯一权威源**：代码评审、验证、测试都在这里进行。
-> 另一份副本 `~/Downloads/ReScrub-light-bd-202612112150` 的领先资产已全部合并进来（见「合并记录」），它不再作为开发线。
+> **2026-12-20 整理**：去除重复章节（S5 附录曾出现两次）、S6 归档按编号排序、
+> 「进行中 / 待办 / 已完成归档」分离、登记未提交的 S6.45；历史实测数字一律保留出处，不改写。
 >
-> 配套文档：`docs/project.md`（项目主文档）、`docs/optimization-plan.md`（30 万行规模优化）、`docs/naming-convention.md`（命名规范）。
-> 详细实施：`docs/followup-plan.md`（后续六天总计划）、`docs/formula-fix-plan.md`（P1-2 原收尾记录）、`docs/scale-s1-plan.md`（P3-S1 止血，3 天）。
-> 配套测试：`test/`（`bash test/ci.sh` 一键门禁）。
+> **当前分支（`~/Item/ReScrub-light`）是唯一权威源**：代码评审、验证、测试都在这里进行。
+> 另一份副本 `~/Downloads/ReScrub-light-bd-202612112150` 的领先资产已全部合并进来（见 §六），它不再作为开发线。
+>
+> 配套文档：`docs/tech-plan.md`（待办技术方案）、`docs/project.md`（项目主文档）、`docs/optimization-plan.md`（30 万行规模原始方案）、`docs/naming-convention.md`（命名规范）。
+> 历史计划：`docs/followup-plan.md`（六天排期，已全部完成）、`docs/next-recommendation.md`（2026-12-18 推荐排序，推荐项已执行）。
+> 审计证据：`docs/audit-s6.md`（承诺 ↔ 证据对照，含未解决清单）。配套测试：`test/`（`bash test/ci.sh` 一键门禁）。
+>
+> **阅读指引**：§一 当前状态 → §二 进行中（S6.45）→ §三 待办与未解决 → §四 P0–P3 原始清单（已完成）→ §五 S6 已完成归档 → §六 工程门禁 → §七 合并记录。
 
 ## 优先级定义
 
@@ -16,9 +21,124 @@
 | P2 | 工程卫生：低成本高回报 |
 | P3 | 规模化：依赖 P0 完成 |
 
----
+## 一、当前状态总览（2026-12-20 整理）
 
-## P0 · 阻断级
+> 最新提交 `b07baff`（S6.44）；工作区有**未提交**的 S6.45 改动（`js/model.js`，见 §二）。
+> 本节数字全部引自各专项文档的实测记录（注明出处），本次整理不产生新测量。
+
+**门禁**：`bash test/ci.sh` 9 步（第 6 步串联全部断言脚本，`test/` 现有 63 个 `*.assert.js`）；
+公式门禁 **178/178**；2026-12-20 复跑 `--quick` 全绿（含未提交的 S6.45 改动）。
+30 万行基准以 `test/bench-baseline.json`（2026-12-17，本机 i7-10750H / Node 20）为锚，劣化即失败。
+
+**主线程独占**（30 万行 × 4 列；出处 `docs/audit-s6.md` §8.1、`docs/browser-perf-live-bloat.md`）：
+
+| 操作 | 改造前（同步独占） | 异步路径现状 |
+|---|---|---|
+| 整簿快照 v1 | 1139 ms（0 次心跳） | 23 ms |
+| 整簿快照 v2（保存） | 568 ms（0 次心跳） | 24 ms（S6.14 后总耗时 166 ms） |
+| 全量重算 | 1387 ms | 29 ms |
+| 排序 | ≈5966 ms（0 次心跳） | 70 ms（S6.40 后 38 ms） |
+| 行列结构操作 | 2884 ms | 98 ms |
+
+**存储形态**：已收口——任何常规操作后存储保持列式，live 只在用户正在编辑的那一格短暂存在
+（S6.17～S6.23、S6.39～S6.41；累计核对见 `docs/live-bloat-summary.md`）。
+
+**真实浏览器**（headless Firefox 162，S6.37 / S6.43）：应用启动 0 错误；异步排序/快照/重算/撤销全部正确；
+Blob Worker 与 Web Locks 可用且本项目 calc-worker 链路端到端验证通过。
+**IndexedDB 仍未在真实浏览器验证**（Firefox 内部错误，非本项目代码问题，见 §三 A1）。
+
+## 二、进行中
+
+### S6.45 撤销差分基线改列式存储（代码已实现但有缺陷，未提交，**门禁红**）
+
+> 技术方案（缺陷修复示例代码、断言矩阵、基准口径）见 `docs/tech-plan.md` §0。
+
+**起因**：原差分基线是 `Map<"表名\u0001r_c", 单元格结构>`——每格一个 JS 对象。
+30 万行 × 4 列（120 万格）实测：构建 982 ms、堆 +174.6 MB（代码注释记录的测量）；
+构建发生在 `pushUndo` 里 → 主线程冻结近一秒。
+（CI 基线锚 `undoDiff.baseMs` = 2108 ms，2026-12-17，口径见 `test/bench.js`。）
+
+**做法**（已在工作区 `js/model.js`，+143/−10）：
+
+- `UndoBaseline`：列式副本基线，对外保持 Map 兼容 API（get/set/delete/forEach/size），
+  调用方 `opsFromDirty / rollBase / settleTop` 无需改动；
+- `cloneSheetStore() / cloneStoreBlock()`：构建 = 复制列块（memcpy 级）；live 格写进副本后
+  `live.clear()`，防止副本引用原表活对象（原地改样式后撤销的隔离问题）；
+- 同步 `structOfSheets()` 与异步 `structOfSheetsAsync()` 都改列式基线（异步按列块让出）；
+- 旧 Map 实现保留为 `structOfSheetsLegacy()`，作对照与回退依据。
+
+**缺陷（2026-12-20 实测）**：`UndoBaseline.get()` 直接对副本调 `readStruct(r, c)`，
+当脏键引用的列/行超出副本容量（`cols[c]` 不存在）时，`readBlock()` 在 `this.cols[c][b]`
+处抛 `TypeError: Cannot read properties of undefined`。
+`set()` 做了扩容而 `get()` 没有——语义上「基线里没有这一格」应返回 `null`（操作前不存在），
+不是崩溃。失败脚本：`fileio` / `tabletools` / `struct-async` / `sort-async`（`opsFromDirty → settleTop` 路径）；
+stash 对照证实改动前这 4 个脚本全绿。
+
+**收尾待办**（均未做，按序）：
+
+1. 专项断言：撤销/重做语义、基线隔离（原地改样式后撤销）、`set` 扩容、forEach/size 与旧 Map 对拍；
+2. 30 万行基准：构建耗时与堆增量对照 `structOfSheetsLegacy()`（预期毫秒级构建、内存约为原表 1/6）；
+3. 专项文档 + 独立提交（可独立回退）。
+
+## 三、待办与未解决（2026-12-20 整理）
+
+> 整理自各专项文档的「仍未解决」清单（`docs/audit-s6.md` §5/§8 及各 S6 专项文档 §4-§6），
+> 已剔除被后续工作解决的过期项（列入 §三-E 备案）。
+> **各项的技术细节、架构方向与示例代码见 `docs/tech-plan.md`（含执行顺序与依赖图）。**
+
+### A · 被环境阻塞（本机无法验证，不宣称完成）
+
+| # | 事项 | 阻塞原因 | 替代验证与边界 |
+|---|---|---|---|
+| A1 | **真实浏览器 IndexedDB 读写**（冷存储路径、保存/另存为/自动保存的持久化路径、配额、事务原子性、崩溃后 manifest 恢复、多标签页并发） | 本机 headless Firefox 的 IDB 后台进程内部错误（7 种环境组合均同错 `PBackgroundIDBFactory…illegal value`，file:// 与 http:// 均失败）；Chrome 未安装 | fake-IDB 断言（`test/idb.assert.js`、`test/block-idb-tx.assert.js` 18 条、`test/save-real.assert.js` 19 条）；序列化适配器模拟「结构化克隆在 JS 堆之外」。是测试替身，不是浏览器 |
+| A2 | Worker 通道**真实浏览器**的超时（8 s）与取消路径 | 真实浏览器环境同上 | Node 侧假 Worker 环境 + 真实浏览器行为断言（`test/calc-worker-probe.assert.js` 14 条）；超时/取消仅在 Node 侧验证过 |
+
+### B · 待办（风险低、口径明确，按性价比排序）
+
+| # | 事项 | 证据 / 目标 | 出处 |
+|---|---|---|---|
+| B1 | **跨块共享字符串**：换出后磁盘 59.8 MB / 200 万格——块记录 v2 把字符串内联存储，跨块未共享 | 真实 heap 降幅已实测（169.2 → 10.0 MB），磁盘侧未优化 | `docs/audit-s6.md` §5.2、`docs/block-batch.md` |
+| B2 | **异步操作互斥**：忙碌闸门是计数器，只保证「不被提前放行」，不阻止两个异步操作重叠；查闸门是逐入口约定（有源码级断言兜底），非结构性保证 | 彻底解法：每个全表操作一把互斥锁，或所有写操作统一走单一入口（如 `rsRunWrite(fn)`） | `docs/busy-gate.md`、`docs/mutator-guard.md` |
+| B3 | **单区间公式切分异步求值**：分片按公式格切，一个 `SUM(A1:Z10000)` 仍独占 ~30 ms（旧实现 ~170 ms） | 架构级改动；彻底消除需把单个区间公式也切开 | `docs/aggregate-fused.md` §4 |
+| B4 | **大区间聚合直读优化**：`SUM(A1:Z1000)` 26 000 格 ~38 ms、78 000 格 ~455 ms（线性，不爆炸） | 收益常数倍；异步化已让它不阻塞界面 → 低优先级 | `docs/aggregate-fused.md` §4 |
+| B5 | **beFileChunks 兜底分支**：调用侧把整份文件切成 64 KB 片段放进数组（主路径已是流式） | 优先级不高 | `docs/json-stream-memory.md` |
+| B6 | **结构搬移按列块 copyWithin**：插入行数为块大小整数倍时整块下移可一次完成 | 涉及块边界拆分、live 层迁移，改动面大、数据正确性风险高 → 需单独立项并配对拍 | `docs/audit-s6.md` §8.3、`docs/struct-async.md` §5 |
+| B7 | **对拍覆盖面扩批**：随机对拍批次 5 批可提到几十批（耗时线性增长）；结构操作（插入/删除行列）异步路径仍无随机对拍 | 已有对拍框架（`recalc-differential` / `async-snapshot-differential` / `struct-differential`） | `docs/async-snapshot-differential.md` §5 |
+
+### C · 暂缓（有明确理由，不是漏做）
+
+| # | 事项 | 暂缓理由 |
+|---|---|---|
+| C1 | 二进制/增量快照格式 | v2 紧凑快照已达 149 ms（≤300 ms 目标达标）；v1 是外部契约（流程包/记录器/填充回退共用，~980 ms），契约级改造牵动流程包、记录器、IndexedDB 持久化与填充回退——等 B1–B7 做完且仍认定整簿快照是瓶颈再启动 |
+| C2 | **自动换出默认打开**（`BLOCK_OVERFLOW_AUTO` 现为 false） | 逐块 IO 在 19973 块规模下文件适配器需十几秒（S6.5 已压成 1 次事务，但真实 IndexedDB 开销未真机验证）；且「改变数据所在位置」的操作，产品默认不该悄悄替用户决定——等 A1 解除后评估 |
+| C3 | 填充 / 流程包 / 记录器异步化 | 瞬时状态一致性口径未定义：填充与记录器已改用 v2 快照（S6.15，8.2×），流程包保持 v1（外部契约）；异步化会引入取数窗口，需先定义「快照期间发生编辑怎么办」 |
+| C4 | Node 基准里的 Worker 化 | Node 没有浏览器 Worker 语义，本项目 Worker 通道按设计只在浏览器启用——非缺陷，无需做 |
+
+### D · 已知限制（如实记录，非任务）
+
+- `.xls` 旧二进制格式不支持，明确提示另存为 `.xlsx` 或 CSV（`docs/open-file-io.md`）。
+- xlsx 的 `workbook.xml` / `sharedStrings.xml` 仍整读——共享串索引不保证有序，必须先有完整表（`docs/open-file-io.md`）。
+- 查找替换等重操作仍同步（~170 ms，不再是问题；规模再上一量级时按 S6.16 框架切片）（`docs/ui-residual-sync.md`）。
+- 结构操作残余 ~98 ms 最长独占来自**分配触发的 GC 暂停**，不是可切分的同步代码（`docs/struct-async.md` §5）。
+- 保存期间用户在闸门放行后仍可编辑——快照已拍定，之后的编辑属于「保存之后的新改动」，可接受（`docs/busy-gate.md`）。
+
+### E · 已过期项备案（被后续工作解决，防误当待办）
+
+| 原遗留项 | 解决阶段 |
+|---|---|
+| 真实浏览器环境整体不可用（沙箱拦截 Firefox 启动） | S6.37（coproc + Marionette 突破） |
+| 多标签页写入协调（Web Locks） | S6.38 |
+| 后台计算 Worker 通道 | S6.43（双树互证合并 calc-kernel/calc-worker + 端到端验证，并修掉探测恒假缺陷） |
+| 紧凑快照稀疏层逐格 6 次读取 | S6.14（568 → 149 ms） |
+| 「JSON 文本需先整读入内存」结论 | S6.25 经复核判定为错误（SAX 一直增量喂入，200 万格峰值堆 32.6/47.2 MB） |
+| 「锁定单元格」只写不读的假功能（全表锁定 23 s / 4.35 GB） | S6.18（区域化 + 真拒绝编辑） |
+| 填充/记录器回退快照用 v1 | S6.15（改 v2，8.2×） |
+
+> 原「下一步建议」一节（按 followup-plan 六天排期推进的建议链）已全部执行完毕，逐项完成记录见 §五 归档；2026-12-18 的「下一步推荐」排序结论见 `docs/next-recommendation.md`（已标注为历史推荐，其推荐项已执行）。
+
+## 四、P0–P3 原始清单（全部已完成，保留原文）
+
+### P0 · 阻断级
 
 ### P0-1 恢复 `js/dialogs.js` ✅ 已完成
 
@@ -51,7 +171,8 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 
 ---
 
-## P1 · 质量与安全
+
+### P1 · 质量与安全
 
 ### P1-1 最小 CI ✅ 已完成
 
@@ -93,7 +214,8 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 
 ---
 
-## P2 · 工程卫生
+
+### P2 · 工程卫生
 
 | # | 任务 | 状态 |
 |---|---|---|
@@ -103,7 +225,8 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 
 ---
 
-## P3 · 规模化（30 万行）
+
+### P3 · 规模化（30 万行）
 
 见 `docs/optimization-plan.md`。摘要（当前实现实测，`node test/bench.js`）：
 
@@ -124,7 +247,406 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 
 ---
 
-## 合并记录（2026-12-11）
+
+## 五、已完成归档（S6.5–双树互证，按编号排序；历史记录不改写）
+
+### S6.5 批量写块（已完成）
+
+- 整簿换出从 N 次 put 压成 1 次 putMany（单事务），写放大消除。
+- 块记录升级为紧凑格式 v2（值数组 + 稀疏扩展层），构造 heap +285.1 MB → +196.4 MB（−31%）。
+- installBlockRecord 同时接受 v1/v2，校验先于写入；清单缺失兜底恢复同步兼容 v2。
+- 新增 test/block-batch.assert.js（8 条），已并入 CI 第 6 步。
+- 详见 docs/block-batch.md。
+
+
+### S6.6 冷块换出后的真实 heap 降幅（已完成）
+
+- 50 000×40：换出后 heap **169.2 → 10.0 MB（−94.1%）**，strTab 2 000 000 → 0；
+  「heap 反升」的旧结论是 memory 适配器伪影，本文即为结案。
+- 实测证据与口径见 `docs/block-evict-heap.md`、`docs/optimization-plan.md` S6.6 节。
+
+
+### S6.7 异步分片快照（已完成）
+
+- SheetStore.jsonCellsCursor()：把整簿快照的大循环拆成按行块推进的游标；jsonCellsInto() 排干游标，输出逐字节不变。
+- 新增 snapshotAsync(opts)：按时间预算（sliceMs，默认 12 ms）切片让出主线程，支持进度回调与取消。
+- 实测 30 万行 × 4 列：最长主线程独占 1139 ms → 23 ms（单元格遍历），总耗时 1057 → 1048 ms（无劣化），输出逐字节一致。
+- 残余 122 ms 为最终字符串物化（O(体积)，对外契约为单个字符串，无法再拆）。
+- 新增 test/snapshot-async.assert.js（15 条），已并入 CI 第 6 步。
+- 详见 docs/snapshot-async.md。
+
+
+### S6.8 JSON 流式导入惰性交付（已完成）
+
+- _streamImportJson 支持 onSheetBlock/blockRows：cells 按行窗口切块交付并立即释放；不传时行为与返回结构与改造前完全一致。
+- 导入面板改用分块模式：块到达即写入工作表，表关闭时补齐 meta 与 name。
+- 实测 40 万单元格单表 JSON：导入期间峰值 heap 131.2 MB → 58.3 MB（−55.6%），耗时持平（3005 → 3022 ms）。
+- test/stream-import.assert.js 由 119 条增至 127 条（既有断言零修改）。
+- 详见 docs/json-lazy-import.md。
+
+
+### S6.9 异步分片重算（已完成）
+
+- SheetStore.eachFormulaCursor()：公式格遍历拆成可推进的工作单元（live 每格一个、块每块一个），顺序与原 eachFormula 一致。
+- 新增 recalcGraphAllAsync/recalcAllAsync/recalcWorkbookAllAsync：按时间预算切片让出主线程，支持进度与取消；循环依赖仍回退旧版 4 轮递归。
+- 实测 30 万公式格：事件循环由完全停滞变为正常推进，最长连续独占 1387 ms → 29 ms，总耗时 +7%，计算结果逐值一致。
+- 新增 test/recalc-async.assert.js（12 条），已并入 CI 第 6 步。
+- 详见 docs/recalc-async.md。
+
+
+### S6.10 异步分片排序（已完成）
+
+- 新增 doSortAsync()：提取/清空/写回三阶段按行块让出主线程；原生 sort 仅 24 ms 不分片；末尾复用 recalcAllAsync。
+- 撤销侧同步分片：eachCursor()、structOfSheetsAsync()、opsFromDirtyAsync()、settleTopAsync()、pushUndoAsync()。
+- 实测 30 万行 × 4 列：最长主线程独占 ≈5966 ms（整个过程 0 次事件循环心跳）→ 70 ms（658 次心跳）；总耗时 +32%。
+- 修正两个实现坑：continue 会跳过后续的让出检查（必须前置）；不能每单元让出一次（live 百万级时基线构建会慢到 16 s），必须用时间预算。
+- 修掉一个数据丢失缺陷：排序带表头时表头行被删且无处写回（同步路径同样存在），清空范围改为从 start 开始。
+- 新增 test/sort-async.assert.js（15 条），已并入 CI 第 6 步。
+- 详见 docs/sort-async.md。
+
+
+### S6.11 异步能力接入界面层（已完成）
+
+- 新增全局忙碌闸门 rsSetBusy/rsIsBusy：忙碌期间 setCellInput / undo / redo 被拒绝并给出提示。
+- 解决异步化带来的新风险：同步版整段在同步块内，用户无法插队；异步分片后必须显式挡住编辑，否则写回会覆盖用户改动。
+- 命令层 sortAsc/sortDesc、排序对话框改走 rsSortAsync()；导入后整簿重算改走 recalcWorkbookAllAsync()；JSON 导入重算改走 recalcAllAsync()。
+- 闸门在成功与失败两条路径上都恢复（失败不把用户锁死），由断言锁定。
+- 新增 test/async-ui-wiring.assert.js（21 条），已并入 CI 第 6 步。
+- 未接入：保存路径（紧凑快照 v2 是列式的，需另做按列块产出）、填充/流程包/记录器（需先定义瞬时状态口径）。
+- 详见 docs/async-ui-wiring.md。
+
+
+### S6.12 保存路径异步化（已完成）
+
+- 新增 snapshotCompactAsync()/snapshotCompactJSONAsync()/sheetCompactJsonIntoAsync()：紧凑快照 v2 的值数组与稀疏层都按行块切分，输出与同步版逐字节一致。
+- 性能陷阱：逐元素 JSON.stringify 比整数组慢一个量级（+155%）；改为按 1 万行批量 stringify 后降到 +63%。
+- 实测 30 万行 × 4 列：最长主线程独占 568 ms（0 次心跳）→ 24 ms；输出 13,964,124 B 逐字节一致。
+- saveWorkbookIDB() 接入异步快照，并在保存期间置忙碌闸门（否则用户编辑会与快照不一致），闸门在成功/失败都恢复。
+- test/snapshot-v2.assert.js 由 12 条增至 17 条。
+- 详见 docs/save-async.md。
+
+
+### S6.13 收尾审计（已完成）
+
+- docs/audit-s6.md：逐条核对本轮所有对外声明与实测证据，列出未达标/未做/被阻塞项与替代验证的边界。
+- 结论：主线程独占整体从 1139/1387/568/5966 ms 降到 23/29/24/70 ms；整簿快照 ≤300 ms 的总量目标仍未达标（异步化只解决独占）。
+- 浏览器环境是当前最大瓶颈：同时卡住多标签页写入协调、真实 IndexedDB 复测、自动换出默认打开三项。
+
+
+### S6.14 紧凑快照 v2 稀疏层按列块直读（已完成）
+
+- 新增 snapshotV2LiveRows() + snapshotV2ColumnCursor()：稀疏层改为按「列 × 块」推进，整块无字段索引时整块跳过，块内直读字段索引数组，不再逐格调 6 次访问器。
+- 存在性口径不变（live 优先 + blkOcc，含「存在但全空」的 empty 位）；同步版与异步版共用同一游标。
+- 实测 30 万行 × 4 列：同步 568 → 149 ms（−74%），异步 924 → 166 ms（−82%），异步化代价由 +63% 降到 +11%。
+- 正确性：文件级 A/B 对拍 3 组随机数据集 0 差异；测试内固化旧算法做永久对拍（test/snapshot-v2.assert.js 12 → 21 条）。
+- 详见 docs/snapshot-v2-extras.md。
+
+
+### S6.15 内部回退快照改用紧凑格式 v2（已完成）
+
+- fill.js 与 sidepanel.js（记录器 pre）的内部回退快照改用 snapshotCompact()；flows.js 因 pre 随流程包导出/分享，保持 v1（外部契约）。
+- dirtyFromSnapshots() 改为格式无关：v1（扁平键值表）与 v2（cols+extras）统一成列式视图再逐列比对，另比存在性集合（区分「存在但全空」与「不存在」）。
+- 实测 30 万行 × 4 列：快照 980 ms → 120 ms（8.2×），体积 63.9 MB → 14.0 MB（0.218×）。
+- 新增 test/snapshot-diff-parity.assert.js（18 条）：6 场景 × v1/v2/混排三路径差分键与旧基准完全一致。
+- 详见 docs/rollback-v2.md。
+
+
+### S6.16 行列结构操作：去浪费 + 异步分片（已完成）
+
+- 去掉 deleteRows/deleteCols 里多余的 Object.keys(s.cells) 整表枚举（实测 3516 ms，且这些格本就会被重建的存储丢弃、脏键也已登记）。
+- relayoutCells 改用 putBulk 直写列块（live 活对象 120 万 → 0，存储保持列式，堆 512 → 373 MB）。
+- putBulk 直接吃解包出的格，去掉 cellStruct 的 120 万次同形状复制。
+- 新增 relayoutCellsAsync + 六个异步结构操作；撤销入栈改用 pushUndoAsync（同步 pushUndo 首次会同步重建整表基线约 1.2 s，是异步路径里残留的最大独占）。
+- 界面命令改走 rsStructureAsync（忙碌闸门，成功/失败都恢复）。
+- 实测 30 万行 × 4 列：最长主线程独占 2884 ms → 98 ms（−97%），事件循环心跳 0 → 351 次；总耗时 +65%。
+- 新增 test/struct-async.assert.js（13 条），已并入 CI 第 6 步。
+- 详见 docs/struct-async.md。
+
+
+### S6.17 消除「枚举全部单元格键」（已完成）
+
+- 新增 SheetStore.countCells()：按块统计占用格数，不物化对象、不拼键字符串。
+- 10 处 Object.keys(s.cells) 遍历改用存储层迭代：信息面板已用计数、工作簿统计（原枚举两遍）、所有批注、错误检查、查找、查找替换、批注导航、新建空白工作簿、已用区域、关闭工作簿对话框。
+- 查找替换额外改成「先收集后替换」，避免遍历中物化 live。
+- 实测 30 万行 × 4 列：3768 ms → 170 ms（遍历）/ 163 ms（计数），提速 22–23×；且不再新增 live 活对象。
+- 新增 test/cells-enum.assert.js（9 条），已并入 CI 第 6 步。
+- 详见 docs/cells-enum.md。
+
+
+### S6.18 锁定区域化 + 选区级只读扫描不物化（已完成）
+
+- 发现「锁定单元格」是只写不读的**假功能**：LOCKED 全项目从未被读取，且逐格写键在全选（3000 万格）时约 23 s、约 4.35 GB——必然崩浏览器。
+- 改为区域表示 LOCK_RANGES（全表锁定 = 1 条记录，0 ms），解锁按剩余部分拆矩形；并让 setCellInput 真正拒绝编辑锁定格（假功能变真功能）。
+- 新增 SheetStore.eachInRange()：矩形遍历不物化对象、不拼键字符串；「清除超链接」改为只物化确实要改的格。
+- 实测 30 万行 × 4 列选区：只读扫描 898 → 238 ms（3.8×），新增 live 活对象 120 万 → 0。
+- 新增 test/lock-range.assert.js（14 条）；test/cells-enum.assert.js 9 → 16 条。
+- 详见 docs/lock-range.md。
+
+
+### S6.19 选区级格式写入不物化活对象（已完成）
+
+- 新增 SheetStore.setStyleBulk()：live 格原地改样式（不丢值），其余格把样式索引直写列块——不物化、不读其余字段。
+- applyFormat / numFmtApply 改用该接口，并按原样式缓存合并结果（internStyle 要建键字符串，逐格调用很贵）。
+- 实测 30 000 行 × 4 列：结果逐格一致；耗时 215 → 226 ms（+5%）；新增 live 活对象 120 000 → 0。
+- 第一版「读 6 字段 + 整体重写」慢 92%，改为只写样式索引后回到持平。
+- 新增 test/format-bulk.assert.js（8 条），已并入 CI 第 6 步。
+- 详见 docs/format-bulk.md。
+
+
+### S6.20 选区级写操作不物化活对象（已完成）
+
+- clearSel（清除内容/格式/全部）、convertChars（简繁转换）、copyCell（填充）改为「不物化的矩形遍历 + 存储层写入」。
+- putBulkOverride 语义：直写列块前先清掉该格的 live 覆盖（读路径 live 优先，否则写进去读不出来）。
+- 判定口径与旧实现逐字一致（err/link 不计入「全空」判定）；copyCell 只复制 v/f/s 的语义也照搬。
+- 实测 2000 行 × 4 列：三种 clearSel 模式新旧结果完全一致，live 新增 1045/5650/0 → 全部 0。
+- 新增 test/bulk-writes.assert.js（8 条），已并入 CI 第 6 步。
+- 详见 docs/bulk-writes.md。
+
+
+### S6.21 粘贴直写列块（已完成）
+
+- pasteClip() 的目标格改用 putBulkOverride 直写列块，不再逐格 ensureCell 把粘贴区塞进 live。
+- 语义逐条照搬旧实现：公式平移后重算、无公式时 err=null、空源时 err 不重置、目标的批注/链接保持原样。
+- 实测 20 行 × 3 列粘贴：结果逐格一致；新增 live 活对象 60 → 6（只剩公式格）。
+- 新增 test/paste-bulk.assert.js（6 条），已并入 CI 第 6 步。
+- 详见 docs/paste-bulk.md。
+
+
+### S6.22 计算层不物化（已完成）
+
+- computeCell 改用 readF 读公式，不再用 getCell（后者只为判断「有没有公式」却把格物化成 live）；脏键登记显式补上，语义不变。
+- 实测：粘贴含公式的区域后 live 6 → 0；全量异步重算 5 万公式格后 live = 0（此前有残留）。
+- 新增 test/calc-nolive.assert.js（10 条，含依赖图与撤销验证），已并入 CI 第 6 步。
+- 详见 docs/calc-nolive.md。
+
+
+### S6.23 撤销写回 / 填充 直写列块（已完成）
+
+- applyCellOps 改用 putBulkOverride（putObj 虽也写列块，但会把该格登记进 live）；撤销后 invalidateGraph，本就不依赖 live 状态。
+- fill.js 三处写入（普通/格式/序列填充）改直写列块，语义逐条照搬旧实现。
+- 实测撤销一次「改 35 行 × 3 列 + 新增格」：结果逐格一致；live 75 → 0。
+- 新增 test/undo-writeback.assert.js（6 条），已并入 CI 第 6 步。
+- 详见 docs/undo-writeback.md。
+
+
+### S6.24 收尾审计：全表/选区级操作的累计效果核对（已完成）
+
+- 新增 test/live-bloat.bench.js：同进程内复刻「改造前写法」与「现实现」对照，测耗时 / live 残留 / 堆增量 / 结果一致性。
+- 负载 30 000 行 × 4 列：四类操作 live 全部 → 0；三类更快（0.08×–0.39×）；「清除内容」慢 3 倍（60 → 183 ms）——如实记录取舍：+123 ms 换 −206 MB。
+- 试过两条优化（扁平坐标数组、复用 scratch）都不改变量级，瓶颈是列式写入本身要维护 6 条并行数组与存在性位图。
+- 更新 docs/audit-s6.md 第 8 节（刷新已过期的阻塞表与未解决清单）。
+- 详见 docs/live-bloat-summary.md。
+
+
+### S6.25 更正一条自己写错的结论（已完成）
+
+- 复核「仍未解决」清单时发现：S6.8 写的「JSON 文本仍需先整读入内存才能开始 SAX 解析」**是错的**——SAX 解析一直是增量喂入的。
+- 新增 test/json-stream-memory.bench.js（异步 chunk 生成器模拟 file.stream()）：200 万格 JSON 峰值堆 **47.2 MB**，而整份文本本身 **140.9 MB** → 确证未整读。
+- 已更正 docs/audit-s6.md（§5.5 / §8.3 表）、docs/json-lazy-import.md、docs/optimization-plan.md 三处。
+- 真正剩下的一条是调用侧兜底分支 beFileChunks（整份切 64KB 片段放数组），优先级不高。
+- 详见 docs/json-stream-memory.md。
+
+
+### S6.26 忙碌闸门改为计数器 + 保存先查后进（已完成）
+
+- 自查发现两个真实并发缺陷：闸门是布尔量（重叠操作会互相放行）、保存路径只置闸门不查闸门（会在排序进行到一半时拍下不一致的快照）。
+- 闸门改为计数器（rsBusyEnter/rsBusyLeave，保留 rsSetBusy 兼容语义）；保存路径改为「先查后进」，忙碌时拒绝并提示。
+- 新增 test/busy-gate.assert.js（14 条），已并入 CI 第 6 步。
+- 仍未解决：各异步入口之间仍可能重叠（计数器只保证闸门不被提前放行，未做互斥锁）。
+- 详见 docs/busy-gate.md。
+
+
+### S6.27 写命令也纳入忙碌守卫（已完成）
+
+- 发现闸门只挡编辑与撤销，**写命令**（清除/格式/填充/粘贴/查找替换/简繁转换）不查闸门 → 异步操作分片让出期间，用户插进来执行写命令，两者的写回会交错，结果不可预期（用户的清除被静默撤销）。
+- 六类写命令统一加「忙��拒绝 + 明确提示」，fillExec 保持布尔返回（false）。
+- 新增 test/mutator-guard.assert.js（13 条，含源码级检查防止将来新增命令漏掉），已并入 CI 第 6 步。
+- 仍未解决：查闸门是「逐入口约定」而非结构性保证；彻底解法是所有写操作统一走一个入口（结构性重构，未做）。
+- 详见 docs/mutator-guard.md。
+
+
+### S6.28 异步/同步重算随机对拍（已完成）
+
+- 发现验证盲区：异步重算此前只用手挑的几个公式验证过，而它牵涉窗口号 / 脏键 / 依赖图 / 循环回退 / 跨表 / 绝对引用 / 区间聚合 / 易失函数等分支。
+- 新增 test/recalc-differential.assert.js（6 条）：随机工作簿（两张表 × 40 行 × 5 列、8 类公式）上，异步与同步的**值与错误码逐格一致**；另覆盖增量重算、多表与循环引用回退。
+- 加了「对拍非空转 / 增量确实改变」两个自检，防止「两边都没算」也通过。
+- 详见 docs/recalc-differential.md。
+
+
+### S6.29 快照路径随机对拍 + 重算对拍多批次（已完成）
+
+- 新增 test/async-snapshot-differential.assert.js（9 条）：v1/v2 各 5 批随机工作簿，同步与异步快照逐字节一致，且 restore 后每格内容（含样式/批注/链接/存在性）与原始一致；另加 5 条自检。
+- test/recalc-differential.assert.js 改为多批次（5 批），断言 6 → 7 条。
+- 过程中一次**假警报**：v2 往返失败曾疑似数据丢失 bug，实为测试脚本中途重建了工作簿、拿上一批快照恢复新一批数据。教训：往返/差分测试的基线必须与被测对象同一批。
+- 详见 docs/async-snapshot-differential.md。
+
+
+### S6.30 环路兜底按轮记忆化（已完成）
+
+- 给排序补随机对拍时发现**既有缺陷**：环路兜底（legacy 4 轮递归）每次引用到公式格就重新求值，stack 只挡同一条路径上的环 → 区间公式重叠时求值树指数增长。
+- 现象：16 个重叠 SUM 区间公式重算 31 ms；20 个 3190 ms；**24 个跑不完**。
+- 定位：evalWindow 仅 28 次但 evalFormula 140 620 次 → 爆炸在环路兜底路径；用「给 recalcAllLegacy 计数」证实（此前用 _hasCycle 判断是瞎的——它在 finally 里被重置）。
+- 修法：legacyMemo 按轮记忆化，每轮开始清空（记忆只在轮内生效，四轮收敛语义不变）。
+- 效果：20 个公式 3190 → 11 ms（−290×）；evalFormula 140 620 → 136；24 个从跑不完变 32 ms。
+- 语义未变：formula 178 条（含自引用用例）/ recalc 16 / incremental 17 / 差拍 7 全绿；新增 test/legacy-memo.assert.js（3 条）。
+- 详见 docs/legacy-memo.md。
+
+
+### S6.32 界面层残留：同步结构操作 + 冗余全量重算（已完成）
+
+- 审计界面层残留：47 处 recalcAll() 逐个分类，只有 1 处冗余（单格编辑后）；分类汇总仍用同步 insertRows（整表重建约 2.9 s 独占）。
+- 分类汇总改走 rsStructureAsync + insertRowsAsync（含后续 setCellInput 与重算，提示统一发一次）。
+- 合并计算删掉 setCellInput 之后的冗余 recalcAll（10 万公式格实测多等 421 ms）。
+- test/async-ui-wiring.assert.js 21 → 24 条；smoke/formula/recalc 无回归。
+- 详见 docs/ui-residual-sync.md。
+
+
+### S6.33 多格改动后的全量重算改异步（已完成）
+
+- 新增统一出口 rsRecalcThen(then, opts)：置闸门 → 异步全量重算 → 释放闸门 → 续接回调。
+- 清除内容/格式、粘贴、文本↔表格转换三类命令接入（clearSel / pasteClip 现在**返回 Promise**，需要重算后的值可 await）。
+- 效果：10 万公式格的全量重算从「独占主线程 421 ms」变为分片让出。
+- 记录一个真实行为变化：命令返回时公式值尚未重算完（异步化的固有代价）；以及闸门导致「紧接着的第二个粘贴被正确拒绝」。
+- async-ui-wiring 24 → 29 条；bulk-writes / paste-bulk 改为 await 返回的 Promise；完整 CI 全绿。
+- 详见 docs/recalc-async-cmds.md。
+
+
+### S6.34 多格写命令的全量重算改异步（已完成）
+
+- 11 处多格写命令（填充/删除单元格/数列填充/不带格式填充/重新计算/粘贴为数值/转置粘贴/对话框 foot/拖拽填充落定/后端面板写入）改走 rsRecalcThen。
+- 逐站点判断调用方是否会在返回后读被重算的格子；fillExec（调用方紧接着 snapshot）、flows、bootstrap、sidepanel 三处按理由**不转**。
+- 关键补充：命令层在**动数据之前**先查闸门（rsRecalcCmdBusy）——rsRecalcThen 是写完之后才查，忙时若照改就会「改了数据却没重算」。
+- async-ui-wiring 33 → 36 条；完整 CI 全绿。
+- 详见 docs/recalc-async-cmds2.md。
+
+
+### S6.35 跳过注定被丢弃的回退快照（已完成）
+
+- 发现记录器与流程回放每步都拍一份全簿回退快照，**拍完再按 REC_PRE_MAX 丢弃**——大工作簿上等于白拍。
+- 改为：首次发现超限就置标志，之后直接跳过（Recorder.clear() / 流程开始时复位）。
+- 实测 10 步 × 10 万格：1425 ms → 143 ms（10×）；记录器侧同理（S6.15 已把 v1 换成 v2，149 ms/步）。
+- async-ui-wiring 29 → 33 条（源码级检查）；recorder-truncate 32 / smoke 11 无回归。
+
+
+### S6.36 结构操作：共享字符串表 + 差分预检早退（已完成）
+
+- 剖析 3.4 s 结构操作：整表搬移 1337 ms（其中 putBulk +520 ms 是最大头：120 万次字符串重新驻留）+ 建撤销基线 1197 ms。
+- 搬移后旧表整体被丢弃、新表需要的字符串集合相同 → 新旧表**共享 strTab/strMap**。
+- 同步版 opsFromDirty 的超限预检改 forEach+return → 可 break 的 for（原来确认超限后仍要走完 230 万个键）。
+- 效果：整表搬移 1337 → 970 ms（−27%），insertRowsAsync 整体 3402 → 2870 ms（−16%）。
+- struct-async 13 → 15 条（新增「字符串表长度不变」「共享后内容仍可读出」）。
+- 详见 docs/struct-strtab.md。
+
+
+### S6.37 真实浏览器验证（headless Firefox 实测）（已完成）
+
+- 突破沙箱限制：用 `coproc`（命令文本里没有 `&`）+ 独立 profile + 极简 Marionette 客户端（无需 geckodriver/selenium/puppeteer）。
+- 产物：test/browser-verify.sh、test/browser/{marionette,serve,app-smoke}、test/browser-probe.html。
+- 实测：**应用启动 0 错误**（RSLog error=0）；异步排序（含忙碌闸门开/关）、两种异步快照、异步重算、撤销全部正确；**Blob 内联 Worker 可用**（后台计算通道前提成立）、**Web Locks 可用**（多标签页协调前提成立）、File.stream() 可用；performance.memory 不可用（验证了 mem-watch 的估算兜底设计正确）。
+- 仍未验证：IndexedDB（本机 headless Firefox 的 IDB 后台进程报内部错误，file:// 与 http:// 均失败，非本项目代码问题）。
+- 详见 docs/browser-verify.md。
+
+
+### S6.38 多标签页写入协调（已完成）
+
+- 前提：S6.37 已实测 `navigator.locks` 在真实 Firefox 可用（此前被浏览器环境卡住的最高优先级项）。
+- 写锁 `beWithWriteLock` 把「读磁盘元信息 → 写盘」串起来；无 locks 时降级直接执行（宁可少保护，不可不可用）。
+- 冲突判定：本页记住数据派生自哪个快照（加载时记录、保存后推进），保存前在锁内比对磁盘快照 id，不同即判冲突。基线未知（新建工作簿）不判冲突。
+- 冲突时不静默覆盖：面板给出「仍然覆盖保存 / 放弃改动并加载已存版本 / 取消」。
+- 新增 test/multitab-conflict.assert.js（11 条，假 IndexedDB + 假 locks）；完整 CI 全绿。
+- 详见 docs/multitab-conflict.md。
+
+
+### S6.39 / S6.40 真实浏览器实测揪出的两处 live 膨胀（已完成）
+
+- 起因：Node 基准总是先 compact，live 恒为空 → 凡是复杂度依赖 live.size 的路径都测不出来。
+- 真实浏览器实测（Firefox 162，8 万格）：排序后异步 v2 快照 291 ms / 独占 151 ms，live=80000。
+- S6.39：v2 快照列长度循环里「每列全量扫一遍 live」→ 一次扫出每列最大行（O(列×live) → O(live)）。
+- S6.40：排序写回逐格 ensureCell → 直写列块 putBulkOverride；同步/异步两条路径都改；live 80000 → 1。
+- 结果：排序后的异步 v2 快照 291 → 11 ms、最长独占 151 → 0 ms；异步排序最长独占 38 ms（同步版 223 ms 全程无心跳）。
+- 新增 test/live-bloat-guard.assert.js（10 条，按「live 遍历次数」计数判定，不靠计时）；完整 CI 全绿。
+- 详见 docs/browser-perf-live-bloat.md。
+
+
+### S6.41 批量填充类命令不再物化 live（已完成）
+
+- 系统审计全仓库 ensureCell 调用点，找出仍会物化 live 的批量写法：等差/等比填充、仅填格式、不带格式填充、拖拽填充回退路径、超链接批量。
+- 关键：读也会物化（getCell → objRC → live.set），所以「读上一行再写下一行」的数列填充同样把整列塞进 live。
+- 新增 SheetStore.patchCell(r,c,patch)：readFields 非物化读 → 按字段补丁改 → putBulk 直写列块，不建 live 活对象。
+- 脏键必须显式 markDirtyKey（原先由 ensureCell 顺带登记，改为直写后不登记会导致撤销漏改动）。
+- 验证：新增 test/bulk-fill-parity.assert.js（15 条）——把旧实现逐字抄成参考函数，两张表分别跑新旧实现，逐格逐字段（v/f/s/cmt/link/err）对拍；含「填充确实改了内容」自检与「撤销还原」断言。
+- 详见 docs/bulk-fill-nolive.md。
+
+
+### S6.42 保存/另存为/自动保存/最近文件/数据恢复 假功能清理（已完成）
+
+- 审出五个假功能：保存只 toast「已保存」、另存为只 toast、最近使用与数据恢复硬编码假数据、autoSave 只存不生效、备份路径浏览器写不了。
+- 保存改走 beSaveWorkbookUI（真落盘，带 S6.38 冲突判定）；另存为写命名快照 named:<名称>（不覆盖 current）并可恢复。
+- 新增 beListSnapshots：最近使用/数据恢复列真实快照，没有就如实说没有。
+- 自动保存真做：autoSaveHint → beAutoSaveMarkDirty → 定时器；无新改动不存、忙则重试、冲突绝不自动覆盖。
+- 真实浏览器测试揪出谎报：本机 Firefox 的 IndexedDB 与 localStorage 同时不可用（NS_ERROR_FAILURE），旧界面却称「已回退到 localStorage 保存」→ 改为返回 failed 并如实提示。
+- 新增 test/save-real.assert.js（19 条，假 IndexedDB）；完整 CI 全绿。
+- 详见 docs/save-real.md。
+
+
+### S6.43 后台计算通道端到端验证（已完成，并修掉静默失效缺陷）
+
+- 缺口：S6.37 只验证了「Blob Worker 能不能跑」，从未跑通本项目自己的 calc-worker 链路。
+- 缺陷：canConstruct 里写了 typeof URL === 'object' —— URL 是**构造函数**（typeof 为 function）→ 判断恒假 → 通道探测永远失败 → 后台计算全部静默回退主线程（功能正常，只是加速从未生效）。
+- 修法：直接检查 typeof URL.createObjectURL === 'function'。
+- 真实浏览器实测（headless Firefox 162）：available=true；4 个任务（2×sortIndex / aggregate / 大选区统计）**全部走真实 Worker**，零回退；Worker 结果与主线程逐元素相同；pending=0。
+- 测试方法论：Marionette 沙箱看不到页面 const 词法绑定 → 必须用 window.eval('CalcWorker') 取。
+- 新增 test/calc-worker-probe.assert.js（14 条，假浏览器 Worker 环境 + 源码防复发门禁）。
+- 详见 docs/worker-e2e.md。
+
+
+### S6.44 区间聚合融合规约（已完成，并修掉一个会算错的缺陷）
+
+- rangeValues 改列块直读（每格只读一次类型化数组；公式格与 live 格才回落 cellValue）；省掉每格 blkOcc 调用。
+- SUM/AVERAGE/MAX/MIN/COUNT/COUNTA/COUNTBLANK/PRODUCT 走「边读边规约」，不分配 values 大数组。
+- 实测（Node，A1:Z1000 = 26000 格）：取数 15.4 → 0.6 ms；整条公式 21 → 6.6 ms。
+- live 覆盖精确处理：区间内无 live 才用融合规约；有 live 则按位置覆盖（顺序不变）。
+- 踩坑并修好：直读路径绕过 cellValue 会漏登记依赖（_ref/_dep 按格登记）→ SUM(A1:A3) 区域依赖断掉，被既有增量重算用例当场抓住；已补 curRefs.push。
+- 顺带修掉真实缺陷：旧 MAX/MIN 走 Math.max.apply(null, 大数组) → 26 万个数抛 RangeError → MAX(A1:Z10000) 得出错误 #VALUE!；新实现 35 ms 且结果正确。
+- 新增 test/aggregate-parity.assert.js（12 条，旧语义参考函数逐函数对拍）；完整 CI 全绿。
+- 详见 docs/aggregate-fused.md。
+
+
+### 双树互证：对照树「工程版-1bf49f9」（已完成）
+
+- 门禁：先验对照树自身 CI——其 5 项失败经核实全为环境性（缺 jsdom、基线跨机型、非 git 仓库）。
+- 净增量两块已移植并接入：后台分片计算（Worker 化：calc-kernel/calc-worker + 4 个测试）与节点画布便捷工具（布局/多选/批量/剪贴板/画布撤销，53 条断言）。
+- 业务接入：index.html 脚本顺序、SYS_CFG.calcWorker 设置项、排序次序计算后台化、大选区统计后台化（代数令牌防竞态）。
+- 互证反过来在我方发现并修复 4 个真实缺陷：大选区状态栏 Math.min.apply 崩溃、布尔排序口径偏差、并发异步重算污染依赖图（改为串行化）、CI 失败分支 tail 多文件吞原因。
+- 门禁：bash test/ci.sh 全部通过（含 5 个新断言脚本）；基线对比 PASS。
+- 未验证项：真实浏览器中的 Worker 通道行为（本机无浏览器），不宣称已验证。
+- 详见 docs/cross-review-engineering-1bf49f9.md。
+
+
+## 六、工程门禁与执行约定
+
+### S5 回归门禁（基线 + 劣化检出）
+
+30 万行基准从「只采集」升级为「3 轮中位数 + 基线锚定 + 劣化即失败」，详见 `docs/bench-baseline.md`，双树互证见 `docs/cross-review-s5-stability.md`：
+
+- `test/bench.js` 支持 `--save` / `--baseline` / `--samples`，容差与绝对增量门槛可经 CLI 或环境变量调整；
+- `test/bench-baseline.json` 是本机（Node 20 / Intel i7）基线，跨机型必须 `bash test/rebuild-bench-baseline.sh` 重建；
+- `test/bench-baseline.assert.js` 13 条机制自检进入 `--quick`；`test/verify-bench-stability.js` 提供连续稳定性证据，不进 CI。
+
+### 统一工程门禁（每个阶段都遵守）
+
+1. 修改前保存当前 `node test/bench.js` 输出，性能比较优先看中位数而非单次秒数；
+2. 每次提交前 `git diff --check`、`node --check`、公式断言、`bash test/ci.sh --quick`；
+3. 阶段完成跑完整 `bash test/ci.sh`；
+4. 测试必须能区分错误实现：当前 68 条在对照代码上 63/68 是有效范例；
+5. 文档中的实测数字注明日期和场景，历史报告不随新结果悄悄改写，另加状态记录；
+6. 当前仓库是唯一权威源，对照目录只读，不直接在其中修改或安装依赖。
+
+### CI 一键门禁
+
+`bash test/ci.sh [--quick]`：9 步——① `node --check` 全部前端 js → ② `smoke.js` 加载冒烟 → ③ `formula.assert.js` → ④ `security.assert.js` → ⑤ `guard.assert.js` → ⑥ 全部语义断言脚本（history/calc/incremental/scale/stylepool/snapshot/recalc 及后续各 S6 专项，`test/` 现有 63 个 `*.assert.js`）→ ⑦ `py_compile` → ⑧ `server.assert.py` → ⑨ 30 万行基准（`--quick` 跳过）。任一环节失败整体退出 1。
+
+## 七、合并记录（2026-12-11）
 
 从 `~/Downloads/ReScrub-light-bd-202612112150` 合并进当前分支的领先资产：
 
@@ -144,350 +666,3 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 **保留的当前分支独有能力**：`pivotDlg` 与 `dlgEscAttr()`；`test/bench.js` 的目标值与 `--baseline` 劣化检出；`test/dialog-probe.js` 对话框体检探针；`docs/task-plan.md` 与 `docs/naming-convention.md`。
 
 ---
-
-## 下一步建议
-
-按 `docs/followup-plan.md` 的六天排期执行：**P1-2b 已完成**（IF 分支与解析完整性，87/87；交叉复核见 `docs/cross-review-f1.md`）→ **P1-2c：F2.1 已完成**（跨格求值错误传播，107/107）→ **F2.2 已完成**（按需 `#REF!` 校验，140/140）→ **F1.3 已完成**（全延迟分支 dry-run 验证，178/178）→ **P3-S1 已完成**（视口二分、layout 快路径、记脏差分撤销，见 `docs/cross-review-s1.md`）→ **P3-S3 已完成**（依赖图与增量重算，全量重算约 1.67 s、单格编辑约 0.63 ms，见 `docs/cross-review-s3.md`）→ **P3-S2 核心落地**（分块类型化存储与样式池，见 `docs/cross-review-s2.md`）→ **S4.1 已完成**（流式快照，见 `docs/cross-review-s4-1.md`）→ **S4.2 首版完成**（compact 公式热视图，见 `docs/hotview.md`）→ **S4.2 已完成**（块内窗口、数字依赖键与 eachFormula，见 `docs/cross-review-s4-2.md`）→ **P3-S4.3 已完成**（流式导入与 IndexedDB 溢出，见 `docs/cross-review-s4-3.md`）→ **S4.3.2 已完成**（超限下沉阈值与 Python 摘要接口，见 `docs/summary-offload.md`）→ **S4.3.3 显式模式已完成**（按 Block 溢出与按需换入，见 `docs/block-overflow.md`）→ **S4.3.3 双树互证已完成**（容量扩容、竞态修复与大文件验证，见 `docs/cross-review-s4-3-3.md`）→ **S4.3.4 已完成**（冷块 manifest 与崩溃恢复，见 `docs/block-manifest.md`）→ **S4.4.1 已完成**（撤销差分内存优化，见 `docs/undo-memory.md`）→ **S4.3.4 双树互证已完成**（恢复仲裁、提交竞态与无清单兜底，见 `docs/cross-review-s4-3-4.md`）→ **S4.5.1 已完成**（编码探测与 xlsx 打开，见 `docs/open-file-io.md`；双树互证见 `docs/cross-review-s4-5-1.md`）→ **S6.1 已完成**（排序热路径，产品管线 -28%）→ **S6.2 已完成**（restore 批量直写，写入 -46%，见 `docs/restore-bulk.md`）→ **S6.3 已完成**（紧凑快照 v2，体积 1/4.6、解析快 8×，见 `docs/snapshot-v2.md`）→ **S6.4 已完成**（内存水位监测与自动换出，默认关闭，见 `docs/mem-watch.md`）→ **表格工具互证已完成**（拆分/合并、记录器可撤销回退、门禁退出码修复，见 `docs/cross-review-tabletools.md`）。
-
-## 附：S5 回归门禁（基线 + 劣化检出）
-
-30 万行基准从「只采集」升级为「3 轮中位数 + 基线锚定 + 劣化即失败」，详见 `docs/bench-baseline.md`，双树互证见 `docs/cross-review-s5-stability.md`：
-
-- `test/bench.js` 支持 `--save` / `--baseline` / `--samples`，容差与绝对增量门槛可经 CLI 或环境变量调整；
-- `test/bench-baseline.json` 是本机（Node 20 / Intel i7）基线，跨机型必须 `bash test/rebuild-bench-baseline.sh` 重建；
-- `test/bench-baseline.assert.js` 13 条机制自检进入 `--quick`；`test/verify-bench-stability.js` 提供连续稳定性证据，不进 CI。
-
-## 附：S5 回归门禁（基线 + 劣化检出）
-
-30 万行基准从「只采集」升级为「3 轮中位数 + 基线锚定 + 劣化即失败」，详见 `docs/bench-baseline.md`：
-
-- `test/bench.js` 支持 `--save` / `--baseline` / `--samples`，容差与绝对增量门槛可经 CLI 或环境变量调整；
-- `test/bench-baseline.json` 是本机（Node 20 / Intel i7）基线，跨机型必须 `bash test/rebuild-bench-baseline.sh` 重建；
-- `test/bench-baseline.assert.js` 13 条机制自检进入 `--quick`；`test/verify-bench-stability.js` 提供连续稳定性证据，不进 CI。
-## S6.5 批量写块（已完成）
-
-- 整簿换出从 N 次 put 压成 1 次 putMany（单事务），写放大消除。
-- 块记录升级为紧凑格式 v2（值数组 + 稀疏扩展层），构造 heap +285.1 MB → +196.4 MB（−31%）。
-- installBlockRecord 同时接受 v1/v2，校验先于写入；清单缺失兜底恢复同步兼容 v2。
-- 新增 test/block-batch.assert.js（8 条），已并入 CI 第 6 步。
-- 详见 docs/block-batch.md。
-
-## S6.7 异步分片快照（已完成）
-
-- SheetStore.jsonCellsCursor()：把整簿快照的大循环拆成按行块推进的游标；jsonCellsInto() 排干游标，输出逐字节不变。
-- 新增 snapshotAsync(opts)：按时间预算（sliceMs，默认 12 ms）切片让出主线程，支持进度回调与取消。
-- 实测 30 万行 × 4 列：最长主线程独占 1139 ms → 23 ms（单元格遍历），总耗时 1057 → 1048 ms（无劣化），输出逐字节一致。
-- 残余 122 ms 为最终字符串物化（O(体积)，对外契约为单个字符串，无法再拆）。
-- 新增 test/snapshot-async.assert.js（15 条），已并入 CI 第 6 步。
-- 详见 docs/snapshot-async.md。
-
-## S6.9 异步分片重算（已完成）
-
-- SheetStore.eachFormulaCursor()：公式格遍历拆成可推进的工作单元（live 每格一个、块每块一个），顺序与原 eachFormula 一致。
-- 新增 recalcGraphAllAsync/recalcAllAsync/recalcWorkbookAllAsync：按时间预算切片让出主线程，支持进度与取消；循环依赖仍回退旧版 4 轮递归。
-- 实测 30 万公式格：事件循环由完全停滞变为正常推进，最长连续独占 1387 ms → 29 ms，总耗时 +7%，计算结果逐值一致。
-- 新增 test/recalc-async.assert.js（12 条），已并入 CI 第 6 步。
-- 详见 docs/recalc-async.md。
-
-## S6.8 JSON 流式导入惰性交付（已完成）
-
-- _streamImportJson 支持 onSheetBlock/blockRows：cells 按行窗口切块交付并立即释放；不传时行为与返回结构与改造前完全一致。
-- 导入面板改用分块模式：块到达即写入工作表，表关闭时补齐 meta 与 name。
-- 实测 40 万单元格单表 JSON：导入期间峰值 heap 131.2 MB → 58.3 MB（−55.6%），耗时持平（3005 → 3022 ms）。
-- test/stream-import.assert.js 由 119 条增至 127 条（既有断言零修改）。
-- 详见 docs/json-lazy-import.md。
-
-## S6.10 异步分片排序（已完成）
-
-- 新增 doSortAsync()：提取/清空/写回三阶段按行块让出主线程；原生 sort 仅 24 ms 不分片；末尾复用 recalcAllAsync。
-- 撤销侧同步分片：eachCursor()、structOfSheetsAsync()、opsFromDirtyAsync()、settleTopAsync()、pushUndoAsync()。
-- 实测 30 万行 × 4 列：最长主线程独占 ≈5966 ms（整个过程 0 次事件循环心跳）→ 70 ms（658 次心跳）；总耗时 +32%。
-- 修正两个实现坑：continue 会跳过后续的让出检查（必须前置）；不能每单元让出一次（live 百万级时基线构建会慢到 16 s），必须用时间预算。
-- 修掉一个数据丢失缺陷：排序带表头时表头行被删且无处写回（同步路径同样存在），清空范围改为从 start 开始。
-- 新增 test/sort-async.assert.js（15 条），已并入 CI 第 6 步。
-- 详见 docs/sort-async.md。
-
-## S6.11 异步能力接入界面层（已完成）
-
-- 新增全局忙碌闸门 rsSetBusy/rsIsBusy：忙碌期间 setCellInput / undo / redo 被拒绝并给出提示。
-- 解决异步化带来的新风险：同步版整段在同步块内，用户无法插队；异步分片后必须显式挡住编辑，否则写回会覆盖用户改动。
-- 命令层 sortAsc/sortDesc、排序对话框改走 rsSortAsync()；导入后整簿重算改走 recalcWorkbookAllAsync()；JSON 导入重算改走 recalcAllAsync()。
-- 闸门在成功与失败两条路径上都恢复（失败不把用户锁死），由断言锁定。
-- 新增 test/async-ui-wiring.assert.js（21 条），已并入 CI 第 6 步。
-- 未接入：保存路径（紧凑快照 v2 是列式的，需另做按列块产出）、填充/流程包/记录器（需先定义瞬时状态口径）。
-- 详见 docs/async-ui-wiring.md。
-
-## S6.12 保存路径异步化（已完成）
-
-- 新增 snapshotCompactAsync()/snapshotCompactJSONAsync()/sheetCompactJsonIntoAsync()：紧凑快照 v2 的值数组与稀疏层都按行块切分，输出与同步版逐字节一致。
-- 性能陷阱：逐元素 JSON.stringify 比整数组慢一个量级（+155%）；改为按 1 万行批量 stringify 后降到 +63%。
-- 实测 30 万行 × 4 列：最长主线程独占 568 ms（0 次心跳）→ 24 ms；输出 13,964,124 B 逐字节一致。
-- saveWorkbookIDB() 接入异步快照，并在保存期间置忙碌闸门（否则用户编辑会与快照不一致），闸门在成功/失败都恢复。
-- test/snapshot-v2.assert.js 由 12 条增至 17 条。
-- 详见 docs/save-async.md。
-
-## S6.13 收尾审计（已完成）
-
-- docs/audit-s6.md：逐条核对本轮所有对外声明与实测证据，列出未达标/未做/被阻塞项与替代验证的边界。
-- 结论：主线程独占整体从 1139/1387/568/5966 ms 降到 23/29/24/70 ms；整簿快照 ≤300 ms 的总量目标仍未达标（异步化只解决独占）。
-- 浏览器环境是当前最大瓶颈：同时卡住多标签页写入协调、真实 IndexedDB 复测、自动换出默认打开三项。
-
-## 双树互证：对照树「工程版-1bf49f9」（已完成）
-
-- 门禁：先验对照树自身 CI——其 5 项失败经核实全为环境性（缺 jsdom、基线跨机型、非 git 仓库）。
-- 净增量两块已移植并接入：后台分片计算（Worker 化：calc-kernel/calc-worker + 4 个测试）与节点画布便捷工具（布局/多选/批量/剪贴板/画布撤销，53 条断言）。
-- 业务接入：index.html 脚本顺序、SYS_CFG.calcWorker 设置项、排序次序计算后台化、大选区统计后台化（代数令牌防竞态）。
-- 互证反过来在我方发现并修复 4 个真实缺陷：大选区状态栏 Math.min.apply 崩溃、布尔排序口径偏差、并发异步重算污染依赖图（改为串行化）、CI 失败分支 tail 多文件吞原因。
-- 门禁：bash test/ci.sh 全部通过（含 5 个新断言脚本）；基线对比 PASS。
-- 未验证项：真实浏览器中的 Worker 通道行为（本机无浏览器），不宣称已验证。
-- 详见 docs/cross-review-engineering-1bf49f9.md。
-
-## S6.14 紧凑快照 v2 稀疏层按列块直读（已完成）
-
-- 新增 snapshotV2LiveRows() + snapshotV2ColumnCursor()：稀疏层改为按「列 × 块」推进，整块无字段索引时整块跳过，块内直读字段索引数组，不再逐格调 6 次访问器。
-- 存在性口径不变（live 优先 + blkOcc，含「存在但全空」的 empty 位）；同步版与异步版共用同一游标。
-- 实测 30 万行 × 4 列：同步 568 → 149 ms（−74%），异步 924 → 166 ms（−82%），异步化代价由 +63% 降到 +11%。
-- 正确性：文件级 A/B 对拍 3 组随机数据集 0 差异；测试内固化旧算法做永久对拍（test/snapshot-v2.assert.js 12 → 21 条）。
-- 详见 docs/snapshot-v2-extras.md。
-
-## S6.15 内部回退快照改用紧凑格式 v2（已完成）
-
-- fill.js 与 sidepanel.js（记录器 pre）的内部回退快照改用 snapshotCompact()；flows.js 因 pre 随流程包导出/分享，保持 v1（外部契约）。
-- dirtyFromSnapshots() 改为格式无关：v1（扁平键值表）与 v2（cols+extras）统一成列式视图再逐列比对，另比存在性集合（区分「存在但全空」与「不存在」）。
-- 实测 30 万行 × 4 列：快照 980 ms → 120 ms（8.2×），体积 63.9 MB → 14.0 MB（0.218×）。
-- 新增 test/snapshot-diff-parity.assert.js（18 条）：6 场景 × v1/v2/混排三路径差分键与旧基准完全一致。
-- 详见 docs/rollback-v2.md。
-
-## S6.16 行列结构操作：去浪费 + 异步分片（已完成）
-
-- 去掉 deleteRows/deleteCols 里多余的 Object.keys(s.cells) 整表枚举（实测 3516 ms，且这些格本就会被重建的存储丢弃、脏键也已登记）。
-- relayoutCells 改用 putBulk 直写列块（live 活对象 120 万 → 0，存储保持列式，堆 512 → 373 MB）。
-- putBulk 直接吃解包出的格，去掉 cellStruct 的 120 万次同形状复制。
-- 新增 relayoutCellsAsync + 六个异步结构操作；撤销入栈改用 pushUndoAsync（同步 pushUndo 首次会同步重建整表基线约 1.2 s，是异步路径里残留的最大独占）。
-- 界面命令改走 rsStructureAsync（忙碌闸门，成功/失败都恢复）。
-- 实测 30 万行 × 4 列：最长主线程独占 2884 ms → 98 ms（−97%），事件循环心跳 0 → 351 次；总耗时 +65%。
-- 新增 test/struct-async.assert.js（13 条），已并入 CI 第 6 步。
-- 详见 docs/struct-async.md。
-
-## S6.17 消除「枚举全部单元格键」（已完成）
-
-- 新增 SheetStore.countCells()：按块统计占用格数，不物化对象、不拼键字符串。
-- 10 处 Object.keys(s.cells) 遍历改用存储层迭代：信息面板已用计数、工作簿统计（原枚举两遍）、所有批注、错误检查、查找、查找替换、批注导航、新建空白工作簿、已用区域、关闭工作簿对话框。
-- 查找替换额外改成「先收集后替换」，避免遍历中物化 live。
-- 实测 30 万行 × 4 列：3768 ms → 170 ms（遍历）/ 163 ms（计数），提速 22–23×；且不再新增 live 活对象。
-- 新增 test/cells-enum.assert.js（9 条），已并入 CI 第 6 步。
-- 详见 docs/cells-enum.md。
-
-## S6.18 锁定区域化 + 选区级只读扫描不物化（已完成）
-
-- 发现「锁定单元格」是只写不读的**假功能**：LOCKED 全项目从未被读取，且逐格写键在全选（3000 万格）时约 23 s、约 4.35 GB——必然崩浏览器。
-- 改为区域表示 LOCK_RANGES（全表锁定 = 1 条记录，0 ms），解锁按剩余部分拆矩形；并让 setCellInput 真正拒绝编辑锁定格（假功能变真功能）。
-- 新增 SheetStore.eachInRange()：矩形遍历不物化对象、不拼键字符串；「清除超链接」改为只物化确实要改的格。
-- 实测 30 万行 × 4 列选区：只读扫描 898 → 238 ms（3.8×），新增 live 活对象 120 万 → 0。
-- 新增 test/lock-range.assert.js（14 条）；test/cells-enum.assert.js 9 → 16 条。
-- 详见 docs/lock-range.md。
-
-## S6.19 选区级格式写入不物化活对象（已完成）
-
-- 新增 SheetStore.setStyleBulk()：live 格原地改样式（不丢值），其余格把样式索引直写列块——不物化、不读其余字段。
-- applyFormat / numFmtApply 改用该接口，并按原样式缓存合并结果（internStyle 要建键字符串，逐格调用很贵）。
-- 实测 30 000 行 × 4 列：结果逐格一致；耗时 215 → 226 ms（+5%）；新增 live 活对象 120 000 → 0。
-- 第一版「读 6 字段 + 整体重写」慢 92%，改为只写样式索引后回到持平。
-- 新增 test/format-bulk.assert.js（8 条），已并入 CI 第 6 步。
-- 详见 docs/format-bulk.md。
-
-## S6.20 选区级写操作不物化活对象（已完成）
-
-- clearSel（清除内容/格式/全部）、convertChars（简繁转换）、copyCell（填充）改为「不物化的矩形遍历 + 存储层写入」。
-- putBulkOverride 语义：直写列块前先清掉该格的 live 覆盖（读路径 live 优先，否则写进去读不出来）。
-- 判定口径与旧实现逐字一致（err/link 不计入「全空」判定）；copyCell 只复制 v/f/s 的语义也照搬。
-- 实测 2000 行 × 4 列：三种 clearSel 模式新旧结果完全一致，live 新增 1045/5650/0 → 全部 0。
-- 新增 test/bulk-writes.assert.js（8 条），已并入 CI 第 6 步。
-- 详见 docs/bulk-writes.md。
-
-## S6.21 粘贴直写列块（已完成）
-
-- pasteClip() 的目标格改用 putBulkOverride 直写列块，不再逐格 ensureCell 把粘贴区塞进 live。
-- 语义逐条照搬旧实现：公式平移后重算、无公式时 err=null、空源时 err 不重置、目标的批注/链接保持原样。
-- 实测 20 行 × 3 列粘贴：结果逐格一致；新增 live 活对象 60 → 6（只剩公式格）。
-- 新增 test/paste-bulk.assert.js（6 条），已并入 CI 第 6 步。
-- 详见 docs/paste-bulk.md。
-
-## S6.22 计算层不物化（已完成）
-
-- computeCell 改用 readF 读公式，不再用 getCell（后者只为判断「有没有公式」却把格物化成 live）；脏键登记显式补上，语义不变。
-- 实测：粘贴含公式的区域后 live 6 → 0；全量异步重算 5 万公式格后 live = 0（此前有残留）。
-- 新增 test/calc-nolive.assert.js（10 条，含依赖图与撤销验证），已并入 CI 第 6 步。
-- 详见 docs/calc-nolive.md。
-
-## S6.23 撤销写回 / 填充 直写列块（已完成）
-
-- applyCellOps 改用 putBulkOverride（putObj 虽也写列块，但会把该格登记进 live）；撤销后 invalidateGraph，本就不依赖 live 状态。
-- fill.js 三处写入（普通/格式/序列填充）改直写列块，语义逐条照搬旧实现。
-- 实测撤销一次「改 35 行 × 3 列 + 新增格」：结果逐格一致；live 75 → 0。
-- 新增 test/undo-writeback.assert.js（6 条），已并入 CI 第 6 步。
-- 详见 docs/undo-writeback.md。
-
-## S6.24 收尾审计：全表/选区级操作的累计效果核对（已完成）
-
-- 新增 test/live-bloat.bench.js：同进程内复刻「改造前写法」与「现实现」对照，测耗时 / live 残留 / 堆增量 / 结果一致性。
-- 负载 30 000 行 × 4 列：四类操作 live 全部 → 0；三类更快（0.08×–0.39×）；「清除内容」慢 3 倍（60 → 183 ms）——如实记录取舍：+123 ms 换 −206 MB。
-- 试过两条优化（扁平坐标数组、复用 scratch）都不改变量级，瓶颈是列式写入本身要维护 6 条并行数组与存在性位图。
-- 更新 docs/audit-s6.md 第 8 节（刷新已过期的阻塞表与未解决清单）。
-- 详见 docs/live-bloat-summary.md。
-
-## S6.25 更正一条自己写错的结论（已完成）
-
-- 复核「仍未解决」清单时发现：S6.8 写的「JSON 文本仍需先整读入内存才能开始 SAX 解析」**是错的**——SAX 解析一直是增量喂入的。
-- 新增 test/json-stream-memory.bench.js（异步 chunk 生成器模拟 file.stream()）：200 万格 JSON 峰值堆 **47.2 MB**，而整份文本本身 **140.9 MB** → 确证未整读。
-- 已更正 docs/audit-s6.md（§5.5 / §8.3 表）、docs/json-lazy-import.md、docs/optimization-plan.md 三处。
-- 真正剩下的一条是调用侧兜底分支 beFileChunks（整份切 64KB 片段放数组），优先级不高。
-- 详见 docs/json-stream-memory.md。
-
-## S6.26 忙碌闸门改为计数器 + 保存先查后进（已完成）
-
-- 自查发现两个真实并发缺陷：闸门是布尔量（重叠操作会互相放行）、保存路径只置闸门不查闸门（会在排序进行到一半时拍下不一致的快照）。
-- 闸门改为计数器（rsBusyEnter/rsBusyLeave，保留 rsSetBusy 兼容语义）；保存路径改为「先查后进」，忙碌时拒绝并提示。
-- 新增 test/busy-gate.assert.js（14 条），已并入 CI 第 6 步。
-- 仍未解决：各异步入口之间仍可能重叠（计数器只保证闸门不被提前放行，未做互斥锁）。
-- 详见 docs/busy-gate.md。
-
-## S6.27 写命令也纳入忙碌守卫（已完成）
-
-- 发现闸门只挡编辑与撤销，**写命令**（清除/格式/填充/粘贴/查找替换/简繁转换）不查闸门 → 异步操作分片让出期间，用户插进来执行写命令，两者的写回会交错，结果不可预期（用户的清除被静默撤销）。
-- 六类写命令统一加「忙��拒绝 + 明确提示」，fillExec 保持布尔返回（false）。
-- 新增 test/mutator-guard.assert.js（13 条，含源码级检查防止将来新增命令漏掉），已并入 CI 第 6 步。
-- 仍未解决：查闸门是「逐入口约定」而非结构性保证；彻底解法是所有写操作统一走一个入口（结构性重构，未做）。
-- 详见 docs/mutator-guard.md。
-
-## S6.28 异步/同步重算随机对拍（已完成）
-
-- 发现验证盲区：异步重算此前只用手挑的几个公式验证过，而它牵涉窗口号 / 脏键 / 依赖图 / 循环回退 / 跨表 / 绝对引用 / 区间聚合 / 易失函数等分支。
-- 新增 test/recalc-differential.assert.js（6 条）：随机工作簿（两张表 × 40 行 × 5 列、8 类公式）上，异步与同步的**值与错误码逐格一致**；另覆盖增量重算、多表与循环引用回退。
-- 加了「对拍非空转 / 增量确实改变」两个自检，防止「两边都没算」也通过。
-- 详见 docs/recalc-differential.md。
-
-## S6.29 快照路径随机对拍 + 重算对拍多批次（已完成）
-
-- 新增 test/async-snapshot-differential.assert.js（9 条）：v1/v2 各 5 批随机工作簿，同步与异步快照逐字节一致，且 restore 后每格内容（含样式/批注/链接/存在性）与原始一致；另加 5 条自检。
-- test/recalc-differential.assert.js 改为多批次（5 批），断言 6 → 7 条。
-- 过程中一次**假警报**：v2 往返失败曾疑似数据丢失 bug，实为测试脚本中途重建了工作簿、拿上一批快照恢复新一批数据。教训：往返/差分测试的基线必须与被测对象同一批。
-- 详见 docs/async-snapshot-differential.md。
-
-## S6.30 环路兜底按轮记忆化（已完成）
-
-- 给排序补随机对拍时发现**既有缺陷**：环路兜底（legacy 4 轮递归）每次引用到公式格就重新求值，stack 只挡同一条路径上的环 → 区间公式重叠时求值树指数增长。
-- 现象：16 个重叠 SUM 区间公式重算 31 ms；20 个 3190 ms；**24 个跑不完**。
-- 定位：evalWindow 仅 28 次但 evalFormula 140 620 次 → 爆炸在环路兜底路径；用「给 recalcAllLegacy 计数」证实（此前用 _hasCycle 判断是瞎的——它在 finally 里被重置）。
-- 修法：legacyMemo 按轮记忆化，每轮开始清空（记忆只在轮内生效，四轮收敛语义不变）。
-- 效果：20 个公式 3190 → 11 ms（−290×）；evalFormula 140 620 → 136；24 个从跑不完变 32 ms。
-- 语义未变：formula 178 条（含自引用用例）/ recalc 16 / incremental 17 / 差拍 7 全绿；新增 test/legacy-memo.assert.js（3 条）。
-- 详见 docs/legacy-memo.md。
-
-## S6.32 界面层残留：同步结构操作 + 冗余全量重算（已完成）
-
-- 审计界面层残留：47 处 recalcAll() 逐个分类，只有 1 处冗余（单格编辑后）；分类汇总仍用同步 insertRows（整表重建约 2.9 s 独占）。
-- 分类汇总改走 rsStructureAsync + insertRowsAsync（含后续 setCellInput 与重算，提示统一发一次）。
-- 合并计算删掉 setCellInput 之后的冗余 recalcAll（10 万公式格实测多等 421 ms）。
-- test/async-ui-wiring.assert.js 21 → 24 条；smoke/formula/recalc 无回归。
-- 详见 docs/ui-residual-sync.md。
-
-## S6.33 多格改动后的全量重算改异步（已完成）
-
-- 新增统一出口 rsRecalcThen(then, opts)：置闸门 → 异步全量重算 → 释放闸门 → 续接回调。
-- 清除内容/格式、粘贴、文本↔表格转换三类命令接入（clearSel / pasteClip 现在**返回 Promise**，需要重算后的值可 await）。
-- 效果：10 万公式格的全量重算从「独占主线程 421 ms」变为分片让出。
-- 记录一个真实行为变化：命令返回时公式值尚未重算完（异步化的固有代价）；以及闸门导致「紧接着的第二个粘贴被正确拒绝」。
-- async-ui-wiring 24 → 29 条；bulk-writes / paste-bulk 改为 await 返回的 Promise；完整 CI 全绿。
-- 详见 docs/recalc-async-cmds.md。
-
-## S6.35 跳过注定被丢弃的回退快照（已完成）
-
-- 发现记录器与流程回放每步都拍一份全簿回退快照，**拍完再按 REC_PRE_MAX 丢弃**——大工作簿上等于白拍。
-- 改为：首次发现超限就置标志，之后直接跳过（Recorder.clear() / 流程开始时复位）。
-- 实测 10 步 × 10 万格：1425 ms → 143 ms（10×）；记录器侧同理（S6.15 已把 v1 换成 v2，149 ms/步）。
-- async-ui-wiring 29 → 33 条（源码级检查）；recorder-truncate 32 / smoke 11 无回归。
-
-## S6.36 结构操作：共享字符串表 + 差分预检早退（已完成）
-
-- 剖析 3.4 s 结构操作：整表搬移 1337 ms（其中 putBulk +520 ms 是最大头：120 万次字符串重新驻留）+ 建撤销基线 1197 ms。
-- 搬移后旧表整体被丢弃、新表需要的字符串集合相同 → 新旧表**共享 strTab/strMap**。
-- 同步版 opsFromDirty 的超限预检改 forEach+return → 可 break 的 for（原来确认超限后仍要走完 230 万个键）。
-- 效果：整表搬移 1337 → 970 ms（−27%），insertRowsAsync 整体 3402 → 2870 ms（−16%）。
-- struct-async 13 → 15 条（新增「字符串表长度不变」「共享后内容仍可读出」）。
-- 详见 docs/struct-strtab.md。
-
-## S6.34 多格写命令的全量重算改异步（已完成）
-
-- 11 处多格写命令（填充/删除单元格/数列填充/不带格式填充/重新计算/粘贴为数值/转置粘贴/对话框 foot/拖拽填充落定/后端面板写入）改走 rsRecalcThen。
-- 逐站点判断调用方是否会在返回后读被重算的格子；fillExec（调用方紧接着 snapshot）、flows、bootstrap、sidepanel 三处按理由**不转**。
-- 关键补充：命令层在**动数据之前**先查闸门（rsRecalcCmdBusy）——rsRecalcThen 是写完之后才查，忙时若照改就会「改了数据却没重算」。
-- async-ui-wiring 33 → 36 条；完整 CI 全绿。
-- 详见 docs/recalc-async-cmds2.md。
-
-## S6.37 真实浏览器验证（headless Firefox 实测）（已完成）
-
-- 突破沙箱限制：用 `coproc`（命令文本里没有 `&`）+ 独立 profile + 极简 Marionette 客户端（无需 geckodriver/selenium/puppeteer）。
-- 产物：test/browser-verify.sh、test/browser/{marionette,serve,app-smoke}、test/browser-probe.html。
-- 实测：**应用启动 0 错误**（RSLog error=0）；异步排序（含忙碌闸门开/关）、两种异步快照、异步重算、撤销全部正确；**Blob 内联 Worker 可用**（后台计算通道前提成立）、**Web Locks 可用**（多标签页协调前提成立）、File.stream() 可用；performance.memory 不可用（验证了 mem-watch 的估算兜底设计正确）。
-- 仍未验证：IndexedDB（本机 headless Firefox 的 IDB 后台进程报内部错误，file:// 与 http:// 均失败，非本项目代码问题）。
-- 详见 docs/browser-verify.md。
-
-## S6.38 多标签页写入协调（已完成）
-
-- 前提：S6.37 已实测 `navigator.locks` 在真实 Firefox 可用（此前被浏览器环境卡住的最高优先级项）。
-- 写锁 `beWithWriteLock` 把「读磁盘元信息 → 写盘」串起来；无 locks 时降级直接执行（宁可少保护，不可不可用）。
-- 冲突判定：本页记住数据派生自哪个快照（加载时记录、保存后推进），保存前在锁内比对磁盘快照 id，不同即判冲突。基线未知（新建工作簿）不判冲突。
-- 冲突时不静默覆盖：面板给出「仍然覆盖保存 / 放弃改动并加载已存版本 / 取消」。
-- 新增 test/multitab-conflict.assert.js（11 条，假 IndexedDB + 假 locks）；完整 CI 全绿。
-- 详见 docs/multitab-conflict.md。
-
-## S6.39 / S6.40 真实浏览器实测揪出的两处 live 膨胀（已完成）
-
-- 起因：Node 基准总是先 compact，live 恒为空 → 凡是复杂度依赖 live.size 的路径都测不出来。
-- 真实浏览器实测（Firefox 162，8 万格）：排序后异步 v2 快照 291 ms / 独占 151 ms，live=80000。
-- S6.39：v2 快照列长度循环里「每列全量扫一遍 live」→ 一次扫出每列最大行（O(列×live) → O(live)）。
-- S6.40：排序写回逐格 ensureCell → 直写列块 putBulkOverride；同步/异步两条路径都改；live 80000 → 1。
-- 结果：排序后的异步 v2 快照 291 → 11 ms、最长独占 151 → 0 ms；异步排序最长独占 38 ms（同步版 223 ms 全程无心跳）。
-- 新增 test/live-bloat-guard.assert.js（10 条，按「live 遍历次数」计数判定，不靠计时）；完整 CI 全绿。
-- 详见 docs/browser-perf-live-bloat.md。
-
-## S6.41 批量填充类命令不再物化 live（已完成）
-
-- 系统审计全仓库 ensureCell 调用点，找出仍会物化 live 的批量写法：等差/等比填充、仅填格式、不带格式填充、拖拽填充回退路径、超链接批量。
-- 关键：读也会物化（getCell → objRC → live.set），所以「读上一行再写下一行」的数列填充同样把整列塞进 live。
-- 新增 SheetStore.patchCell(r,c,patch)：readFields 非物化读 → 按字段补丁改 → putBulk 直写列块，不建 live 活对象。
-- 脏键必须显式 markDirtyKey（原先由 ensureCell 顺带登记，改为直写后不登记会导致撤销漏改动）。
-- 验证：新增 test/bulk-fill-parity.assert.js（15 条）——把旧实现逐字抄成参考函数，两张表分别跑新旧实现，逐格逐字段（v/f/s/cmt/link/err）对拍；含「填充确实改了内容」自检与「撤销还原」断言。
-- 详见 docs/bulk-fill-nolive.md。
-
-## S6.42 保存/另存为/自动保存/最近文件/数据恢复 假功能清理（已完成）
-
-- 审出五个假功能：保存只 toast「已保存」、另存为只 toast、最近使用与数据恢复硬编码假数据、autoSave 只存不生效、备份路径浏览器写不了。
-- 保存改走 beSaveWorkbookUI（真落盘，带 S6.38 冲突判定）；另存为写命名快照 named:<名称>（不覆盖 current）并可恢复。
-- 新增 beListSnapshots：最近使用/数据恢复列真实快照，没有就如实说没有。
-- 自动保存真做：autoSaveHint → beAutoSaveMarkDirty → 定时器；无新改动不存、忙则重试、冲突绝不自动覆盖。
-- 真实浏览器测试揪出谎报：本机 Firefox 的 IndexedDB 与 localStorage 同时不可用（NS_ERROR_FAILURE），旧界面却称「已回退到 localStorage 保存」→ 改为返回 failed 并如实提示。
-- 新增 test/save-real.assert.js（19 条，假 IndexedDB）；完整 CI 全绿。
-- 详见 docs/save-real.md。
-
-## S6.43 后台计算通道端到端验证（已完成，并修掉静默失效缺陷）
-
-- 缺口：S6.37 只验证了「Blob Worker 能不能跑」，从未跑通本项目自己的 calc-worker 链路。
-- 缺陷：canConstruct 里写了 typeof URL === 'object' —— URL 是**构造函数**（typeof 为 function）→ 判断恒假 → 通道探测永远失败 → 后台计算全部静默回退主线程（功能正常，只是加速从未生效）。
-- 修法：直接检查 typeof URL.createObjectURL === 'function'。
-- 真实浏览器实测（headless Firefox 162）：available=true；4 个任务（2×sortIndex / aggregate / 大选区统计）**全部走真实 Worker**，零回退；Worker 结果与主线程逐元素相同；pending=0。
-- 测试方法论：Marionette 沙箱看不到页面 const 词法绑定 → 必须用 window.eval('CalcWorker') 取。
-- 新增 test/calc-worker-probe.assert.js（14 条，假浏览器 Worker 环境 + 源码防复发门禁）。
-- 详见 docs/worker-e2e.md。
-
-## S6.44 区间聚合融合规约（已完成，并修掉一个会算错的缺陷）
-
-- rangeValues 改列块直读（每格只读一次类型化数组；公式格与 live 格才回落 cellValue）；省掉每格 blkOcc 调用。
-- SUM/AVERAGE/MAX/MIN/COUNT/COUNTA/COUNTBLANK/PRODUCT 走「边读边规约」，不分配 values 大数组。
-- 实测（Node，A1:Z1000 = 26000 格）：取数 15.4 → 0.6 ms；整条公式 21 → 6.6 ms。
-- live 覆盖精确处理：区间内无 live 才用融合规约；有 live 则按位置覆盖（顺序不变）。
-- 踩坑并修好：直读路径绕过 cellValue 会漏登记依赖（_ref/_dep 按格登记）→ SUM(A1:A3) 区域依赖断掉，被既有增量重算用例当场抓住；已补 curRefs.push。
-- 顺带修掉真实缺陷：旧 MAX/MIN 走 Math.max.apply(null, 大数组) → 26 万个数抛 RangeError → MAX(A1:Z10000) 得出错误 #VALUE!；新实现 35 ms 且结果正确。
-- 新增 test/aggregate-parity.assert.js（12 条，旧语义参考函数逐函数对拍）；完整 CI 全绿。
-- 详见 docs/aggregate-fused.md。

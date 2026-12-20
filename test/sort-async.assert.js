@@ -183,7 +183,7 @@ function readCol(n) {
     const R = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
     const COL = n => { let s2 = ''; n = n + 1; while (n > 0) { const r = (n - 1) % 26; s2 = String.fromCharCode(65 + r) + s2; n = Math.floor((n - 1) / 26); } return s2; };
     let same = 0;
-    const BATCHES = Number(process.env.RS_DIFF_BATCHES || 5);
+    const BATCHES = Number(process.env.RS_DIFF_BATCHES || 30);
     for (let b = 0; b < BATCHES; b++) {
       const sd = 77000 + b * 7919;
       const build = function () {

@@ -78,11 +78,16 @@ const OPS = [
   { name: '插入行', sync: (at, n) => run(`insertRows(${at},${n})`), async: (at, n) => ctx.insertRowsAsync(at, n, {}) },
   { name: '删除行', sync: (at, n) => run(`deleteRows(${at},${n})`), async: (at, n) => ctx.deleteRowsAsync(at, n, {}) },
   { name: '插入列', sync: (at, n) => run(`insertCols(${at},${n})`), async: (at, n) => ctx.insertColsAsync(at, n, {}) },
-  { name: '删除列', sync: (at, n) => run(`deleteCols(${at},${n})`), async: (at, n) => ctx.deleteColsAsync(at, n, {}) }
+  { name: '删除列', sync: (at, n) => run(`deleteCols(${at},${n})`), async: (at, n) => ctx.deleteColsAsync(at, n, {}) },
+  /* B7：插入单元格右移/下移（作用于选区）此前无随机对拍 */
+  { name: '插入单元格右移', sync: () => { run('sel={r1:2,c1:1,r2:5,c2:3};'); run('insertCellsShiftRight()'); },
+    async: () => { run('sel={r1:2,c1:1,r2:5,c2:3};'); return ctx.insertCellsShiftRightAsync({}); } },
+  { name: '插入单元格下移', sync: () => { run('sel={r1:2,c1:1,r2:5,c2:3};'); run('insertCellsShiftDown()'); },
+    async: () => { run('sel={r1:2,c1:1,r2:5,c2:3};'); return ctx.insertCellsShiftDownAsync({}); } }
 ];
 
 (async () => {
-  const BATCHES = Number(process.env.RS_DIFF_BATCHES || 4);
+  const BATCHES = Number(process.env.RS_DIFF_BATCHES || 30);
   for (const op of OPS) {
     let same = 0, undoOk = 0;
     for (let b = 0; b < BATCHES; b++) {

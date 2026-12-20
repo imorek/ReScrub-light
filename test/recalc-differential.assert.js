@@ -87,7 +87,7 @@ function capture() {
 
 (async () => {
   /* 多批次：固定种子可复现，但只覆盖一批随机组合；跑多批覆盖更多。 */
-  const BATCHES = Number(process.env.RS_DIFF_BATCHES || 5);
+  const BATCHES = Number(process.env.RS_DIFF_BATCHES || 30);
   let sameFull = 0;
   for (let bi = 0; bi < BATCHES; bi++) {
     const sd = 20261218 + bi * 7919;

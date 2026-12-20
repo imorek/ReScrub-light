@@ -78,7 +78,7 @@ function dumpAll() {
 }
 
 (async () => {
-  const BATCHES = Number(process.env.RS_DIFF_BATCHES || 5);
+  const BATCHES = Number(process.env.RS_DIFF_BATCHES || 30);
   let byteSameV1 = 0, byteSameV2 = 0, roundTripV1 = 0, roundTripV2 = 0;
   for (let b = 0; b < BATCHES; b++) {
     seed = 1000 + b * 7919;

@@ -205,7 +205,7 @@ O(格数) 降为 O(块数 + 边界格数)。`SUM(A1:Z1000)` 26 000 格 ~38 ms �
 **验收**：`struct-differential` 框架扩「块对齐搬移」随机对拍（插入/删除 × 对齐/非对齐 ×
 含 live/含冷块）；30 万行插入 1024 行基准对照。**此项改动面大，排在 B1–B3 之后。**
 
-## 7 · B7 对拍覆盖面扩批（低成本，随各项顺带做）
+## 7 · B7 对拍覆盖面扩批（✅ 2026-12-20 完成：批次默认 30 + struct-differential 补右移/下移对拍）
 
 - `recalc-differential` / `async-snapshot-differential` 批次 5 → 30（耗时线性，CI --quick 仍跳过大批次，
   完整 CI 跑 30 批）；

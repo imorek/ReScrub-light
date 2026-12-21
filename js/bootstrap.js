@@ -55,6 +55,7 @@ function findComment(dir) {
 /* =======================================================================
    补充对话框
    ======================================================================= */
+
 Object.assign(DIALOGS, {
   pasteSpecialDlg: {
     title: '选择性粘贴', width: 480,
@@ -130,12 +131,24 @@ Object.assign(DIALOGS, {
   },
   advFilterDlg: {
     title: '高级筛选', width: 460,
-    body: () => '<div class="frow"><label>方式</label><select class="sel"><option>在原有区域显示筛选结果</option><option>将筛选结果复制到其他位置</option></select></div>' +
-      '<div class="frow"><label>列表区域</label><input class="inp" value="' + refOf(normSel().r1, normSel().c1) + ':' + refOf(normSel().r2, normSel().c2) + '"></div>' +
-      '<div class="frow"><label>条件区域</label><input class="inp" placeholder="如 A1:B2"></div>' +
-      '<div class="hint">高级筛选支持在同一列使用多个条件（或关系）或在不同列使用条件（与关系）。</div>',
-    foot: [{ label: '取消' }, { label: '确定', cls: 'pri', fn: () => { openDialog('filterDlg'); } }]
+    /* W3：真筛选——条件「列 运算符 值」（如 B > 10），命中行复制到列表区域下方 */
+    body: () => '<div class="frow"><label>列表区域</label><input class="inp" id="afRange" value="' + refOf(normSel().r1, normSel().c1) + ':' + refOf(normSel().r2, normSel().c2) + '"></div>' +
+      '<div class="frow"><label>条件</label><input class="inp" id="afCond" placeholder="如 B > 10（列 运算符 值）"></div>' +
+      '<div class="frow"><label>复制到</label><input class="inp" id="afTarget" placeholder="默认列表区域下方"></div>' +
+      '<div class="hint">条件格式「列 运算符 值」，运算符支持 &gt; &lt; &gt;= &lt;= = &lt;&gt;；命中行会复制到目标区域（默认为列表区域下方空行）。</div>',
+    foot: [{ label: '取消' }, {
+      label: '确定', cls: 'pri', fn: function (dlg) {
+        const range = dlg.querySelector('#afRange').value.trim();
+        const cond = dlg.querySelector('#afCond').value.trim();
+        const target = dlg.querySelector('#afTarget').value.trim();
+        if (!range || !cond) { toast('请填写列表区域与条件'); return false; }
+        const res = runAdvFilter(range, cond, target);
+        if (res === null) return false;
+        toast(res);
+      }
+    }]
   },
+
   headFootDlg: { title: '页眉页脚设置', width: 440, body: () => '<div class="frow"><label>页眉</label><select class="sel"><option>无</option><option>工作表名称</option><option>页码</option><option>自定义</option></select></div><div class="frow"><label>页脚</label><select class="sel"><option>无</option><option>页码 / 总页数</option><option>日期</option><option>自定义</option></select></div><div class="hint">页眉页脚将在打印时显示，可在打印预览中查看效果。</div>' },
   printTitleDlg: { title: '打印标题', width: 440, body: () => '<div class="frow"><label>顶端标题行</label><input class="inp" placeholder="如 $1:$1"></div><div class="frow"><label>左端标题列</label><input class="inp" placeholder="如 $A:$A"></div><div class="hint">设置后每一页打印时都会重复显示指定的标题行或标题列。</div>' },
   imageUrlDlg: { title: '插入图片', width: 460, body: () => '<div class="frow"><label>图片地址</label><input class="inp" id="imgUrl" placeholder="https:// 图片链接"></div><div class="hint">支持填写网络图片地址，插入后会以浮动窗口显示，可自由拖动与缩放。</div>', foot: [{ label: '取消' }, { label: '插入', cls: 'pri', fn: function (dlg) { const u = dlg.querySelector('#imgUrl').value.trim(); if (!/^https?:/.test(u)) { toast('请输入以 http(s) 开头的图片地址'); return false; } addFloatBox('image', u); } }] },

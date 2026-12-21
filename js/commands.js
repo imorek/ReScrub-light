@@ -35,6 +35,54 @@ function resetWorkbook(msg) {
   layout(); renderSheetTabs(); renderGrid(); updateUndoBtns();
   toast(msg || '已关闭工作簿，回到空白工作簿');
 }
+function runAdvFilter(range, cond, target) {
+  const m = cond.match(/^([A-Z]{1,3})\s*(>=|<=|<>|=|>|<)\s*(.+)$/);
+  if (!m) { toast('条件格式应为「列 运算符 值」，如 B > 10'); return null; }
+  const ci = colIndex(m[1]);
+  if (ci < 0) { toast('条件列名无效：' + m[1]); return null; }
+  const op = m[2], rawVal = m[3].trim();
+  const numVal = parseFloat(rawVal);
+  const isNum = rawVal !== '' && !isNaN(numVal);
+  const rr = range.indexOf(':') >= 0 ? range.split(':') : [range, range];
+  const parseRef = function (s) {
+    const m = /^\$?([A-Z]{1,3})\$?(\d+)$/.exec(s.trim());
+    return m ? { c: colIndex(m[1]), r: parseInt(m[2], 10) - 1 } : null;
+  };
+  const a = parseRef(rr[0]), b = parseRef(rr[1] || rr[0]);
+  if (!a || !b || a.c < 0 || b.c < 0) { toast('列表区域无效：' + range); return null; }
+  const r1 = a.r, r2 = b.r;
+  pushUndo();
+  const matched = [];
+  for (let r = r1; r <= r2; r++) {
+    const ct = getCell(r, ci);
+    if (!ct) continue;
+    const v = ct.v === '' || ct.v === null || ct.v === undefined ? '' : String(ct.v);
+    let hit = false;
+    if (isNum) {
+      const n = parseFloat(v);
+      hit = !isNaN(n) && (op === '>' ? n > numVal : op === '<' ? n < numVal : op === '>=' ? n >= numVal :
+        op === '<=' ? n <= numVal : op === '=' ? n === numVal : op === '<>' ? n !== numVal : false);
+    } else {
+      hit = (op === '=' ? v === rawVal : op === '<>' ? v !== rawVal :
+        op === '>' ? v > rawVal : op === '<' ? v < rawVal : op === '>=' ? v >= rawVal : op === '<=' ? v <= rawVal : false);
+    }
+    if (hit) matched.push(r);
+  }
+  if (!matched.length) { toast('没有命中条件的行'); return null; }
+  let tr = r2 + 1;
+  if (target && target.indexOf(':') < 0) { const t = parseRef(target); if (t && t.r >= 0) tr = t.r; }
+  matched.forEach(function (r, i) {
+    for (let c = 0; c <= MAXC; c++) {
+      const src = getCell(r, c);
+      if (src && (src.v !== '' && src.v !== null && src.v !== undefined || src.f)) {
+        ensureCell(tr + i, c).v = src.v; ensureCell(tr + i, c).f = src.f || '';
+      }
+    }
+  });
+  CS().advFilter = { range: range, cond: cond, targetRow: tr };
+  renderGrid();
+  return '已筛选出 ' + matched.length + ' 行，复制到第 ' + (tr + 1) + ' 行起';
+}
 function addNewSheet() {
   pushUndo();
   let n = sheets.length + 1;
@@ -244,7 +292,7 @@ Object.assign(ACTIONS, {
   },
   clearCircle: () => toast('已清除验证圈'),
   filterClear: function () { CS().hideRows = {}; renderGrid(); toast('已清除筛选'); },
-  filterReapply: () => toast('已重新应用筛选条件'),
+  filterReapply: () => advFilterReapply(),
   filterAdvanced: () => openDialog('advFilterDlg'),
   /* S6.11：排序改走异步分片版本，期间用忙碌闸门挡住编辑与撤销。 */
   sortAsc: function () { const ns = normSel(); rsSortAsync(ns.c1, false, false, ns, '已升序排序'); },
@@ -549,3 +597,10 @@ Object.assign(ACTIONS, {
   feedback: () => openDialog('feedbackDlg'),
   about: () => openDialog('aboutDlg')
 });
+/* W3：用上次筛选的条件对当前数据真重算（无存的条件给诚实提示） */
+function advFilterReapply() {
+  const f = CS().advFilter;
+  if (!f || !f.cond) { toast('没有已保存的筛选条件，请先在「高级筛选」里设置'); return; }
+  const res = runAdvFilter(f.range, f.cond, '');
+  if (res) toast(res);
+}

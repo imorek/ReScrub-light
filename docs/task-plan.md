@@ -643,6 +643,11 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
   deleteRows ~4526→~1447 ms（2.4～3.1×）；剩余成本为搬动区逐格登记脏键（撤销差分必需）。
 - struct-differential 补 B6 段（30 批）：块对齐插入/删除行（开头/中间/末尾）+ 整块搬移
   插入/删除列，强制 live 活对象，自检批内 live 非空，同步↔异步逐格一致 + 撤销回退。
+- **双树互证（2026-12-21）**：与 `工程版-6ed0434`（另一套 B6 方案：placeBlockRange 零拷贝 +
+  copyBlockSlice 边界 memcpy）交叉验证，移植其 block-row-move.assert.js（35 条）后
+  捕获本地六个缺口并修复：快速路径缺 assertHot；删除传正 n（符号语义）；边界数学用带符号 n；
+  remapLiveRows 保留删除范围内 live；markLiveMoved 误跳删除范围；异步标记从列首重标
+  （二次复杂度挂死）。详见 `docs/struct-block-move.md` 双树互证节。
 - 详见 `docs/struct-block-move.md`。
 
 ### 双树互证：对照树「工程版-1bf49f9」（已完成）

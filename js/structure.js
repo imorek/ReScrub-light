@@ -40,10 +40,12 @@ function relayoutCells(fn) {
    跳过逐格 putBulk（30 万行整段实测 ~500 ms 且造 120 万个临时对象）。
    脏键逐格登记不可省：搬移格的新旧坐标都要进脏集，撤销差分才看得到这次搬移。 */
 function shiftRowsCore(st, sheetName, at, n) {
+  st.assertHot();   /* 冷块未加载时不得搬移（块引用移动会让 manifest 错位）——与回退路径经 each 的 assertHot 一致 */
   const insert = n > 0;
   /* 脏键必须按搬移前的旧布局登记：搬移后旧坐标已无块，遍历新布局会漏掉旧坐标 */
   markRowsDirtySync(st, sheetName, at, n, 0, 0);
-  const atBlk = (at / STORE_BLK) | 0, nBlk = (n / STORE_BLK) | 0;
+  /* nBlk 取绝对值：splice 的删除计数不能为负；insert/delete 判定看符号 */
+  const atBlk = (at / STORE_BLK) | 0, nBlk = (Math.abs(n) / STORE_BLK) | 0;
   for (let c = 0; c < st.maxc; c++) {
     const col = st.cols[c];
     /* 插入的是 nBlk 个 null 块槽（与 SheetStore 构造的 fill(null) 一致）：
@@ -55,19 +57,22 @@ function shiftRowsCore(st, sheetName, at, n) {
 }
 function remapLiveRows(st, at, n) {
   if (!st.live.size) return;
+  const insert = n > 0, dn = Math.abs(n);          /* 边界用删除量（正数），位移按方向 */
   const entries = Array.from(st.live.entries());
   st.live = new Map();
   for (let i = 0; i < entries.length; i++) {
     const idx = entries[i][0], o = entries[i][1];
     const r = (idx / st.maxc) | 0, cc = idx - r * st.maxc;
-    const nr = n > 0 ? (r >= at ? r + n : r) : (r >= at + n ? r - n : r);
-    st.live.set(nr * st.maxc + cc, o);
+    /* 删除范围 [at, at+dn) 内的 live 格随行一起消失（旧路径 fn 返回 null 同样丢弃） */
+    if (insert) { const nr = r >= at ? r + n : r; st.live.set(nr * st.maxc + cc, o); }
+    else if (r >= at + dn) st.live.set((r - dn) * st.maxc + cc, o);
+    else if (r < at) st.live.set(r * st.maxc + cc, o);
   }
 }
 function markRowsDirtySync(st, sheetName, at, n, cFrom, bFrom) {
   markLiveMoved(st, sheetName, at, n, 'row');
   const insert = n > 0;
-  const bStart = insert ? (at / STORE_BLK) | 0 : bFrom;   /* 搬动块从 atBlk 起：之前的块原地不动，不必标 */
+  const bStart = insert ? (at / STORE_BLK) | 0 : (bFrom || (at / STORE_BLK) | 0);   /* 搬动块从 atBlk 起（删除同样：之前的块原地不动） */
   for (let c = cFrom; c < st.maxc; c++) {
     const col = st.cols[c];
     if (!col) continue;
@@ -82,9 +87,10 @@ function markRowsDirtySync(st, sheetName, at, n, cFrom, bFrom) {
   }
 }
 async function shiftRowsCoreAsync(st, sheetName, at, n, opts) {
+  st.assertHot();   /* 同 shiftRowsCore */
   const insert = n > 0;
   await markRowsDirtyAsync(st, sheetName, at, n, 0, 0, opts);   /* 旧布局登记（见上） */
-  const atBlk = (at / STORE_BLK) | 0, nBlk = (n / STORE_BLK) | 0;
+  const atBlk = (at / STORE_BLK) | 0, nBlk = (Math.abs(n) / STORE_BLK) | 0;
   for (let c = 0; c < st.maxc; c++) {
     const col = st.cols[c];
     if (col) { if (insert) col.splice.apply(col, [atBlk, 0].concat(new Array(nBlk).fill(null))); else col.splice(atBlk, nBlk); }
@@ -98,7 +104,9 @@ async function markRowsDirtyAsync(st, sheetName, at, n, cFrom, bFrom, opts) {
   const signal = opts.signal || null;
   let t0 = Date.now();
   const insert = n > 0;
-  const bStart = insert ? (at / STORE_BLK) | 0 : bFrom;   /* 同 sync：只标搬动块 */
+  /* 首片从搬动块起（之前的块原地不动）；续片从传入的 bFrom 继续 ——
+     从列首重标会让每片重做前缀（二次复杂度），列永远标不完 */
+  const bStart = bFrom || (insert ? (at / STORE_BLK) | 0 : 0);
   for (let c = cFrom; c < st.maxc; c++) {
     const col = st.cols[c];
     if (!col) continue;
@@ -111,7 +119,8 @@ async function markRowsDirtyAsync(st, sheetName, at, n, cFrom, bFrom, opts) {
         if (Date.now() - t0 > 8) {
           if (signal && signal.aborted) throw new Error('结构搬移已取消');
           await yieldTo();
-          return markRowsDirtyAsync(st, sheetName, at, n, c, 0, opts);
+          t0 = Date.now();          /* 重置预算 */
+          return markRowsDirtyAsync(st, sheetName, at, n, c, b, opts);   /* 从当前块续标 */
         }
       }
     }
@@ -120,33 +129,37 @@ async function markRowsDirtyAsync(st, sheetName, at, n, cFrom, bFrom, opts) {
 /* 行搬移格的脏键登记：insert 时 r>=at 登记新旧两坐标；delete 时 r>=at+n 登记
    新旧两坐标、at<=r<at+n 只登记原坐标（after=null）。块与 live 都走这里。 */
 function markRowMoved(sheetName, r, c, at, n) {
-  if (n > 0) { if (r >= at) { markDirtyKey(sheetName, r + '_' + c); markDirtyKey(sheetName, (r + n) + '_' + c); } }
-  else if (r >= at + n) { markDirtyKey(sheetName, r + '_' + c); markDirtyKey(sheetName, (r - n) + '_' + c); }
+  const insert = n > 0, dn = Math.abs(n);
+  if (insert) { if (r >= at) { markDirtyKey(sheetName, r + '_' + c); markDirtyKey(sheetName, (r + n) + '_' + c); } }
+  else if (r >= at + dn) { markDirtyKey(sheetName, r + '_' + c); markDirtyKey(sheetName, (r - dn) + '_' + c); }
   else if (r >= at) markDirtyKey(sheetName, r + '_' + c);
 }
 /* 列搬移格的脏键登记：同 markRowMoved，但按列坐标判断（此前误用行条件，
    列操作下 c<at 的格全漏 —— 实测撤销后 (0,3) 无法还原） */
 function markColMoved(sheetName, r, c, at, n) {
-  if (n > 0) { if (c >= at) { markDirtyKey(sheetName, r + '_' + c); markDirtyKey(sheetName, r + '_' + (c + n)); } }
-  else if (c >= at + n) { markDirtyKey(sheetName, r + '_' + c); markDirtyKey(sheetName, r + '_' + (c - n)); }
+  const insert = n > 0, dn = Math.abs(n);
+  if (insert) { if (c >= at) { markDirtyKey(sheetName, r + '_' + c); markDirtyKey(sheetName, r + '_' + (c + n)); } }
+  else if (c >= at + dn) { markDirtyKey(sheetName, r + '_' + c); markDirtyKey(sheetName, r + '_' + (c - dn)); }
   else if (c >= at) markDirtyKey(sheetName, r + '_' + c);
 }
 /* live 活对象的搬移登记：live 的格不在块里，块遍历覆盖不到（实测 1170 个 live
    格时脏键为 0、撤销完全失效）。 */
 function markLiveMoved(st, sheetName, at, n, axis) {
   if (!st.live.size) return;
-  const maxc = st.maxc;
+  const maxc = st.maxc, dn = Math.abs(n);
   const fn = axis === 'col' ? markColMoved : markRowMoved;
   st.live.forEach(function (o, idx) {
     const r = (idx / maxc) | 0, cc = idx - r * maxc;
-    /* 原地不动的格不标：行搬移看 r、列搬移看 cc（未搬的标了也只是 before===after 白算） */
-    if (axis === 'row' && (n > 0 ? r < at : r < at + n)) return;
-    if (axis === 'col' && (n > 0 ? cc < at : cc < at + n)) return;
+    /* 原地不动的格不标：行搬移看 r、列搬移看 cc（未搬的标了也只是 before===after 白算）。
+       注意删除范围 [at, at+dn) 内的格要标（旧坐标，after=null）——它们是「被删」不是「原地不动」。 */
+    if (axis === 'row' && (n > 0 ? r < at : r < at)) return;
+    if (axis === 'col' && (n > 0 ? cc < at : cc < at)) return;
     fn(sheetName, r, cc, at, n);
   });
 }
 /* 列搬移（列是原子单位，无对齐要求）：整块引用在列数组间移动 */
 function shiftColsCore(st, sheetName, at, n) {
+  st.assertHot();   /* 同 shiftRowsCore */
   const insert = n > 0;
   /* 脏键按搬移前的旧布局登记（同 shiftRowsCore：搬移后旧坐标已无块） */
   markColsDirtySync(st, sheetName, at, n, at);
@@ -194,8 +207,9 @@ function markColsDirtySync(st, sheetName, at, n, cFrom) {
   }
 }
 async function shiftColsCoreAsync(st, sheetName, at, n, opts) {
+  st.assertHot();   /* 同 shiftRowsCore */
   const insert = n > 0;
-  await markColsDirtyAsync(st, sheetName, at, n, at, opts);   /* 旧布局登记（见上） */
+  await markColsDirtyAsync(st, sheetName, at, n, at, 0, opts);   /* 旧布局登记（见上） */
   const src = st.cols, dst = new Array(src.length + (insert ? n : -n));
   for (let c = 0; c < dst.length; c++) dst[c] = new Array(st.nblk).fill(null);
   for (let c = 0; c < src.length; c++) {
@@ -205,7 +219,7 @@ async function shiftColsCoreAsync(st, sheetName, at, n, opts) {
   st.cols = dst;
   remapLiveCols(st, at, n);
 }
-async function markColsDirtyAsync(st, sheetName, at, n, cFrom, opts) {
+async function markColsDirtyAsync(st, sheetName, at, n, cFrom, bFrom, opts) {
   markLiveMoved(st, sheetName, at, n, 'col');   /* live 遍历量小，同步做 */
   const yieldTo = typeof opts.yieldTo === 'function' ? opts.yieldTo : defaultYieldToMain;
   const signal = opts.signal || null;
@@ -213,7 +227,7 @@ async function markColsDirtyAsync(st, sheetName, at, n, cFrom, opts) {
   for (let c = cFrom; c < st.maxc; c++) {
     const col = st.cols[c];
     if (!col) continue;
-    for (let b = 0; b < st.nblk; b++) {
+    for (let b = bFrom; b < st.nblk; b++) {
       const blk = col[b];
       if (!blk) continue;
       for (let i = 0; i < blk.n; i++) {
@@ -222,7 +236,8 @@ async function markColsDirtyAsync(st, sheetName, at, n, cFrom, opts) {
         if (Date.now() - t0 > 8) {
           if (signal && signal.aborted) throw new Error('结构搬移已取消');
           await yieldTo();
-          return markColsDirtyAsync(st, sheetName, at, n, c, opts);
+          t0 = Date.now();          /* 同上：重置时间预算 */
+          return markColsDirtyAsync(st, sheetName, at, n, c, b, opts);   /* 从当前块续标 */
         }
       }
     }
@@ -286,8 +301,8 @@ async function insertColsAsync(at, n, opts) {
 }
 async function deleteRowsAsync(at, n, opts) {
   await pushUndoAsync(opts); const s = CS();
-  /* B6（S6.50）：块对齐时零拷贝搬移，否则逐格路径 */
-  if (at % STORE_BLK === 0 && n % STORE_BLK === 0) await shiftRowsCoreAsync(s._store, s.name, at, n, opts);
+  /* B6（S6.50）：块对齐时零拷贝搬移（传 -n），否则逐格路径 */
+  if (at % STORE_BLK === 0 && n % STORE_BLK === 0) await shiftRowsCoreAsync(s._store, s.name, at, -n, opts);
   else await relayoutCellsAsync((r, c) => r >= at + n ? [r - n, c] : (r >= at ? null : [r, c]), opts);
   const nh = {}; Object.keys(s.rh).forEach(k => { const r = +k; if (r >= at && r < at + n) return; nh[r >= at + n ? r - n : r] = s.rh[k]; }); s.rh = nh;
   s.merges = s.merges.filter(m => !(m.r1 >= at && m.r2 < at + n));
@@ -355,8 +370,8 @@ function deleteRows(at, n) {
      再只删落在范围内的那些——而这些格随后会被 relayoutCells 重建的存储直接丢弃，
      且 relayoutCells 已经把源坐标登记为脏键（撤销差分照样看得到）。
      因此该枚举纯属多余且是删除行/列操作的最大一笔开销，直接去掉。 */
-  /* B6（S6.50）：块对齐时零拷贝搬移，否则逐格路径 */
-  if (at % STORE_BLK === 0 && n % STORE_BLK === 0) shiftRowsCore(s._store, s.name, at, n);
+  /* B6（S6.50）：块对齐时零拷贝搬移（传 -n：核心按符号判 insert/delete），否则逐格路径 */
+  if (at % STORE_BLK === 0 && n % STORE_BLK === 0) shiftRowsCore(s._store, s.name, at, -n);
   else relayoutCells((r, c) => r >= at + n ? [r - n, c] : (r >= at ? null : [r, c]));
   const nh = {}; Object.keys(s.rh).forEach(k => { const r = +k; if (r >= at && r < at + n) return; nh[r >= at + n ? r - n : r] = s.rh[k]; }); s.rh = nh;
   s.merges = s.merges.filter(m => !(m.r1 >= at && m.r2 < at + n));

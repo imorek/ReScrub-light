@@ -148,6 +148,9 @@ function renderGrid() {
   if (typeof condPaint === 'function') condPaint(c0, c1, r0, r1);
   renderHeads(c0, c1, r0, r1);
   renderSelection();
+  /* W10：渲染节拍上顺手看一眼堆水位——重编辑后堆增长不再等到保存才换出。
+     maybeRun 自带冷却期与并发合并，未达水位时只是一次内存读，几乎零成本。 */
+  if (typeof blockOverflowMaybeRun === 'function') blockOverflowMaybeRun(false);
 }
 function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
 function renderHeads(c0, c1, r0, r1) {

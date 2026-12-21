@@ -1041,6 +1041,12 @@ function setCellInput(r, c, text) {
   /* S6.18：锁定格拒改——此前「锁定单元格」只往一个只写不读的表里塞键，
      实际既没锁住任何东西，又在全选时生成 3000 万个键（内存炸弹）。
      现在锁定以区域表示并且真正生效。 */
+  /* W7 第二段：工作表保护开启后，锁定格一律拦截编辑（撤销走 unprotectSheet 输入密码）。
+     allow 清单为 Excel 语义里的「允许动作」，本演示只实现编辑拦截一种，其余动作暂不区分。 */
+  if (CS().protect && CS().protect.on && typeof isCellLocked === 'function' && isCellLocked(r, c)) {
+    toast('工作表已保护：' + (CS().protect.pwd ? '该单元格受密码保护' : '该单元格已锁定') + '，请先撤销保护');
+    return;
+  }
   if (typeof isCellLocked === 'function' && isCellLocked(r, c)) { toast('该单元格已锁定，请先解锁'); return; }
   const s = CS(), st = s._store;
   const ct = ensureCell(r, c);

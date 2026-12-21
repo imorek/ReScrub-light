@@ -891,7 +891,29 @@ const DIALOGS = {
         for (let i = 0; i < 7; i++) if (dlg.querySelector('#psA' + i).checked) allow.push(i);
         CS().protect = { on: true, pwd: p1, allow: allow };
         renderGrid();
-        toast('工作表保护已开启（演示环境不拦截编辑）');
+        toast('工作表保护已开启：锁定单元格将被拦截编辑（撤销请用「撤销工作表保护」）');
+      }
+    }]
+  },
+
+  /* W7：撤销工作表保护（两段式第二段） */
+  unprotectSheetDlg: {
+    title: '撤销工作表保护', width: 420,
+    body: function () {
+      const p = (CS().protect && CS().protect.pwd) ? '' : '<div class="hint">该工作表未设密码，直接撤销即可。</div>';
+      return p + '<div class="frow"><label>密码</label><input class="inp" id="upPwd" type="password" placeholder="输入设置时填写的密码" autocomplete="new-password"></div>' +
+        '<div class="hint">撤销后即可编辑锁定单元格；保护状态仅存于内存，刷新后自动失效。</div>';
+    },
+    foot: [{ label: '取消' }, {
+      label: '确定', cls: 'pri', fn: function (dlg) {
+        const prot = CS().protect;
+        if (!prot || !prot.on) { toast('工作表未处于保护状态'); return false; }
+        if (prot.pwd && dlg.querySelector('#upPwd').value !== prot.pwd) { toast('密码不正确，无法撤销保护'); return false; }
+        pushUndo();
+        CS().protect = { on: false, pwd: '', allow: [] };
+        if (typeof LOCK_RANGES !== 'undefined' && Array.isArray(LOCK_RANGES)) LOCK_RANGES.length = 0;
+        renderGrid();
+        toast('工作表保护已撤销（锁定区域一并解除）');
       }
     }]
   },

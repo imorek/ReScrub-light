@@ -439,6 +439,8 @@ Object.assign(ACTIONS, {
   toSimplified: function () { convertChars(false); },
   toTraditional: function () { convertChars(true); },
   protectSheet: () => openDialog('protectSheetDlg'),
+  /* W7：撤销工作表保护（两段式第二段的出口；密码不符拒绝撤销） */
+  unprotectSheet: () => openDialog('unprotectSheetDlg'),
   protectBook: () => showMenuFrom(document.querySelector('[data-menu="mProtectBook"]') || document.querySelector('.rb'), 'mProtectBook'),
   protectStruct: function () { CS().protectedBook = true; toast('已保护工作簿结构'); },
   protectWindow: function () { CS().protectedWin = true; toast('已保护工作簿窗口'); },

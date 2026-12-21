@@ -153,6 +153,11 @@ function restore(str) {
     arr.push(sh);
   }
   sheets = arr; curSheet = o.cur;
+  /* W6：恢复锁定区域（快照里没有就清空——此前 LOCK_RANGES 只活在内存里） */
+  if (typeof LOCK_RANGES !== 'undefined' && Array.isArray(LOCK_RANGES)) {
+    LOCK_RANGES.length = 0;
+    if (Array.isArray(o.locks)) for (let i = 0; i < o.locks.length; i++) LOCK_RANGES.push(o.locks[i]);
+  }
   baseStruct = null; baseSheets = ''; dirtyKeys = null;
   if (typeof invalidateGraph === 'function') invalidateGraph();
   layout(); renderGrid(); renderSheetTabs(); updateUndoBtns();

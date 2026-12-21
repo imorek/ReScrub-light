@@ -381,7 +381,9 @@ function snapshotCompactJSON(arr, cur) {
     if (i) parts.push(',');
     sheetCompactJsonInto(parts, arr[i]);
   }
-  parts.push('],"cur":' + JSON.stringify(cur) + '}');
+  /* W6：锁定区域作为顶层键持久化（为空时输出与旧版逐字节一致） */
+  const _hasLocks = typeof LOCK_RANGES !== 'undefined' && Array.isArray(LOCK_RANGES) && LOCK_RANGES.length;
+  parts.push(_hasLocks ? '],"locks":' + JSON.stringify(LOCK_RANGES) + ',"cur":' + JSON.stringify(cur) + '}' : '],"cur":' + JSON.stringify(cur) + '}');
   return parts.join('');
 }
 /* S6.12 异步版整簿紧凑快照：输出与 snapshotCompactJSON 逐字节一致，但分片让出主线程。 */
@@ -391,6 +393,8 @@ async function snapshotCompactJSONAsync(arr, cur, opts) {
     if (i) parts.push(',');
     await sheetCompactJsonIntoAsync(parts, arr[i], opts);
   }
-  parts.push('],"cur":' + JSON.stringify(cur) + '}');
+  /* W6：锁定区域作为顶层键持久化（为空时输出与旧版逐字节一致） */
+  const _hasLocks = typeof LOCK_RANGES !== 'undefined' && Array.isArray(LOCK_RANGES) && LOCK_RANGES.length;
+  parts.push(_hasLocks ? '],"locks":' + JSON.stringify(LOCK_RANGES) + ',"cur":' + JSON.stringify(cur) + '}' : '],"cur":' + JSON.stringify(cur) + '}');
   return parts.join('');
 }

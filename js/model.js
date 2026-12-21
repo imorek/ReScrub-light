@@ -627,7 +627,9 @@ function snapshotJSON(arr, cur) {
     if (i) parts.push(',');
     sheetJsonInto(parts, arr[i], styleCache);
   }
-  parts.push('],"cur":' + JSON.stringify(cur) + '}');
+  /* W6：锁定区域作为顶层键持久化（为空时输出与旧版逐字节一致） */
+  const _hasLocks = typeof LOCK_RANGES !== 'undefined' && Array.isArray(LOCK_RANGES) && LOCK_RANGES.length;
+  parts.push(_hasLocks ? '],"locks":' + JSON.stringify(LOCK_RANGES) + ',"cur":' + JSON.stringify(cur) + '}' : '],"cur":' + JSON.stringify(cur) + '}');
   return parts.join('');
 }
 /* S6.7 异步分片整簿快照：与 snapshotJSON 输出逐字节一致，但每 N 个行块让出一次主线程。
@@ -719,7 +721,9 @@ async function snapshotJSONAsync(arr, cur, opts) {
     parts.push('}');
     parts.push('}');
   }
-  parts.push('],"cur":' + JSON.stringify(cur) + '}');
+  /* W6：锁定区域作为顶层键持久化（为空时输出与旧版逐字节一致） */
+  const _hasLocks = typeof LOCK_RANGES !== 'undefined' && Array.isArray(LOCK_RANGES) && LOCK_RANGES.length;
+  parts.push(_hasLocks ? '],"locks":' + JSON.stringify(LOCK_RANGES) + ',"cur":' + JSON.stringify(cur) + '}' : '],"cur":' + JSON.stringify(cur) + '}');
   if (onProgress) onProgress({ done: totalBlocks, total: totalBlocks, phase: 'cells' });
   /* 字符串物化：一次性把片段拼成完整 JSON（对外契约要求单个字符串，无法再拆） */
   const out = parts.join('');

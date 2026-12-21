@@ -621,7 +621,7 @@ function fileOpen() {
   if (impBusy) { toast('正在导入，请稍候'); return; }
   const inp = document.createElement('input');
   inp.type = 'file';
-  inp.accept = '.csv,.tsv,.txt,.xlsx,text/csv';
+  inp.accept = '.csv,.tsv,.txt,.xlsx,.json,text/csv,application/json';
   inp.style.display = 'none';
   document.body.appendChild(inp);
   inp.onchange = function () {
@@ -630,6 +630,7 @@ function fileOpen() {
     if (!f) return;
     const name = f.name || '';
     if (/\.xlsx$/i.test(name)) { importXlsxFile(f); return; }
+    if (/\.json$/i.test(name)) { importJsonFile(f); return; }
     if (/\.xls$/i.test(name)) { toast('暂不支持旧版 .xls 二进制格式，请另存为 .xlsx 或 CSV 后再打开'); return; }
     openTextImportDlg(f);
   };

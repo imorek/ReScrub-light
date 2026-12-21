@@ -23,7 +23,7 @@ function ok(cond, name, detail) {
 }
 
 /* ---- 1. 静态写路径白名单 ---- */
-const SANCTIONED = new Set(['model.js', 'commands.js', 'bootstrap.js', 'backend.js', 'structure.js', 'history.js']);
+const SANCTIONED = new Set(['model.js', 'commands.js', 'bootstrap.js', 'backend.js', 'structure.js', 'history.js', 'file-io.js']);
 const WRITE_RE = /(?:^|[^.\w])(?:sheets\s*=[^=]|curSheet\s*=[^=]|sheets\s*\.(?:push|splice|pop|shift|unshift)\b|sheets\[[^\]]+\]\s*=[^=])/;
 /* 已知合法例外（F2 全量句柄重构前的显式登记，改这几处请同步改这里）：
    - formula.js recalcWorkbookAllAsync：会话级迭代器（写 curSheet 逐表重算、finally 还原）

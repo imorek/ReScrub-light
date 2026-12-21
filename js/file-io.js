@@ -270,3 +270,76 @@ async function xlsxReadWorkbook(bytes) {
   }
   return out;
 }
+
+/* W5：打开 .json 主流程——支持两种形状：
+   ① 应用快照格式 { sheets: [{ name, cells: { "r_c": {v,f,s,cmt,err,link} } }] }
+   ② 纯二维数组 [[..],[..]]（每格一个值，字符串/数字皆可）
+   说明：本函数在 file-io.js（早加载、无 boot），UI 覆盖层 impShow/impDone/impHide
+   由 bootstrap.js 提供——调用时（点击打开）早已加载完毕。 */
+function importJsonFile(file) {
+  if (typeof impBusy !== 'undefined' && impBusy) { toast('正在导入，请稍候'); return; }
+  if (typeof impBusy !== 'undefined') impBusy = true;
+  const show = function (name) { return (typeof impShow === 'function') ? impShow(name) : null; };
+  const done = function (ov, msg) {
+    if (typeof impBusy !== 'undefined') impBusy = false;
+    if (typeof impDone === 'function' && ov) impDone(ov, msg); else toast(msg);
+  };
+  const ov = show(file.name);
+  const reader = new FileReader();
+  reader.onerror = function () { done(ov, '读取文件失败'); };
+  reader.onload = function () {
+    let data;
+    try { data = JSON.parse(String(reader.result)); }
+    catch (e) { done(ov, 'JSON 解析失败：' + e.message); return; }
+    if (Array.isArray(data)) {
+      /* ② 二维数组 */
+      pushUndo();
+      sheets = [mkSheet('Sheet1')]; curSheet = 0;
+      const s = CS();
+      for (let r = 0; r < data.length && r < MAXR; r++) {
+        const row = data[r] || [];
+        for (let c = 0; c < row.length && c < MAXC; c++) {
+          const v = row[c];
+          if (v === null || v === undefined || v === '') continue;
+          const o = ensureCell(r, c);
+          o.v = typeof v === 'object' ? JSON.stringify(v) : String(v);
+        }
+      }
+      layout(); renderSheetTabs(); renderGrid();
+      done(ov, '已导入 ' + data.length + ' 行 JSON 数组');
+      toast('已打开 JSON 文件（' + data.length + ' 行）');
+      return;
+    }
+    if (!data || !Array.isArray(data.sheets)) { done(ov, 'JSON 形状不认识：需要 {sheets:[...]} 或二维数组'); return; }
+    /* ① 应用快照格式 */
+    pushUndo();
+    sheets = []; curSheet = 0;
+    for (let i = 0; i < data.sheets.length && i < 32; i++) {
+      const src = data.sheets[i] || {};
+      const s = mkSheet(src.name || ('Sheet' + (i + 1)));
+      sheets.push(s);
+      curSheet = i;
+      const cells = src.cells || src.rows || {};
+      for (const key in cells) {
+        if (!Object.prototype.hasOwnProperty.call(cells, key)) continue;
+        const parts = String(key).split('_');
+        const r = parseInt(parts[0], 10), c = parseInt(parts[1], 10);
+        if (!(r >= 0 && r < MAXR && c >= 0 && c < MAXC)) continue;
+        const o = ensureCell(r, c);
+        const cell = cells[key] || {};
+        o.v = cell.v !== undefined ? String(cell.v) : '';
+        o.f = cell.f || '';
+        o.cmt = cell.cmt || '';
+        o.err = cell.err || null;
+        o.link = cell.link || '';
+        if (cell.s) o.s = (typeof cell.s === 'string') ? cell.s : JSON.stringify(cell.s);
+      }
+      if (i === 0) curSheet = 0;
+    }
+    if (!sheets.length) { done(ov, 'JSON 里没有工作表'); return; }
+    layout(); renderSheetTabs(); renderGrid();
+    done(ov, '已导入 ' + sheets.length + ' 张工作表');
+    toast('已打开 JSON 文件（' + sheets.length + ' 张工作表）');
+  };
+  reader.readAsText(file);
+}

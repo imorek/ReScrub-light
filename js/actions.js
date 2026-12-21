@@ -118,17 +118,52 @@ function decimalApply(d) {
   const o = {}; o.dp = cur; o.fmt = ct && ct.s && ct.s.fmt ? ct.s.fmt : '数值';
   applyFormat(o); toast('小数位数：' + cur);
 }
+function mergeRect(r1, c1, r2, c2, center) {
+  pushUndo();
+  CS().merges = CS().merges.filter(m => !(m.r1 <= r2 && m.r2 >= r1 && m.c1 <= c2 && m.c2 >= c1));
+  CS().merges.push({ r1: r1, c1: c1, r2: r2, c2: c2 });
+  if (center) for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) {
+    if (r !== r1 || c !== c1) { delete CS().cells[r + '_' + c]; markDirtyKey(CS().name, r + '_' + c); }
+  }
+  if (center) ensureCell(r1, c1).s = internStyle(Object.assign({}, ensureCell(r1, c1).s || {}, { al: 'center', va: 'middle' }));
+  renderGrid();
+}
 function mergeSelection(center) {
   const ns = normSel();
   if (ns.r1 === ns.r2 && ns.c1 === ns.c2) { toast('请选择两个及以上的单元格再合并'); return; }
-  pushUndo();
-  CS().merges = CS().merges.filter(m => !(m.r1 <= ns.r2 && m.r2 >= ns.r1 && m.c1 <= ns.c2 && m.c2 >= ns.c1));
-  CS().merges.push({ r1: ns.r1, c1: ns.c1, r2: ns.r2, c2: ns.c2 });
-  if (center) for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) {
-    if (r !== ns.r1 || c !== ns.c1) { delete CS().cells[r + '_' + c]; markDirtyKey(CS().name, r + '_' + c); }
+  mergeRect(ns.r1, ns.c1, ns.r2, ns.c2, center);
+  toast('已合并单元格');
+}
+/* 跨列居中：每行独立合并 c1..c2 并居中（每行一步撤销） */
+function mergeAcrossSel() {
+  const ns = normSel();
+  if (ns.c1 === ns.c2) { toast('请选择两列及以上的区域再跨列居中'); return; }
+  for (let r = ns.r1; r <= ns.r2; r++) mergeRect(r, ns.c1, r, ns.c2, true);
+  renderGrid(); toast('已跨列居中');
+}
+/* 合并相同单元格：每行内连续相同值的单元格合并为一块 */
+function mergeSameSel() {
+  const ns = normSel();
+  let n = 0;
+  for (let r = ns.r1; r <= ns.r2; r++) {
+    let c = ns.c1;
+    while (c <= ns.c2) {
+      const a = getCell(r, c) || {}, b = getCell(r, c + 1);
+      const va = a.v !== undefined ? a.v : '', vb = b && b.v !== undefined ? b.v : '';
+      if (va === vb && va !== '') {
+        let e = c + 1;
+        while (e <= ns.c2) {
+          const t = getCell(r, e) || {};
+          const tv = t.v !== undefined ? t.v : '';
+          if (tv !== va) break;
+          e++;
+        }
+        if (e - c >= 2) { mergeRect(r, c, r, e - 1, false); n++; }
+        c = e;
+      } else c++;
+    }
   }
-  if (center) ensureCell(ns.r1, ns.c1).s = internStyle(Object.assign({}, ensureCell(ns.r1, ns.c1).s || {}, { al: 'center', va: 'middle' }));
-  renderGrid(); toast('已合并单元格');
+  renderGrid(); toast(n ? '已合并 ' + n + ' 组相同单元格' : '没有发现可合并的相同单元格');
 }
 function unmergeSelection() {
   const ns = normSel(); pushUndo();

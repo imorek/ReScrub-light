@@ -8,6 +8,13 @@
 > C2 自动换出默认翻开（用户拍板）、C3 填充异步化（含 fillExec 潜伏 bug 修复）均已完成；
 > CI 补接三个此前漏接入的断言文件（现 70 个全部接入），门禁升级为 10 步。
 >
+> **2026-12-21 增补二**（S6.56 全项目功能审计）：审计「界面承诺了、代码没做」的
+> 动作——合并五个菜单项死接线（点击只报「该命令不可用」）、fillDateSeries 谎报
+> 日期序列（实际普通向下复制）、sparkline/图标库/明细数据/窗口排列等弹「已完成」
+> 成功提示但什么都没做。全部修复：合并接线真实实现（新增 mergeSame/mergeAcross）、
+> fillDateSeries 走真实日期序列生成器、其余诚实降级或改接已有对话框；
+> `test/action-honesty.assert.js` 23 条（现 71 个断言文件全部接入）。
+>
 > **当前分支（`~/Item/ReScrub-light`）是唯一权威源**：代码评审、验证、测试都在这里进行。
 > 另一份副本 `~/Downloads/ReScrub-light-bd-202612112150` 的领先资产已全部合并进来（见 §六），它不再作为开发线。
 >
@@ -31,7 +38,7 @@
 > 最新提交 `35543be`（文档审计）；S6.52–S6.55 均已完成并提交（归档见 §五）。
 > 本节数字全部引自各专项文档的实测记录（注明出处），本次整理不产生新测量。
 
-**门禁**：`bash test/ci.sh` 10 步（第 6 步串联全部断言脚本，`test/` 现有 **70** 个 `*.assert.js`（含 agg-b4 / block-idb-tx / block-row-move / fill-async——此前三个未接入 CI，S6.55 一并补上），含
+**门禁**：`bash test/ci.sh` 10 步（第 6 步串联全部断言脚本，`test/` 现有 **71** 个 `*.assert.js`（含 agg-b4 / block-idb-tx / block-row-move / fill-async——此前三个未接入 CI，S6.55 一并补上；action-honesty 为 S6.56 新增），含
 S6.45 的 undo-baseline 29 条、S6.46 的 write-mutex 13 条、S6.47 的 agg-async 10 条与 S6.48 的 block-shared-str 37 条）；公式门禁 **178/178**；
 2026-12-20 S6.45/S6.46 落地后复跑 `--quick` 全绿。
 30 万行基准以 `test/bench-baseline.json`（2026-12-17，本机 i7-10750H / Node 20）为锚，劣化即失败。
@@ -702,6 +709,25 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 用户仍可在内存诊断面板显式关闭；`test/mem-watch.assert.js` 13 条
   （含「显式关闭不换出」+「默认翻开」双向覆盖）；`docs/mem-watch.md` 同步。
 
+### S6.56 全项目功能审计：未实现功能补完（2026-12-21 完成）
+
+- 审计方法：ACTIONS/DIALOGS 注册表 × 菜单/ribbon 引用 × 文档功能清单三方对照 +
+  全量门禁 + Chrome 真机冒烟；子代理因配额 429 失败，由主线程直接完成。
+- 发现并修复（均为「界面承诺了、代码没做」）：
+  1. **合并五个菜单项死接线**（mergeCells/mergeCenter/mergeSame/mergeAcross/unmergeCells
+     从未注册进 ACTIONS，点击只报「该命令不可用」）——核心功能。修复：actions.js 抽取
+     mergeRect，新增 mergeSame（按行合并连续相同值）与 mergeAcross（按行跨列居中），五个动作接线；
+  2. **fillDateSeries 谎报**：弹「已按日期序列填充」但执行普通向下复制（commands.js 与
+     fill.js 两处注册均错）——改为调用真实日期序列生成器 fillSeriesRun('col','date',1,'')；
+  3. **误导性成功提示**：sparkline（谎报已创建迷你图）、图标库、明细数据、窗口排列
+     （arrangeH/V/Cascade/All/compareSide/syncScroll 谎报已排列/已开启）、翻译选项、
+     pivotRecommend（对话框未确认就报「已生成」）——全部改为诚实降级提示或改接已有对话框
+     （headAdd/footAdd/pageNum → headFootDlg，pivotFields/pivotRecommend → pivotDlg）；
+  4. objectIns/screenshot 等「演示环境」占位本已诚实，不改。
+- `test/action-honesty.assert.js` 23 条（合并五动作真实生效、日期序列真实生成、
+  降级动作零谎报、对话框接线）；CI 接入（71 个断言文件全部接入）；`docs/project.md`
+  功能清单与代码一致。
+
 ### S6.55 C3 填充异步化（2026-12-21 完成）
 
 - `fillExec`：`FILL_ASYNC_MIN`（8192）以上走 `rsRunWrite('fill', …)` 排队 +
@@ -713,7 +739,7 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 同步/异步共用 `fillTaskGen` / `fillWriteDst`，写入语义只有一份实现。
 - `test/fill-async.assert.js` 15 条；`docs/fill-async.md`。
 - **CI 补漏**：核查发现 `agg-b4` / `block-idb-tx` / `block-row-move` 三个断言文件
-  从未接入 CI 第 6 步——一并补上，现 70 个断言文件全部接入。
+  从未接入 CI 第 6 步——一并补上，现 71 个断言文件全部接入（S6.56 新增 action-honesty 后为 71）。
 
 ### 双树互证：对照树「工程版-1bf49f9」（已完成）
 
@@ -749,7 +775,7 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 
 ### CI 一键门禁
 
-`bash test/ci.sh [--quick]`：10 步——① `node --check` 全部前端 js → ② `smoke.js` 加载冒烟 → ③ `formula.assert.js` → ④ `security.assert.js` → ⑤ `guard.assert.js` → ⑥ 全部语义断言脚本（history/calc/incremental/scale/stylepool/snapshot/recalc 及后续各 S6 专项，`test/` 现有 **70** 个 `*.assert.js`）→ ⑦ `py_compile` → ⑧ `server.assert.py` → ⑨ 30 万行基准（`--quick` 跳过）→ ⑩ **真实浏览器验证**（`test/browser-verify-chrome.mjs`，Chrome 可用时；无 Chrome 环境跳过不判失败，与 jsdom 缺失同口径）。任一环节失败整体退出 1。
+`bash test/ci.sh [--quick]`：10 步——① `node --check` 全部前端 js → ② `smoke.js` 加载冒烟 → ③ `formula.assert.js` → ④ `security.assert.js` → ⑤ `guard.assert.js` → ⑥ 全部语义断言脚本（history/calc/incremental/scale/stylepool/snapshot/recalc 及后续各 S6 专项，`test/` 现有 **71** 个 `*.assert.js`）→ ⑦ `py_compile` → ⑧ `server.assert.py` → ⑨ 30 万行基准（`--quick` 跳过）→ ⑩ **真实浏览器验证**（`test/browser-verify-chrome.mjs`，Chrome 可用时；无 Chrome 环境跳过不判失败，与 jsdom 缺失同口径）。任一环节失败整体退出 1。
 
 ## 七、合并记录（2026-12-11）
 

@@ -591,7 +591,7 @@ Object.assign(ACTIONS, {
   fillLeft: () => fillCmd('left'),
   fillRight: () => fillCmd('right'),
   fillSeries: () => openDialog('seriesDlg'),
-  fillDateSeries: () => { toast('按日期序列填充'); fillCmd('down'); },
+  fillDateSeries: () => fillSeriesRun('col', 'date', 1, ''),
   flashFill: () => flashFillRun(),
   fillJustify: () => toast('已应用两端对齐填充'),
   fillFormatOnly: () => fillCmd('down', 'format'),

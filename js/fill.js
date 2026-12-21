@@ -601,6 +601,9 @@ Object.assign(ACTIONS, {
   fillOptFormat: () => fillRerunMode('format'),
   fillOptNoformat: () => fillRerunMode('noformat')
 });
+/* S5 注：fill* 注册保留在 fill.js——它有意覆盖 commands.js 的 S6.41 优化实现
+   （浏览器中 fill.js 后加载、通用路径生效；vm 子集加载时优化实现生效）。
+   移动会改变 harness 语义，故本块不迁移。 */
 /* =======================================================================
    十一、初始化
    ======================================================================= */

@@ -21,18 +21,20 @@ const fs = require('fs'), path = require('path'), vm = require('vm');
 const ROOT = path.resolve(__dirname, '..');
 
 /* 统一 DOM 桩：select/input 默认 '0'，避免 parseInt('')→NaN 坐标 */
+let EL_VALUE = '0';
 function el(extra) {
   return Object.assign({
     style: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {} },
     children: [], appendChild() {}, removeChild() {}, insertBefore() {},
     setAttribute() {}, getAttribute: () => null, addEventListener() {}, removeEventListener() {},
-    focus() {}, click() {}, remove() {}, value: '0', textContent: '', innerHTML: '',
+    focus() {}, click() {}, remove() {}, value: EL_VALUE, textContent: '', innerHTML: '',
     querySelector: () => el(), querySelectorAll: () => [el()]
   }, extra || {});
 }
 
 function createHarness(opts) {
   opts = opts || {};
+  EL_VALUE = opts.elValue !== undefined ? opts.elValue : '0';
   const files = opts.files || [];
   const stubs = Object.assign({
     /* 默认 UI 桩：测试不关心渲染，只关心数据/动作语义 */

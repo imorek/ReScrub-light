@@ -87,7 +87,7 @@ function ok(cond, name, detail) {
 
   /* 占位/不支持能力必须在源码有注册（跨 js/ 全量静态校验——bootstrap.js 不在 harness 加载序） */
   const phMissing = caps.filter(k => {
-    const re = new RegExp('\\b' + k + '\\s*:\\s*(?:function\\b|\\()');
+    const re = new RegExp('\\b' + k + '\\s*:\\s*(?:function\\b|\\(|[A-Za-z0-9_$]+\\s*[,}\n])');
     return !fs.readdirSync(path.join(ROOT, 'js')).some(f => f.endsWith('.js') && re.test(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8')));
   });
   ok(phMissing.length === 0, '占位/不支持能力全部有注册（缺失 ' + JSON.stringify(phMissing) + '）');

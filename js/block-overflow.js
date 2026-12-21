@@ -754,7 +754,7 @@ function blockOverflowApplyManifest(manifest) {
   blockOverflowCoverage = { baseSnapshotId: manifest.baseSnapshotId, baseLoaded: manifest.baseLoaded,
     sheets: blockOverflowCopySheets(manifest.sheets) };
   if (cold) {
-    if (typeof baseStruct !== 'undefined') { baseStruct = null; baseSheets = ''; dirtyKeys = null; }
+    if (typeof baseStruct !== 'undefined') { baseStruct = null; baseSheets = ''; dirtyKeys = null; bumpAggEpoch(); }
     if (typeof invalidateGraph === 'function') invalidateGraph();
     if (typeof layout === 'function') layout();
     if (typeof renderGrid === 'function') renderGrid();
@@ -891,14 +891,34 @@ async function getCellAsync(r, c) {
   const sheet = CS(), st = sheet._store, b = (r / STORE_BLK) | 0;
   if (st.coldAt(c, b)) await st.loadBlock(c, b);
   if (!st.existsRC(r, c)) return null;
-  if (dirtyKeys !== null) dirtyKeys.add(sheet.name + '\u0001' + r + '_' + c);
+  if (dirtyKeys !== null) { dirtyKeys.add(sheet.name + '\u0001' + r + '_' + c); markAggBlockDirty(sheet.name, r, c); }
   return st.objRC(r, c);                 /* 始终读调用时的原工作表，而不是 await 后的当前表 */
 }
 async function ensureCellAsync(r, c) {
   const sheet = CS(), st = sheet._store, b = (r / STORE_BLK) | 0;
   if (st.coldAt(c, b)) await st.loadBlock(c, b);
-  if (dirtyKeys !== null) dirtyKeys.add(sheet.name + '\u0001' + r + '_' + c);
+  if (dirtyKeys !== null) { dirtyKeys.add(sheet.name + '\u0001' + r + '_' + c); markAggBlockDirty(sheet.name, r, c); }
   return st.objRC(r, c);
+}
+/* ===========================================================================
+ * B4 · 块级聚合摘要缓存（S6.53）
+ * ---------------------------------------------------------------------------
+ * 大区间聚合（SUM/AVG/MAX/MIN…）的融合规约逐格 unpack + asNum，26 000 格 ~38 ms。
+ * 摘要按 (列, 块) 缓存：首次 O(块内格数)，之后同块复用 O(1)——重算风暴里多个
+ * 区间重叠时收益最大（大区间 = O(格数) → O(块数)）。
+ * 失效口径（与 dirtyKeys 单一事实源对齐）：
+ *   · 块内任一格脏（写入/搬移/撤销都会登记）→ 重算；
+ *   · 块内任一格是公式格 → 摘要不适用（值随递归/环依赖变化），逐格走 cellValue；
+ *   · dirtyKeys 清空（快照恢复等整簿重置）→ 纪元 +1，全部重算。
+ * ========================================================================== */
+let aggEpoch = 0;
+function bumpAggEpoch() { aggEpoch++; aggDirtyBlocks.clear(); }
+/* 某 (列, 块) 自上次登记以来是否有脏格（供摘要缓存失效判定） */
+function aggBlockDirty(sheetName, c, bIdx) {
+  if (dirtyKeys === null) return false;
+  const p = sheetName + '\u0001';
+  for (let r = bIdx * STORE_BLK, e = r + STORE_BLK; r < e; r++) if (dirtyKeys.has(p + r + '_' + c)) return true;
+  return false;
 }
 function blockOverflowLoadAll() {
   return Promise.all(sheets.map(sheet => sheet._store.loadAll()))

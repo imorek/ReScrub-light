@@ -175,7 +175,12 @@ async function fusedAggAsync(st, rLo, rHi, cLo, cHi, aggName, yieldTo) {
 
 **方向**：每块维护 `{ rev, sum, count, min, max, nonEmpty }` 摘要，写路径改块时失效/更新
 （rev 已存在，天然失效键）。大区间聚合 = Σ 整块摘要 + 边界块逐格扫描 →
-O(格数) 降为 O(块数 + 边界格数)。`SUM(A1:Z1000)` 26 000 格 ~38 ms 预期降到 ~1 ms 量级。
+O(格数) 降为 O(块数 + 边界格数)—— ✅ S6.53 已实现：单列区间按 (列,块) 缓存摘要
+  {sum,count,min,max,nonEmpty,product}（`st._aggSum`，纪元 + 脏块集合 `aggDirtyBlocks`
+  双失效源，公式格逐格回退），命中不读块本体。实测 5 万行单列 SUM：cold 22 ms →
+  warm 0.35 ms/次（~63×）。多列区间保留行外层逐格（浮点累加顺序与 legacy 逐位一致，
+  B3 承诺优先）；带谓词聚合（SUMIF）不适用仍走 B3 切片。详见 `docs/agg-b4.md` 与
+  `test/agg-b4.assert.js`（29 条）。
 
 **前置**：B3 先做（异步化已消除阻塞，B4 只是常数倍收益）；摘要更新必须挂在
 **所有**写块路径上（直写列块 S6.21/S6.23、结构搬移、换入），漏一条就是脏缓存——

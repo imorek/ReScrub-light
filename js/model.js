@@ -1024,19 +1024,30 @@ function CS() { return sheets[curSheet]; }
    否则「读」会把整表灌进差分范围，等于没省。
    --------------------------------------------------------------------------- */
 let dirtyKeys = null;
+/* B4：脏块集合（块级聚合摘要缓存的失效标记）。与 dirtyKeys 同点维护——
+   写入漏斗（getCell/ensureCell/markDirtyKey）同步登记「哪个 (列, 块) 变脏」，
+   聚合路径按块 O(1) 判定，不必每次聚合遍历全部脏格。 */
+let aggDirtyBlocks = new Set();
+function markAggBlockDirty(sheetName, r, c) { aggDirtyBlocks.add(sheetName + '\u0001' + c + ':' + ((r / STORE_BLK) | 0)); }
 function getCell(r, c) {
   const s = CS(), st = s._store;
   if (!st.existsRC(r, c)) return null;
-  if (dirtyKeys !== null) dirtyKeys.add(s.name + '\u0001' + r + '_' + c);
+  if (dirtyKeys !== null) { dirtyKeys.add(s.name + '\u0001' + r + '_' + c); markAggBlockDirty(s.name, r, c); }
   return st.objRC(r, c);
 }
 function ensureCell(r, c) {
   const s = CS();
-  if (dirtyKeys !== null) dirtyKeys.add(s.name + '\u0001' + r + '_' + c);
+  if (dirtyKeys !== null) { dirtyKeys.add(s.name + '\u0001' + r + '_' + c); markAggBlockDirty(s.name, r, c); }
   return s._store.objRC(r, c);
 }
 /* 给「不经 getCell / ensureCell 直接改 cells」的少数位置补记脏（删除、挪动、批量改写） */
-function markDirtyKey(sheetName, key) { if (dirtyKeys !== null) dirtyKeys.add(sheetName + '\u0001' + key); }
+function markDirtyKey(sheetName, key) {
+  if (dirtyKeys !== null) {
+    dirtyKeys.add(sheetName + '\u0001' + key);
+    const i = key.indexOf('_'), m = /^(\d+)_(\d+)$/.exec(key);
+    if (m) markAggBlockDirty(sheetName, +m[1], +m[2]);
+  }
+}
 function hasCell(r, c) { return CS()._store.existsRC(r, c); }
 function cw(c) { return (CS().cw[c] || COL_W) * viewScale; }
 function rh(r) { return (CS().rh[r] || ROW_H) * viewScale; }

@@ -341,30 +341,99 @@ function rangeValues(ref, ctx) {
     const nCols = cHi - cLo + 1;
     const blkCache = new Array(nCols).fill(null), blkAt = new Array(nCols).fill(-1);
     if (fused) {
-      /* 融合规约：只累加统计量，**不保留每个值**（省掉大数组的分配与 GC） */
+      /* 融合规约：只累加统计量，**不保留每个值**（省掉大数组的分配与 GC）。
+         B4（S6.53）：单列区间按 (列, 块) 缓存摘要 {sum,count,min,max,nonEmpty,product}——
+         整块覆盖且命中 → O(1)/块；重算风暴里多区间重叠时收益最大（大区间 O(格数)→O(块数)）。
+         一致性口径（与 B3 同级承诺）：
+           · 仅单列区间用摘要——多列区间保留行外层逐格，浮点累加顺序与 legacy 逐位一致；
+           · 失效三源：块内任一格脏（aggDirtyBlocks，写入漏斗同步维护）、块内有公式格
+             （值随递归/环依赖变化）、纪元 +1（dirtyKeys 清空＝快照恢复等整簿重置）；
+           · 摘要命中仍按格登记依赖（curRefs），与逐格路径同集合。 */
       let sum = 0, count = 0, mn = Infinity, mx = -Infinity, nonEmpty = 0, product = 1;
-      for (let r = rLo; r <= rHi; r++) {
-        const bIdx = (r / STORE_BLK) | 0;
+      const summable = (cLo === cHi) && typeof aggBlockDirty === 'function' && typeof aggEpoch !== 'undefined';
+      if (summable) {
+        if (!st._aggSum) st._aggSum = new Map();
+        const aggName = buildingSheet ? buildingSheet.name : CS().name;
         for (let c = cLo; c <= cHi; c++) {
-          const ci = c - cLo;
-          if (blkAt[ci] !== bIdx) { blkAt[ci] = bIdx; blkCache[ci] = st.readBlock(c, bIdx); }
-          const blk = blkCache[ci];
-          let v = '';
-          if (blk) {
-            const i = r - bIdx * STORE_BLK;
-            const tag = blk.tag[i];
-            if (blk.f !== null && blk.f[i] >= 0) v = cellValue(r, c, stack);
-            else {
-              v = tag === 1 ? blk.num[i] : (tag === 2 ? st.strTab[blk.vstr[i]] : '');
-              /* 同上：非公式格也要登记依赖 */
-              if (curRefs !== null) curRefs.push(r * st.maxc + c);
+          const bLo = (rLo / STORE_BLK) | 0, bHi = (rHi / STORE_BLK) | 0;
+          for (let b = bLo; b <= bHi; b++) {
+            const ci = c - cLo;
+            const bStart = b * STORE_BLK, bEnd = bStart + STORE_BLK;
+            const full = (bStart >= rLo && bEnd <= rHi + 1);   /* 整块被区间完整覆盖 */
+            const ck = c + ':' + b;
+            const cached = st._aggSum.get(ck);
+            const stale = full && (!cached || cached.epoch !== aggEpoch ||
+              aggDirtyBlocks.has(aggName + '\u0001' + c + ':' + b));
+            /* 需要块本体的情形：未命中/失效（建摘要）、边界块（逐格） */
+            let blk = null;
+            if (stale || !full) {
+              if (blkAt[ci] !== b) { blkAt[ci] = b; blkCache[ci] = st.readBlock(c, b); }
+              blk = blkCache[ci];
+            }
+            let s = cached;
+            if (stale && full && blk) {
+              s = { sum: 0, count: 0, min: Infinity, max: -Infinity, nonEmpty: 0, product: 1, hasF: false, epoch: aggEpoch };
+              for (let i = 0; i < STORE_BLK; i++) if (blk.f !== null && blk.f[i] >= 0) { s.hasF = true; break; }
+              if (!s.hasF) {
+                for (let i = 0; i < STORE_BLK; i++) {
+                  const tag = blk.tag[i];
+                  const v = tag === 1 ? blk.num[i] : (tag === 2 ? st.strTab[blk.vstr[i]] : '');
+                  if (v !== '' && v != null) s.nonEmpty++;
+                  const n = asNum(v);
+                  if (n != null) { s.sum += n; s.count++; if (n < s.min) s.min = n; if (n > s.max) s.max = n; s.product *= n; }
+                }
+                st._aggSum.set(ck, s);
+              }
+            }
+            if (s && !s.hasF && full) {
+              /* 命中（或刚建好）：依赖按格登记，与逐格路径一致；**不读块本体** */
+              if (curRefs !== null) for (let i = 0; i < STORE_BLK; i++) curRefs.push((bStart + i) * st.maxc + c);
+              sum += s.sum; count += s.count; nonEmpty += s.nonEmpty; product *= s.product;
+              if (s.count) { if (s.min < mn) mn = s.min; if (s.max > mx) mx = s.max; }
+            } else {
+              /* 边界块或块内有公式格：逐格（公式格走 cellValue：依赖登记 + 递归） */
+              for (let r = Math.max(bStart, rLo); r < Math.min(bEnd, rHi + 1); r++) {
+                const i = r - b * STORE_BLK;
+                let v = '';
+                if (blk) {
+                  const tag = blk.tag[i];
+                  if (blk.f !== null && blk.f[i] >= 0) v = cellValue(r, c, stack);
+                  else {
+                    v = tag === 1 ? blk.num[i] : (tag === 2 ? st.strTab[blk.vstr[i]] : '');
+                    if (curRefs !== null) curRefs.push(r * st.maxc + c);
+                  }
+                }
+                if (v !== '' && v != null) nonEmpty++;
+                const n = asNum(v);
+                if (n != null) { sum += n; count++; if (n < mn) mn = n; if (n > mx) mx = n; product *= n; }
+              }
             }
           }
-          if (v !== '' && v != null) nonEmpty++;
-          const n = asNum(v);
-          if (n != null) { sum += n; count++; if (n < mn) mn = n; if (n > mx) mx = n; product *= n; }
+        }
+      } else {
+        for (let r = rLo; r <= rHi; r++) {
+          const bIdx = (r / STORE_BLK) | 0;
+          for (let c = cLo; c <= cHi; c++) {
+            const ci = c - cLo;
+            if (blkAt[ci] !== bIdx) { blkAt[ci] = bIdx; blkCache[ci] = st.readBlock(c, bIdx); }
+            const blk = blkCache[ci];
+            let v = '';
+            if (blk) {
+              const i = r - bIdx * STORE_BLK;
+              const tag = blk.tag[i];
+              if (blk.f !== null && blk.f[i] >= 0) v = cellValue(r, c, stack);
+              else {
+                v = tag === 1 ? blk.num[i] : (tag === 2 ? st.strTab[blk.vstr[i]] : '');
+                if (curRefs !== null) curRefs.push(r * st.maxc + c);
+              }
+            }
+            if (v !== '' && v != null) nonEmpty++;
+            const n = asNum(v);
+            if (n != null) { sum += n; count++; if (n < mn) mn = n; if (n > mx) mx = n; product *= n; }
+          }
         }
       }
+
       return { range: true, agg: { sum: sum, count: count, min: count ? mn : 0, max: count ? mx : 0, nonEmpty: nonEmpty, product: product, len: (rHi - rLo + 1) * nCols }, rows: Math.abs(r2 - r1) + 1, cols: Math.abs(c2 - c1) + 1 };
     }
     for (let r = rLo; r <= rHi; r++) {

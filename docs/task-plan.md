@@ -26,7 +26,7 @@
 > 最新提交 `f675631`（S6.45）；S6.46（互斥单入口）已完成并随后提交。
 > 本节数字全部引自各专项文档的实测记录（注明出处），本次整理不产生新测量。
 
-**门禁**：`bash test/ci.sh` 10 步（第 6 步串联全部断言脚本，`test/` 现有 **67** 个 `*.assert.js`，含
+**门禁**：`bash test/ci.sh` 10 步（第 6 步串联全部断言脚本，`test/` 现有 **68** 个 `*.assert.js`，含
 S6.45 的 undo-baseline 29 条、S6.46 的 write-mutex 13 条、S6.47 的 agg-async 10 条与 S6.48 的 block-shared-str 37 条）；公式门禁 **178/178**；
 2026-12-20 S6.45/S6.46 落地后复跑 `--quick` 全绿。
 30 万行基准以 `test/bench-baseline.json`（2026-12-17，本机 i7-10750H / Node 20）为锚，劣化即失败。
@@ -73,7 +73,7 @@ Blob Worker 与 Web Locks 可用且本项目 calc-worker 链路端到端验证�
 <!-- B1 已于 S6.48 完成归档（块记录 v3 + strtab 分片），见 §五 -->
 <!-- B2 已于 S6.46 完成归档（rsRunWrite 单一写入口），见 §五 -->
 <!-- B3 已于 S6.47 完成归档（大区间单聚合公式异步切分），见 §五 -->
-| B4 | **大区间聚合直读优化**：`SUM(A1:Z1000)` 26 000 格 ~38 ms、78 000 格 ~455 ms（线性，不爆炸） | 收益常数倍；异步化已让它不阻塞界面 → 低优先级 | `docs/aggregate-fused.md` §4 |
+| B4 | **大区间聚合直读优化** | ✅ S6.53（2026-12-21）完成：单列区间按 (列,块) 缓存摘要 {sum,count,min,max,nonEmpty,product}，O(格数)→O(块数)；失效三源（脏块集合/公式格/纪元）；命中仍按格登记依赖。5 万行单列 SUM：cold 22 ms → warm 0.35 ms/次（~63×）；`test/agg-b4.assert.js` 29 条；`docs/agg-b4.md` |
 | B5 | **beFileChunks 兜底分支**：调用侧把整份文件切成 64 KB 片段放进数组（主路径已是流式） | 2026-12-20 核查：`js/backend.js:736` 仅在流式读取接口不可用时触发，属防御性兜底（exotic 环境）；保留不优化 | `docs/json-stream-memory.md` |
 | B6 | **结构搬移按列块 copyWithin**：插入行数为块大小整数倍时整块下移可一次完成 | ✅ S6.50 完成：`shiftRowsCore` / `shiftColsCore` 块引用搬移（详见 §五 S6.50 与 `docs/struct-block-move.md`） | `docs/audit-s6.md` §8.3、`docs/struct-async.md` §5 |
 <!-- B7 已于 S6.49 完成归档（批次默认 30 + 结构对拍补两种插入单元格操作），见 §五 -->

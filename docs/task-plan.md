@@ -26,7 +26,7 @@
 > 最新提交 `f675631`（S6.45）；S6.46（互斥单入口）已完成并随后提交。
 > 本节数字全部引自各专项文档的实测记录（注明出处），本次整理不产生新测量。
 
-**门禁**：`bash test/ci.sh` 10 步（第 6 步串联全部断言脚本，`test/` 现有 **71** 个 `*.assert.js`（含 agg-b4 / block-idb-tx / block-row-move / fill-async——此前三个未接入 CI，S6.55 一并补上），含
+**门禁**：`bash test/ci.sh` 10 步（第 6 步串联全部断言脚本，`test/` 现有 **70** 个 `*.assert.js`（含 agg-b4 / block-idb-tx / block-row-move / fill-async——此前三个未接入 CI，S6.55 一并补上），含
 S6.45 的 undo-baseline 29 条、S6.46 的 write-mutex 13 条、S6.47 的 agg-async 10 条与 S6.48 的 block-shared-str 37 条）；公式门禁 **178/178**；
 2026-12-20 S6.45/S6.46 落地后复跑 `--quick` 全绿。
 30 万行基准以 `test/bench-baseline.json`（2026-12-17，本机 i7-10750H / Node 20）为锚，劣化即失败。

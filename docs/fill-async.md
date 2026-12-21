@@ -39,4 +39,4 @@ S6.23 putBulkOverride 重构时，「目标格为完全空 → 从 cells 视图�
 
 S6.55 核查发现 `agg-b4` / `block-idb-tx` / `block-row-move` 三个断言文件
 从未接入 `test/ci.sh` 第 6 步（此前「CI 全绿」不含它们）——一并补上，
-现 71 个断言文件全部接入。
+现 70 个断言文件全部接入。

@@ -21,32 +21,23 @@
  *   5. headAdd/footAdd/pageNum/pivotFields/pivotRecommend 接到已有对话框。
  * 运行：node test/action-honesty.assert.js
  * =========================================================================== */
-const fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert');
-const ROOT = path.resolve(__dirname, '..');
-function el() { return { style: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {} }, children: [], appendChild() {}, removeChild() {}, insertBefore() {}, setAttribute() {}, getAttribute: () => null, addEventListener() {}, removeEventListener() {}, focus() {}, click() {}, remove() {}, value: '', textContent: '', innerHTML: '' }; }
-const toasts = [], opened = [];
-const ctx = vm.createContext({
-  console, Math, Number, String, Boolean, Date, JSON, Object, Array, Map, Set, RegExp, Error, TypeError, isNaN, parseInt, parseFloat, setTimeout, clearTimeout,
-  toast(msg) { toasts.push(String(msg)); },
-  esc: s => s,
-  RSLog: { write: () => {}, warn: () => {} },
-  document: { getElementById: () => el(), createElement: () => el(), addEventListener() {}, body: el(), documentElement: el(), querySelector: () => el(), querySelectorAll: () => [] },
-  navigator: { userAgent: 'node' }, window: {}, location: { href: '' }, ACTIONS: {}, DIALOGS: {}, MENUS: {},
-  openDialog(name) { opened.push(name); return { querySelector: () => ({ value: '' }) }; },
-  showMenuFrom() {}, layout: () => {}, renderGrid: () => {}, renderSheetTabs: () => {}, updateUndoBtns: () => {},
-  hideFillOptions: () => {}, showFillOptions: () => {}, syncFxBar: () => {}, invalidateGraph: () => {}
+const fs = require('fs'), path = require('path'), assert = require('assert');
+const { createHarness } = require('./harness');
+const opened = [];
+/* S1：迁移到共享装载器；openDialog 桩改为记录 opened（本测试专属） */
+const h = createHarness({
+  files: ['core.js', 'model.js', 'formula.js', 'history.js', 'actions.js', 'commands.js', 'fill.js'],
+  stubs: { openDialog(name) { opened.push(name); return { querySelector: () => ({ value: '' }) }; } }
 });
-for (const f of ['core.js', 'model.js', 'formula.js', 'history.js', 'actions.js', 'commands.js', 'fill.js'])
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), ctx, { filename: f });
-/* core.js 的 function toast 会覆盖 vm 初始桩——加载完成后重新注入记录器 */
-ctx.toast = msg => { toasts.push(String(msg)); };
+const ctx = h.ctx;
+const toasts = h.toasts;   /* 指向 harness 的记录器（core.js 覆盖坑已消灭） */
+const run = h.run;
 
 let pass = 0, fail = 0; const bad = [];
 function ok(cond, name, detail) {
   if (cond) { pass++; console.log('  ✓ ' + name); }
   else { fail++; bad.push(name); console.log('  ✗ ' + name + (detail !== undefined ? ' → ' + JSON.stringify(detail) : '')); }
 }
-const run = c => vm.runInContext(c, ctx);
 const lastToast = () => toasts.length ? toasts[toasts.length - 1] : '';
 
 function seedMerge() {

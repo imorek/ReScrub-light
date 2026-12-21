@@ -16,8 +16,8 @@
  *      chartScatter/chartRadar）。
  * 运行：node test/chart-create.assert.js
  * =========================================================================== */
-const fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert');
-const ROOT = path.resolve(__dirname, '..');
+const fs = require('fs'), path = require('path'), assert = require('assert');
+const { createHarness, ROOT } = require('./harness');
 function el() {
   return {
     style: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {} },
@@ -27,17 +27,13 @@ function el() {
     querySelector: () => el(), querySelectorAll: () => []
   };
 }
-const toasts = [];
-const ctx = vm.createContext({
-  console, Math, Number, String, Boolean, Date, JSON, Object, Array, Map, Set, RegExp, Error, TypeError, isNaN, parseInt, parseFloat, setTimeout, clearTimeout,
-  toast(m) { toasts.push(String(m)); }, esc: s => s, RSLog: { write() {}, warn() {} },
-  document: { getElementById: () => el(), createElement: () => el(), addEventListener() {}, body: el(), documentElement: el(), querySelector: () => el(), querySelectorAll: () => [] },
-  navigator: { userAgent: 'node' }, window: {}, location: { href: '' }, ACTIONS: {}, DIALOGS: {}, MENUS: {}
+/* S1：迁移到共享装载器 */
+const h = createHarness({
+  files: ['core.js', 'ribbon.js', 'model.js', 'formula.js', 'history.js', 'charts.js']
 });
-for (const f of ['core.js', 'ribbon.js', 'model.js', 'formula.js', 'history.js', 'charts.js'])
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), ctx, { filename: f });
-ctx.toast = m => { toasts.push(String(m)); };
-const run = c => vm.runInContext(c, ctx);
+const ctx = h.ctx;
+const toasts = h.toasts;   /* 指向 harness 记录器 */
+const run = h.run;
 
 let pass = 0, fail = 0; const bad = [];
 function ok(cond, name, detail) {

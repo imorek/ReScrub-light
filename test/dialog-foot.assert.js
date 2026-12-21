@@ -15,8 +15,8 @@
  *
  * 运行：node test/dialog-foot.assert.js
  * =========================================================================== */
-const fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert');
-const ROOT = path.resolve(__dirname, '..');
+const fs = require('fs'), path = require('path'), assert = require('assert');
+const { createHarness } = require('./harness');
 function el(extra) {
   return Object.assign({
     style: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {} },
@@ -27,20 +27,12 @@ function el(extra) {
   }, extra || {});
 }
 const toasts = [];
-const ctx = vm.createContext({
-  console, Math, Number, String, Boolean, Date, JSON, Object, Array, Map, Set, RegExp, Error, TypeError, isNaN, parseInt, parseFloat, setTimeout, clearTimeout,
-  toast(m) { toasts.push(String(m)); }, esc: s => s, RSLog: { write() {}, warn() {} },
-  document: { getElementById: () => el(), createElement: () => el(), addEventListener() {}, body: el(), documentElement: el(), querySelector: () => el(), querySelectorAll: () => [] },
-  navigator: { userAgent: 'node' }, window: {}, location: { href: '' }, ACTIONS: {}, DIALOGS: {}, MENUS: {},
-  openDialog() {}, showMenuFrom() {},
-  layout() {}, renderGrid() {}, renderSheetTabs() {}, updateUndoBtns() {},
-  hideFillOptions() {}, showFillOptions() {}, syncFxBar() {}, invalidateGraph() {}
+/* S1：迁移到共享装载器（本测试无自定义桩需求） */
+const h = createHarness({
+  files: ['core.js', 'ribbon.js', 'model.js', 'formula.js', 'history.js', 'actions.js', 'commands.js', 'dialogs.js', 'charts.js', 'fill.js', 'conditional.js']
 });
-for (const f of ['core.js', 'ribbon.js', 'model.js', 'formula.js', 'history.js', 'actions.js', 'commands.js', 'dialogs.js', 'charts.js', 'fill.js', 'conditional.js'])
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), ctx, { filename: f });
-/* core.js 的 function toast 覆盖初始桩——加载完成后重新注入记录器 */
-ctx.toast = m => { toasts.push(String(m)); };
-const run = c => vm.runInContext(c, ctx);
+const ctx = h.ctx;
+const run = h.run;
 
 /* 播种：6×3 小工作簿 + 活动选区 */
 run('sheets = [mkSheet("S")]; curSheet = 0; dirtyKeys = new Set(); aggDirtyBlocks = new Set();');

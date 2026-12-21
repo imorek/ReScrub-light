@@ -51,6 +51,7 @@ function doReplace(dlg, all) {
   if (!q) { toast('请输入查找内容'); return; }
   const s = CS(), box = dlg.querySelector('#findResult');
   let n = 0;
+  const written = [];
   pushUndo();
   /* S6.17：改用存储层遍历，并**先收集后替换**——
      原实现一边枚举代理键一边改值，改动会把格物化成 live 活对象，
@@ -68,10 +69,16 @@ function doReplace(dlg, all) {
   for (let i = 0; i < targets.length; i++) {
     const t = targets[i], ct = s._store.objRC(t.r, t.c);
     ct.v = t.nv; n++; markDirtyKey(s.name, t.r + '_' + t.c);
+    written.push(t);
     if (!all && n >= 1) break;
   }
   if (!n) undoStack.pop();
-  recalcAll(); renderGrid();
+  /* W9：收尾重算从全表 recalcAll 收敛为按已改写格的局部重算（recalcFrom 走依赖图）。
+     改动格集合通常远小于全表，大表上这是主要收益点。 */
+  if (written.length && typeof recalcFrom === 'function') {
+    for (let i = 0; i < written.length; i++) recalcFrom([written[i].r * s._store.maxc + written[i].c]);
+  } else if (typeof recalcAll === 'function') recalcAll();
+  renderGrid();
   box.innerHTML = n ? '已完成 ' + (all ? '全部' : '首个') + '替换，共 ' + n + ' 处' : '未找到匹配项';
 }
 /* 排序写回一格：直写列块（不建 live 活对象）。

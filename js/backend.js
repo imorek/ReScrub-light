@@ -947,9 +947,4 @@ function openDbConnDlg() {
 function initBackend() {
   setTimeout(function () { beCheck(true, null); }, 800);
 }
-Object.assign(ACTIONS, {
-  /* 数据选项卡 · 数据工具 → 数据增强 */
-  dataBoost: function () { openDataBoostDlg(); },
-  /* 数据选项卡 · 数据工具 → 数据库 */
-  dbConnect: function () { openDbConnDlg(); }
-});
+/* S5：ACTIONS 注册已集中到 commands.js（本文件不再注册） */

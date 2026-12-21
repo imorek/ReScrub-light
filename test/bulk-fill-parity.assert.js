@@ -14,20 +14,14 @@
  * =========================================================================== */
 const fs = require('fs'), vm = require('vm'), path = require('path'), assert = require('assert');
 const ROOT = path.resolve(__dirname, '..');
-const ctx = vm.createContext({
-  console, Math, Number, String, Boolean, Date, JSON, Object, Array, Map, Set, RegExp,
-  Error, TypeError, isNaN, parseInt, parseFloat, setTimeout, clearTimeout, setInterval, clearInterval,
-  toast() {},
-  document: {
-    addEventListener() {}, getElementById() { return { addEventListener() {}, classList: { toggle() {} }, style: {}, value: '', innerHTML: '' }; },
-    querySelectorAll() { return []; }, querySelector() { return null; }
-  },
-  renderGrid() {}, renderSheetTabs() {}, updateUndoBtns() {}, layout() {}, invalidateGraph() {}, syncFxBar() {}
+const { createHarness } = require('./harness');
+/* S1/S5：迁移到共享装载器（window 等宿主桩内置；fill.js 依赖 core/model/commands/dialogs 序） */
+const h = createHarness({
+  files: ['core.js', 'model.js', 'formula.js', 'history.js', 'actions.js', 'charts.js', 'commands.js', 'interaction.js', 'snapshot-v2.js'],
+  elValue: ''   /* fill 对话框语义：空 input → NaN → 默认值（与旧桩一致） */
 });
-for (const f of ['model.js', 'formula.js', 'history.js', 'actions.js', 'charts.js', 'commands.js', 'interaction.js', 'snapshot-v2.js']) {
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), ctx, { filename: f });
-}
-const run = src => vm.runInContext(src, ctx, { filename: 'bulk-fill-parity(vm)' });
+const ctx = h.ctx;
+const run = h.run;
 
 let pass = 0, fail = 0;
 const bad = [];

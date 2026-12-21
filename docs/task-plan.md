@@ -127,7 +127,7 @@ headless Firefox 的 IDB 内部错误为环境问题，非本项目代码）。
 | S2 | **innerHTML 约定门禁**（F4）✅ 2026-12-21 完成 | 扫描所有 innerHTML 赋值语句：含用户数据源（.v/.cmt/.link/readV/readFields/getCell）且整条语句无 esc( → 红；白名单豁免已人工甄别模式 | `test/html-escape.assert.js`：123 处扫描、**0 违规**（用户数据全部 esc 包裹或白名单）；CI 已接入 | 无 |
 | S3 | **CAPABILITIES 能力表**（F5） | 常量表（能力名 → 实现/占位/不支持）；菜单项从表生成；runAction 查表报错；project.md 功能清单从表生成 | 46 处「演示环境」占位全部入表；文档与代码不再可能漂移（「63 vs 62 个函数」笔误类归零） | 无 |
 | S4 | **依赖显式化 + 加载顺序校验**（F1）✅ 2026-12-21 完成 | commands.js 顶部声明依赖（charts.js/actions.js）；index.html 顺序校验断言；惰性箭头回退为直接引用；两个 harness 补 actions.js 加载序 |  8 条：引用文件全存在、charts<commands、actions<commands、capabilities<actions、依赖声明在位、惰性补丁已还原；lock-range/bulk-fill-parity/async-ui-wiring 迁移后全绿 | S1 |
-| S5 | **ACTIONS 注册集中化**（F6） | commands.js 唯一注册文件，其余 9 文件只导出 handler | 注册表单一入口；action-honesty 23 条全绿；新动作只在 commands.js 注册 | S4 |
+| S5 | **ACTIONS 注册集中化**（F6）✅ 2026-12-21 完成 | 8 个文件的 `Object.assign(ACTIONS, {...})` 注册块按加载序集中到 commands.js 末尾（覆盖语义保持；fill.js 的 fill* 注册有意保留原位——它覆盖 commands.js 的 S6.41 优化实现，移动会改变 vm 子集语义） | 全量 CI 10 步全绿（动作数 364、Chrome 实机保存正常）；async-ui-wiring 源码断言改指 commands.js；bootstrap.js 源码级 rsRecalcThen 检查随迁移更新 | S4 |
 | S6 | **会话句柄传参**（F2） | CS() 返回值当会话句柄按模块渐进传参；写路径白名单断言（grep 直写 sheets[ 的位置白名单化） | 并发推理不依赖全局；测试可并行跑用例（按迁移模块计） | S1 |
 | S7 | **单文件版生成脚本化**（F7） | 从工程版自动拼接生成单文件版 + 逐字节断言（singlefile-sync 门禁已有） | 手工拼接环节归零；双源分叉风险消除 | 无 |
 

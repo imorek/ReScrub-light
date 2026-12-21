@@ -829,15 +829,7 @@ Object.assign(DIALOGS, {
 });
 
 /* ---------------- 动作与菜单 ---------------- */
-Object.assign(ACTIONS, {
-  splitTable: function () { splitDlgCtx.mode = 'col'; splitDlgCtx.dest = 'sheet'; openDialog('splitTableDlg'); },
-  splitTableCol: function () { splitDlgCtx.mode = 'col'; splitDlgCtx.dest = 'sheet'; openDialog('splitTableDlg'); },
-  splitTableRows: function () { splitDlgCtx.mode = 'rows'; splitDlgCtx.dest = 'sheet'; openDialog('splitTableDlg'); },
-  splitTableCsv: function () { splitDlgCtx.mode = 'col'; splitDlgCtx.dest = 'csv'; openDialog('splitTableDlg'); },
-  mergeTable: function () { mergeDlgCtx.source = 'sheets'; openDialog('mergeTableDlg'); },
-  mergeTableSheets: function () { mergeDlgCtx.source = 'sheets'; openDialog('mergeTableDlg'); },
-  mergeTableFiles: function () { mergeDlgCtx.source = 'files'; openDialog('mergeTableDlg'); }
-});
+/* S5：ACTIONS 注册已集中到 commands.js（本文件不再注册） */
 
 Object.assign(MENUS, {
   mSplitTable: [

@@ -635,27 +635,7 @@ Object.assign(DIALOGS, {
 /* =======================================================================
    八、动作注册（对接功能区「条件格式」下拉菜单）
    ======================================================================= */
-Object.assign(ACTIONS, {
-  cfGreater: function () { openDialog('cfGreaterDlg'); },
-  cfLess: function () { openDialog('cfLessDlg'); },
-  cfBetween: function () { openDialog('cfBetweenDlg'); },
-  cfEqual: function () { openDialog('cfEqualDlg'); },
-  cfText: function () { openDialog('cfTextDlg'); },
-  cfDate: function () { openDialog('cfDateDlg'); },
-  cfDup: function () { openDialog('cfDupDlg'); },
-  cfTop10: function () { openDialog('cfTopDlg'); },
-  cfBottom10: function () { openDialog('cfBottomDlg'); },
-  cfAboveAvg: function () { cfQuick('aboveAvg'); },
-  cfBelowAvg: function () { cfQuick('belowAvg'); },
-  cfDataBarGrad: function () { cfQuick('dataBar', { grad: true }); },
-  cfDataBarSolid: function () { cfQuick('dataBar', { grad: false }); },
-  cfScale3: function () { cfQuick('scale3'); },
-  cfScale2: function () { cfQuick('scale2'); },
-  cfIconSet: function () { openDialog('cfIconDlg'); },
-  cfClear: function () { cfClearSel(); },
-  cfManage: function () { openDialog('cfManageDlg'); },
-  cfNew: function () { openDialog('condFmtDlg'); }
-});
+/* S5：ACTIONS 注册已集中到 commands.js（本文件不再注册） */
 /* =======================================================================
    九、初始化
    ======================================================================= */

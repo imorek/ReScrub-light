@@ -2853,9 +2853,7 @@ function closeNodeWorkspace() {
 }
 
 /* ============================ 动作与初始化 ============================ */
-Object.assign(ACTIONS, {
-  openNode: function () { openNodeWorkspace(null); }
-});
+/* S5：ACTIONS 注册已集中到 commands.js（本文件不再注册） */
 function initNodeCanvas() {
   var b = document.getElementById('btnNode');
   if (b) {

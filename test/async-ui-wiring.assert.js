@@ -149,7 +149,8 @@ function seed(rows, cols) {
   {
     /* 源码级检查：三个命令不再直接调同步 recalcAll() */
     const hs = fs.readFileSync(path.join(ROOT, 'js', 'history.js'), 'utf8');
-    const bs2 = fs.readFileSync(path.join(ROOT, 'js', 'bootstrap.js'), 'utf8');
+    /* S5：bootstrap.js 的注册已集中到 commands.js，源码断言随之改指 */
+    const bs2 = fs.readFileSync(path.join(ROOT, 'js', 'commands.js'), 'utf8');
     const clearSel = hs.slice(hs.indexOf('function clearSel'), hs.indexOf('function pasteClip'));
     ok(clearSel.indexOf('rsRecalcThen(') >= 0 && clearSel.indexOf('recalcAll();') < 0,
       '「清除内容/格式」的全量重算已改异步');

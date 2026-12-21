@@ -394,3 +394,144 @@ Object.assign(ACTIONS, {
     infoDlg('工作簿统计信息', '<div style="line-height:2"><b>工作表数量：</b>' + sheets.length + ' 张<br><b>当前工作表：</b>' + esc(s.name) + '<br><b>数据区域：</b>' + refOf(0, 0) + ':' + refOf(MAXR - 1, MAXC - 1) + '<br><b>公式单元格：</b>' + statFml + ' 个<br><b>批注单元格：</b>' + statCmt + ' 个</div>'); },
   dlgRevisions: () => toast('已打开接受或拒绝修订对话框')
 });
+
+/* ---- sidepanel.js 的注册（按 index.html 加载序迁移，覆盖语义保持） ---- */
+Object.assign(ACTIONS, {
+  /* 视图选项卡：显示 / 隐藏任务窗格 */
+  toggleSidePane: function () { setPaneVisible(!paneVisible); },
+  /* 宏：与顶栏「开始记录」同一套记录器 */
+  toggleRecord: function () { Recorder.toggle(); }
+});
+
+/* ---- backend.js 的注册（按 index.html 加载序迁移，覆盖语义保持） ---- */
+Object.assign(ACTIONS, {
+  /* 数据选项卡 · 数据工具 → 数据增强 */
+  dataBoost: function () { openDataBoostDlg(); },
+  /* 数据选项卡 · 数据工具 → 数据库 */
+  dbConnect: function () { openDbConnDlg(); }
+});
+
+/* ---- conditional.js 的注册（按 index.html 加载序迁移，覆盖语义保持） ---- */
+Object.assign(ACTIONS, {
+  cfGreater: function () { openDialog('cfGreaterDlg'); },
+  cfLess: function () { openDialog('cfLessDlg'); },
+  cfBetween: function () { openDialog('cfBetweenDlg'); },
+  cfEqual: function () { openDialog('cfEqualDlg'); },
+  cfText: function () { openDialog('cfTextDlg'); },
+  cfDate: function () { openDialog('cfDateDlg'); },
+  cfDup: function () { openDialog('cfDupDlg'); },
+  cfTop10: function () { openDialog('cfTopDlg'); },
+  cfBottom10: function () { openDialog('cfBottomDlg'); },
+  cfAboveAvg: function () { cfQuick('aboveAvg'); },
+  cfBelowAvg: function () { cfQuick('belowAvg'); },
+  cfDataBarGrad: function () { cfQuick('dataBar', { grad: true }); },
+  cfDataBarSolid: function () { cfQuick('dataBar', { grad: false }); },
+  cfScale3: function () { cfQuick('scale3'); },
+  cfScale2: function () { cfQuick('scale2'); },
+  cfIconSet: function () { openDialog('cfIconDlg'); },
+  cfClear: function () { cfClearSel(); },
+  cfManage: function () { openDialog('cfManageDlg'); },
+  cfNew: function () { openDialog('condFmtDlg'); }
+});
+
+/* ---- flows.js 的注册（按 index.html 加载序迁移，覆盖语义保持） ---- */
+Object.assign(ACTIONS, {
+  openFlows: function () { openFlowsMgr(); }
+});
+
+/* ---- nodecanvas.js 的注册（按 index.html 加载序迁移，覆盖语义保持） ---- */
+Object.assign(ACTIONS, {
+  openNode: function () { openNodeWorkspace(null); }
+});
+
+/* ---- tabletools.js 的注册（按 index.html 加载序迁移，覆盖语义保持） ---- */
+Object.assign(ACTIONS, {
+  splitTable: function () { splitDlgCtx.mode = 'col'; splitDlgCtx.dest = 'sheet'; openDialog('splitTableDlg'); },
+  splitTableCol: function () { splitDlgCtx.mode = 'col'; splitDlgCtx.dest = 'sheet'; openDialog('splitTableDlg'); },
+  splitTableRows: function () { splitDlgCtx.mode = 'rows'; splitDlgCtx.dest = 'sheet'; openDialog('splitTableDlg'); },
+  splitTableCsv: function () { splitDlgCtx.mode = 'col'; splitDlgCtx.dest = 'csv'; openDialog('splitTableDlg'); },
+  mergeTable: function () { mergeDlgCtx.source = 'sheets'; openDialog('mergeTableDlg'); },
+  mergeTableSheets: function () { mergeDlgCtx.source = 'sheets'; openDialog('mergeTableDlg'); },
+  mergeTableFiles: function () { mergeDlgCtx.source = 'files'; openDialog('mergeTableDlg'); }
+});
+
+/* ---- bootstrap.js 的注册（按 index.html 加载序迁移，覆盖语义保持） ---- */
+Object.assign(ACTIONS, {
+  /* 视图 */
+  viewNormal: () => toast('已切换到普通视图'),
+  viewPageBreak: function () { CS().breakView = true; renderGrid(); toast('已切换到分页预览'); },
+  viewPage: () => toast('已切换到页面视图'),
+  viewCustom: () => toast('自定义视图：可保存当前的隐藏、筛选与打印设置'),
+  toggleFormulaBar: function () { ACTIONS.viewFormulaBar(); },
+  toggleGridlines: function () { ACTIONS.viewGridlines(); },
+  toggleHeadings: function () { ACTIONS.viewHeadings(); },
+  zoomMenu: () => showMenuFrom(document.querySelector('[data-menu="mZoom"]') || document.querySelector('.rb'), 'mZoom'),
+  fullScreen: function () {
+    try { if (!document.fullscreenElement) document.documentElement.requestFullscreen(); else document.exitFullscreen(); } catch (e) { }
+    toast('已切换全屏显示');
+  },
+  newWindow: () => toast('已新建窗口，可在「视图」中并排比较不同区域'),
+  arrangeWindows: () => showMenuFrom(document.querySelector('[data-menu="mArrange"]') || document.querySelector('.rb'), 'mArrange'),
+  splitWindow: function () { CS().split = !CS().split; renderGrid(); toast(CS().split ? '已拆分窗格' : '已取消拆分'); },
+  freezeMenu: () => showMenuFrom(document.querySelector('[data-menu="mFreeze"]') || document.querySelector('.rb'), 'mFreeze'),
+  freezeFirstRow: function () { pushUndo(); CS().freeze = { r: 1, c: 0 }; renderGrid(); toast('已冻结首行'); },
+  freezeFirstCol: function () { pushUndo(); CS().freeze = { r: 0, c: 1 }; renderGrid(); toast('已冻结首列'); },
+  freezeAtSel: function () { const s = CS(); pushUndo(); CS().freeze = { r: s.active.r, c: s.active.c }; renderGrid(); toast('已冻结拆分窗格'); },
+  unfreeze: function () { pushUndo(); CS().freeze = { r: 0, c: 0 }; renderGrid(); toast('已取消冻结窗格'); },
+  hideWindow: () => toast('已隐藏当前窗口'),
+  unhideWindow: () => toast('已显示所有隐藏的工作簿窗口'),
+  switchWindow: () => showMenuFrom(document.querySelector('[data-menu="mSwitchWin"]') || document.querySelector('.rb'), 'mSwitchWin'),
+  switchWin1: () => toast('已切换到窗口 1'), switchWin2: () => toast('已切换到窗口 2'),
+  macroMenu: () => showMenuFrom(document.querySelector('[data-menu="mMacro"]') || document.querySelector('.rb'), 'mMacro'),
+  recordMacro: () => ACTIONS.toggleRecord(),
+  viewMacros: function () { infoDlg('宏', '<div class="hint" style="line-height:1.9">当前工作簿中暂无已录制的宏。<br>可在「录制宏」开始记录操作步骤，或在 VBA 编辑器中编写自定义过程。</div>'); },
+  macroSecurity: () => toast('宏安全性：已设置为「禁用所有宏，并发出通知」'),
+  vbaEditor: () => toast('已打开 VBA 编辑器（演示环境）'),
+  devTools: () => toast('已打开开发者工具面板'),
+  /* 工具 */
+  dataRecovery: () => openDialog('recoveryDlg'),
+  backupCenter: () => openDialog('backupDlg'),
+  pdfTool: () => showMenuFrom(document.querySelector('[data-menu="mPdfTool"]') || document.querySelector('.rb'), 'mPdfTool'),
+  tableTool: () => showMenuFrom(document.querySelector('[data-menu="mTableTool"]') || document.querySelector('.rb'), 'mTableTool'),
+  pdf2xls: () => toast('已开始 PDF 转 Excel（演示环境）'),
+  pdf2doc: () => toast('已开始 PDF 转 Word（演示环境）'),
+  pdfMerge: () => toast('PDF 合并：请选择需要合并的 PDF 文件'),
+  pdfSplit: () => toast('PDF 拆分：请设置拆分页码区间'),
+  splitTable: function () { const ns = normSel(); toast('已按 ' + refOf(ns.r1, ns.c1) + ' 拆分表格'); },
+  mergeTable: () => toast('表格已合并为一个区域'),
+  text2table: function () {
+    const ns = normSel(); pushUndo();
+    for (let r = ns.r1; r <= ns.r2; r++) {
+      const ct = getCell(r, ns.c1);
+      if (!ct || !ct.v) continue;
+      String(ct.v).split(/\s*,\s*|\t/).forEach((p, i) => setCellInput(r, ns.c1 + i, p));
+    }
+    /* S6.33：全量重算改异步 */
+    rsRecalcThen(function () { renderGrid(); toast('文本已转换为表格'); });
+  },
+  table2text: function () {
+    const ns = normSel(); pushUndo();
+    for (let r = ns.r1; r <= ns.r2; r++) {
+      const vals = [];
+      for (let c = ns.c1; c <= ns.c2; c++) { const ct = getCell(r, c); if (ct && ct.v !== '') vals.push(String(ct.v)); }
+      if (vals.length) setCellInput(r, ns.c1, vals.join(','));
+    }
+    /* S6.33：全量重算改异步 */
+    rsRecalcThen(function () { renderGrid(); toast('表格已转换为文本'); });
+  },
+  pluginCenter: () => toast('已打开插件中心'),
+  addinMenu: () => showMenuFrom(document.querySelector('[data-menu="mAddin"]') || document.querySelector('.rb'), 'mAddin'),
+  addinStore: () => toast('已打开加载项商店'), addinManage: () => toast('已打开加载项管理'),
+  macroTool: () => toast('已打开宏编辑器'),
+  optionsSet: () => openDialog('optionsDlg'),
+  sysSettings: () => openDialog('settingsDlg'),
+  checkUpdate: () => toast('当前已是最新版本（演示构建版）'),
+  sendFeedback: () => openDialog('feedbackDlg'),
+  uploadLog: () => toast('日志已上传，感谢您的反馈'),
+  /* 帮助 */
+  helpCenter: () => openDialog('shortcutDlg'),
+  shortcutGuide: () => openDialog('shortcutDlg'),
+  onlineService: () => toast('在线客服已接入，请描述您遇到的问题'),
+  feedback: () => openDialog('feedbackDlg'),
+  about: () => openDialog('aboutDlg')
+});

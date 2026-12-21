@@ -492,9 +492,7 @@ function fmPasteOpen() {
 }
 
 /* ============================ 初始化与动作 ============================ */
-Object.assign(ACTIONS, {
-  openFlows: function () { openFlowsMgr(); }
-});
+/* S5：ACTIONS 注册已集中到 commands.js（本文件不再注册） */
 function initFlows() {
   I.flow = '<circle cx="5" cy="6.2" r="2.4"/><circle cx="19" cy="6.2" r="2.4"/><circle cx="12" cy="17.8" r="2.4"/><path d="M7.4 6.2h9.2M6.4 8.3l4.4 7.1M17.6 8.3l-4.4 7.1"/>';
   I.node = '<rect x="3.2" y="4.2" width="7.2" height="6" rx="1.4"/><rect x="13.6" y="13.8" width="7.2" height="6" rx="1.4"/><path d="M6.8 10.2v5.2h6.8"/><path d="M10.6 7.2h4.4v6.6"/>';

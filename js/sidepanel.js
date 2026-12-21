@@ -495,9 +495,4 @@ function initSidePanel() {
 }
 
 /* ============================ 挂到动作表 ============================ */
-Object.assign(ACTIONS, {
-  /* 视图选项卡：显示 / 隐藏任务窗格 */
-  toggleSidePane: function () { setPaneVisible(!paneVisible); },
-  /* 宏：与顶栏「开始记录」同一套记录器 */
-  toggleRecord: function () { Recorder.toggle(); }
-});
+/* S5：ACTIONS 注册已集中到 commands.js（本文件不再注册） */

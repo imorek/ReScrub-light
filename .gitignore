@@ -44,3 +44,5 @@ package-lock.json
 __pycache__/
 *.pyc
 *.pyo
+# S7：单文件版是构建产物，随时可再生成，不入库
+ReScrub-light.html

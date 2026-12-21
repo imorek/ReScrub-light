@@ -825,7 +825,7 @@ git commit -m "说明本次改了什么"
 ### 5.6 交付与打包
 
 - 工程目录内在改动后重新打包为 `ReScrub-light.zip`；压缩包**不含 `.git` 仓库**，需要连版本历史一起备份请直接拷贝整个 `ReScrub-light/` 目录。
-- 单文件版与工程版必须保持行为一致：改动工程版后，需同步更新 `ReScrub-light.html`。
+- 单文件版与工程版必须保持行为一致：改用 `node tools/build-single-file.js` 重新生成（自动按 index.html 加载序内嵌 js/CSS，替换手工拼接；产物不入库，`test/single-file-build.assert.js` 验证同日重建逐字节一致）。
 - 交付包内含 `server/`（可选后端，不启动不影响使用）与 `vendors/`（图表库，必需）。
 
 ---

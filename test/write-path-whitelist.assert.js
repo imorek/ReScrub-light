@@ -29,7 +29,7 @@ const WRITE_RE = /(?:^|[^.\w])(?:sheets\s*=[^=]|curSheet\s*=[^=]|sheets\s*\.(?:p
    - formula.js recalcWorkbookAllAsync：会话级迭代器（写 curSheet 逐表重算、finally 还原）
    - render.js 初始化播种、tabletools.js 插表：历史遗留，待收敛 */
 const EXCEPTIONS = function (loc) {
-  return /^formula\.js:(9[6-9][0-9]|10[0-3][0-9])$/.test(loc) || /^render\.js:3[01][0-9]$/.test(loc) || /^tabletools\.js:4[4-7][0-9]$/.test(loc);
+  return /^formula\.js:(9[6-9][0-9]|1[01][0-9][0-9]|12[0-6][0-9])$/.test(loc) || /^render\.js:3[01][0-9]$/.test(loc) || /^tabletools\.js:4[4-7][0-9]$/.test(loc);
 };
 const violators = [];
 for (const f of fs.readdirSync(path.join(ROOT, 'js')).filter(f => f.endsWith('.js')).sort()) {

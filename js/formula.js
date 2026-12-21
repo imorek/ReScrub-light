@@ -30,6 +30,9 @@ function tokenize(src) {
       if (rngM) { t.push({ t: 'range', v: refM[0] + rngM[0] }); i += len + rngM[0].length; continue; }
       t.push({ t: 'ref', v: refM[0] }); i += len; continue;
     }
+    /* W13：跨表引用 Sheet2!A1 / Sheet2!A1:B2（此前词法直接不认，=SUM(Sheet2!A1:A3) 报语法错） */
+    const xM = /^([A-Za-z_][A-Za-z0-9_.]*)!(\$?[A-Za-z]{1,3}\$?[0-9]+)(:\$?[A-Za-z]{1,3}\$?[0-9]+)?/.exec(s.slice(i));
+    if (xM) { t.push({ t: 'xcell', sheet: xM[1], v: xM[2] + (xM[3] || '') }); i += xM[0].length; continue; }
     if (/[A-Za-z_]/.test(ch)) {
       let j = i, v = ''; while (j < s.length && /[A-Za-z0-9_.]/.test(s[j])) { v += s[j]; j++; }
       t.push({ t: 'name', v: v.toUpperCase() }); i = j; continue;
@@ -598,9 +601,36 @@ const legacyMemo = new Map();
    30 万格就是几十万次无谓的字符串分配与哈希；下标是整数，等价但零分配。 */
 function setCellRefs(idx, refs, ref, dep) {
   const old = ref.get(idx);
-  if (old) for (let i = 0; i < old.length; i++) { const set = dep.get(old[i]); if (set) { const j = set.indexOf(idx); if (j >= 0) set.splice(j, 1); if (!set.length) dep.delete(old[i]); } }
-  for (let i = 0; i < refs.length; i++) { const rk = refs[i]; let arr = dep.get(rk); if (!arr) { arr = []; dep.set(rk, arr); } arr.push(idx); }
+  if (old) for (let i = 0; i < old.length; i++) {
+    const o = old[i];
+    if (o && o.x) {
+      /* 跨表边：从 CROSS_DEP 摘掉 */
+      const si = sheetIndexOf(o.sheet);
+      if (si >= 0) { const arr = CROSS_DEP.get(crossKey(si, refIndexOf(o.sheet, o.ref))); if (arr) { const j = arr.findIndex(function (d) { return d.sh === curSheet && d.idx === idx; }); if (j >= 0) arr.splice(j, 1); if (!arr.length) CROSS_DEP.delete(crossKey(si, refIndexOf(o.sheet, o.ref))); } }
+    } else { const set = dep.get(o); if (set) { const j = set.indexOf(idx); if (j >= 0) set.splice(j, 1); if (!set.length) dep.delete(o); } }
+  }
+  for (let i = 0; i < refs.length; i++) {
+    const rk = refs[i];
+    if (rk && rk.x) {
+      const si = sheetIndexOf(rk.sheet);
+      if (si >= 0) {
+        const key = crossKey(si, refIndexOf(rk.sheet, rk.ref));
+        let arr = CROSS_DEP.get(key);
+        if (!arr) { arr = []; CROSS_DEP.set(key, arr); }
+        if (!arr.some(function (d) { return d.sh === curSheet && d.idx === idx; })) arr.push({ sh: curSheet, idx: idx });
+      }
+    } else { let arr = dep.get(rk); if (!arr) { arr = []; dep.set(rk, arr); } arr.push(idx); }
+  }
   if (refs.length) ref.set(idx, refs); else ref.delete(idx);
+}
+/* 引用串 → 本表下标（仅单格形态；跨表边在登记时已解析成下标） */
+function refIndexOf(sheetName, refStr) {
+  const m = /^\$?([A-Za-z]{1,3})\$?(\d+)$/.exec(refStr);
+  if (!m) return -1;
+  const si = sheetIndexOf(sheetName);
+  if (si < 0) return -1;
+  const c = colIndex(m[1]), r = parseInt(m[2], 10) - 1;
+  return r * sheets[si]._store.maxc + c;
 }
 /* 某格不再是公式：从图中摘掉它的全部入边 */
 function removeCellRefs(idx, ref, dep) {
@@ -608,6 +638,17 @@ function removeCellRefs(idx, ref, dep) {
   if (!old) return;
   for (let i = 0; i < old.length; i++) { const set = dep.get(old[i]); if (set) { const j = set.indexOf(idx); if (j >= 0) set.splice(j, 1); if (!set.length) dep.delete(old[i]); } }
   ref.delete(idx);
+}
+/* 把一个依赖格加入闭包集合（编码去重；跨表用 sh*1e7+idx） */
+function addDependent(set, seen, queue, sh, idx) {
+  if (sh === curSheet) {
+    if (seen.has(idx)) return;
+    seen.add(idx); set.add(idx); queue.push({ sh: sh, idx: idx });
+    return;
+  }
+  const enc = (sh + 1) * 10000000 + idx;
+  if (seen.has(enc)) return;
+  seen.add(enc); set.add(enc); queue.push({ sh: sh, idx: idx });
 }
 /* 从起始下标沿 _dep 求「依赖它的公式格」闭包（BFS，含传递依赖） */
 function closureOf(startIdxs, dep) {
@@ -619,6 +660,65 @@ function closureOf(startIdxs, dep) {
 /* 求值单个公式格并重建其入边。被引用到、且属于本窗口待算范围的公式格会由 cellValue
    就地递归（深度优先天然保证依赖先算），因此不需要显式拓扑排序；环上的格由 cellValue
    统一返回 0（沿用「不死循环」语义）。同一窗口内每格只求值一次。 */
+/* W13：跨表依赖图：被引用表的 idx → 依赖它的公式格 [{sh, idx}]。
+   与单表 _dep 并存：增量重算时先走本表 _dep，再查 CROSS_DEP 拼跨表闭包。 */
+const CROSS_DEP = new Map();
+function crossKey(sheetIdx, idx) { return (sheetIdx + 1) * 10000000 + idx; }
+function sheetIndexOf(name) {
+  for (let i = 0; i < sheets.length; i++) if (sheets[i].name === name) return i;
+  return -1;
+}
+/* 跨表取值：工作表名 + 引用串。公式递归求值时临时摘掉 curRefs，
+   避免把别的表的下标混进本表的依赖收集。 */
+function xcellValue(sheetName, ref, stack) {
+  const si = sheetIndexOf(sheetName);
+  if (si < 0) throwErr('#REF!');
+  const sh = sheets[si], st = sh._store;
+  const m = /^\$?([A-Za-z]{1,3})\$?(\d+)(:\$?([A-Za-z]{1,3})\$?(\d+))?$/.exec(ref);
+  if (!m) throwErr('#REF!');
+  const c1 = colIndex(m[1]), r1 = parseInt(m[2], 10) - 1;
+  const hasRange = !!m[3];
+  const c2 = hasRange ? colIndex(m[4]) : c1, r2 = hasRange ? parseInt(m[5], 10) - 1 : r1;
+  if (r1 < 0 || c1 < 0 || r2 < 0 || c2 < 0 || r1 >= MAXR || c1 >= MAXC || r2 >= MAXR || c2 >= MAXC) throwErr('#REF!');
+  if (hasRange) {
+    const rLo = Math.min(r1, r2), rHi = Math.max(r1, r2), cLo = Math.min(c1, c2), cHi = Math.max(c1, c2);
+    const vals = [];
+    for (let r = rLo; r <= rHi; r++) for (let c = cLo; c <= cHi; c++) {
+      const lv = st.live.get(r * st.maxc + c);
+      const f = st.readF(r, c) || (lv ? lv.f : '');
+      if (f) {
+        const outer = curRefs; curRefs = null;
+        try { vals.push(evalFormula(String(f), null, { r: r, c: c }, tokenize(String(f)))); }
+        catch (e) { vals.push(''); }
+        curRefs = outer;
+      } else {
+        if (lv && lv.v !== undefined) { vals.push(lv.v); continue; }
+        const bIdx = (r / STORE_BLK) | 0, i = r - bIdx * STORE_BLK;
+        const blk = st.readBlock(c, bIdx);
+        const tag = blk ? blk.tag[i] : 0;
+        vals.push(tag === 1 ? (blk ? blk.num[i] : '') :
+          tag === 2 ? (blk ? st.strTab[blk.vstr[i]] : '') : '');
+      }
+    }
+    return { range: true, values: vals, rows: Math.abs(r2 - r1) + 1, cols: Math.abs(c2 - c1) + 1 };
+  }
+  const idx1 = r1 * st.maxc + c1;
+  const live1 = st.live.get(idx1);
+  const f = st.readF(r1, c1) || (live1 ? live1.f : '');
+  if (f) {
+    const outer = curRefs; curRefs = null;
+    try { return evalFormula(String(f), null, { r: r1, c: c1 }, tokenize(String(f))); }
+    catch (e) { if (e && e.syntaxErr) throw e; return ''; }
+    finally { curRefs = outer; }
+  }
+  if (live1 && live1.v !== undefined) return live1.v;
+  const blk = st.readBlock(c1, (r1 / STORE_BLK) | 0);
+  const bIdx = (r1 / STORE_BLK) | 0, i = r1 - bIdx * STORE_BLK;
+  const tag = blk ? blk.tag[i] : 0;
+  if (tag === 1) return blk ? blk.num[i] : '';
+  if (tag === 2) return blk ? st.strTab[blk.vstr[i]] : '';
+  return '';
+}
 function evalWindow(idx, st) {
   const r = (idx / st.maxc) | 0, c = idx - r * st.maxc;
   const fml = st.readF(r, c);
@@ -654,14 +754,33 @@ function recalcFrom(startKeys) {
   const starts = startKeys.slice();
   if (s._volatile) s._volatile.forEach(k => starts.push(k));
   const clo = closureOf(starts, s._dep);
+  /* W13：跨表闭包。本表用裸下标，别的表用编码 key（sh*1e7+idx，本表下标 < 1e7 不撞）。 */
   const set = new Set(clo);
+  const queue = [];
+  for (let i = 0; i < starts.length; i++) queue.push({ sh: curSheet, idx: starts[i] });
+  const seen = new Set(starts);
+  while (queue.length) {
+    const cur = queue.shift();
+    const deps = cur.sh === curSheet ? closureOf([cur.idx], s._dep) : null;
+    if (deps) for (let i = 0; i < deps.length; i++) { if (!seen.has(deps[i])) { seen.add(deps[i]); set.add(deps[i]); queue.push({ sh: curSheet, idx: deps[i] }); } }
+    const arr = CROSS_DEP.get(crossKey(cur.sh, cur.idx));
+    if (arr) for (let i = 0; i < arr.length; i++) { if (!seen.has(arr[i].idx)) { seen.add(arr[i].idx); set.add(crossKey(arr[i].sh, arr[i].idx)); queue.push({ sh: arr[i].sh, idx: arr[i].idx }); } }
+  }
   for (let i = 0; i < starts.length; i++) set.add(starts[i]);
   if (!set.size) return;
   recalcWin++;
   pendingSet = set;                 /* 本窗口只重算这个闭包；窗口外引用直接读缓存 */
   buildingSheet = s;
   const st = s._store;
-  set.forEach(function (k) { evalWindow(k, st); });
+  set.forEach(function (k) {
+    if (typeof k === "number" && k >= 10000000) {
+      const sh = sheets[Math.floor(k / 10000000) - 1];
+      const prevBS = buildingSheet; buildingSheet = sh;
+      evalWindow(k % 10000000, sh._store);
+      buildingSheet = prevBS;
+    } else evalWindow(k, st);
+  });
+  set.forEach(function (k) { if (typeof k === "number" && k >= 10000000) set.delete(k); });
   buildingSheet = null;
   pendingSet = null;
   if (s._hasCycle) recalcAllLegacy();
@@ -723,13 +842,21 @@ function evalFormula(text, stack, at, preToks) {
     if (!tk) syntaxError('表达式不完整');
     if (tk.t === 'num') { p++; return tk.v; }
     if (tk.t === 'str') { p++; return { str: tk.v }; }
-    if (tk.t === 'ref' || tk.t === 'range') {
+    if (tk.t === 'ref' || tk.t === 'range' || tk.t === 'xcell') {
       p++;
       /* 先确认引用后的语法边界，再取值：避免 A600 2 之类残缺公式先抛 #REF!，
          随后被 IFERROR 当成普通求值错误吞掉。运算符、逗号和右括号是合法后继。 */
       const next = toks[p];
       if (next && (next.t !== 'op' || next.v === '(')) syntaxError('引用后存在多余内容');
       if (dry) return 0;
+      if (tk.t === 'xcell') {
+        if (dry) return 0;
+        const xres = xcellValue(tk.sheet, tk.v, stack);
+        /* 依赖登记：跨表引用记进全局 CROSS_DEP（键=被引用表的下标），
+           本表 _ref 里记一个标记，撤销/重算据此找到跨表边 */
+        if (curRefs !== null) curRefs.push({ x: 1, sheet: tk.sheet, ref: tk.v });
+        return xres;
+      }
       return tk.t === 'ref' ? refValue(tk.v, { stack: stack }) : rangeValues(tk.v, { stack: stack });
     }
     if (tk.t === 'name') {

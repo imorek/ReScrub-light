@@ -30,16 +30,21 @@ const run = h.run;
 run("sheets=[mkSheet('S')];curSheet=0;setGridRows(50);");
 run('ensureCell(0,0).v=1;ensureCell(1,0).v=2;ensureCell(2,0).v=3;');
 run('ensureCell(0,1).f="=SUM(A1:A3)";');
+run('recalcAll();');
 ok(run('getCell(0,1).v') === 6, 'SUM(A1:A3) 初值 = 6', run('getCell(0,1).v'));
 
-/* 改中间格 A2 → 局部重算即更新（证明 A2→B1 有逐格边） */
+/* 依赖图按格登记：A2 的下标上有指向 B1 的边 */
+const a2edge = run('JSON.stringify(sheets[0]._dep.get(1*CS()._store.maxc+0))');
+ok(a2edge === '[1]', 'A2（区域中间格）→ B1 有逐格边', a2edge);
+
+/* 改中间格 A2 → 局部重算即更新 */
 run('ensureCell(1,0).v=20;');
-run('recalcFrom([1*26+0]);');
-ok(run('getCell(0,1).v') === 22, '改区域中间格 A2 后 SUM 更新为 22（按格依赖）', run('getCell(0,1).v'));
+run('recalcFrom([1*CS()._store.maxc+0]);');
+ok(run('getCell(0,1).v') === 24, '改区域中间格 A2 后 SUM 更新为 24（按格依赖）', run('getCell(0,1).v'));
 
 /* 改端点 A1 同样触发 */
 run('ensureCell(0,0).v=10;');
-run('recalcFrom([0*26+0]);');
+run('recalcFrom([0*CS()._store.maxc+0]);');
 ok(run('getCell(0,1).v') === 33, '改端点 A1 后 SUM 更新为 33', run('getCell(0,1).v'));
 
 console.log('\nrange-dep: ' + pass + ' 通过, ' + fail + ' 失败');

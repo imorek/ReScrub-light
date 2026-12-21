@@ -154,7 +154,7 @@ function flowApplyOp(op) {
   return false;
 }
 /* 回放整条流程：先恢复 init 起点，再按顺序执行各步 */
-function flowReplay(flow) {
+async function flowReplay(flow) {
   if (!flow || !Array.isArray(flow.steps)) { toast('流程数据无效，无法回放'); return false; }
   if (Recorder.on) Recorder.stop();
   pushUndo();
@@ -168,7 +168,10 @@ function flowReplay(flow) {
       if (ok) done++; else skip++;
     }
   } finally { Recorder.replaying = false; }
-  recalcAll(); layout(); renderGrid(); renderSheetTabs(); updateUndoBtns(); syncFxBar(true);
+  /* W11：收尾重算走异步分片版 */
+  if (typeof recalcAllAsync === 'function') await recalcAllAsync({});
+  else recalcAll();
+  layout(); renderGrid(); renderSheetTabs(); updateUndoBtns(); syncFxBar(true);
   toast('已回放流程「' + flow.name + '」：执行 ' + done + ' 步' + (skip ? ('，跳过 ' + skip + ' 步') : ''));
   return done > 0;
 }

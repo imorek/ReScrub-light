@@ -777,7 +777,7 @@ bash test/ci.sh
 十步依次为：语法检查（`node --check` 全部 js）→ 加载冒烟（`test/smoke.js`，真机或 vm 加载、
 `boot()` 八阶段全成功、动作表达标）→ 公式断言（`test/formula.assert.js`，178 条）→
 安全断言（`test/security.assert.js`）→ 加载期防护断言（`test/guard.assert.js`，缺文件时必须
-出现可见错误卡片）→ 撤销、增量与规模断言（72 个断言文件，详见 `test/ci.sh` 第 6 步）→ 后端语法
+出现可见错误卡片）→ 撤销、增量与规模断言（73 个断言文件，详见 `test/ci.sh` 第 6 步）→ 后端语法
 （`py_compile`）→ 后端接口断言（`test/server.assert.py`，版本 / 跨站拦截 / 413）→ 30 万行规模
 基准 → 真实浏览器验证（`test/browser-verify-chrome.mjs`，Chrome 可用时：应用冒烟、IndexedDB
 事务原子性与恢复、真实 Worker 通道；无 Chrome 的环境跳过不判失败）。任一步失败即整体失败；

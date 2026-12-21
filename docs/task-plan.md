@@ -18,6 +18,8 @@
 > **2026-12-21 增补三**（S6.56 续）：对话框 foot 按钮层从未被批量执行过——
 > 新增 `test/dialog-foot.assert.js` 37 条（33 支对话框 body + 全部 foot 按钮
 > 真实执行零崩溃），并修正 project.md「63 个内置函数」笔误（实测 62）。
+> 续查图表创建链路：单列选区下饼图/雷达图读 series[0].data 直接崩溃（极常见操作），
+> 已修复为明确拒绝提示；`test/chart-create.assert.js` 9 条（现 73 个断言文件全部接入）。
 >
 > **当前分支（`~/Item/ReScrub-light`）是唯一权威源**：代码评审、验证、测试都在这里进行。
 > 另一份副本 `~/Downloads/ReScrub-light-bd-202612112150` 的领先资产已全部合并进来（见 §六），它不再作为开发线。
@@ -42,7 +44,7 @@
 > 最新提交 `35543be`（文档审计）；S6.52–S6.55 均已完成并提交（归档见 §五）。
 > 本节数字全部引自各专项文档的实测记录（注明出处），本次整理不产生新测量。
 
-**门禁**：`bash test/ci.sh` 10 步（第 6 步串联全部断言脚本，`test/` 现有 **72** 个 `*.assert.js`（含 agg-b4 / block-idb-tx / block-row-move / fill-async——此前三个未接入 CI，S6.55 一并补上；action-honesty 为 S6.56 新增），含
+**门禁**：`bash test/ci.sh` 10 步（第 6 步串联全部断言脚本，`test/` 现有 **73** 个 `*.assert.js`（含 agg-b4 / block-idb-tx / block-row-move / fill-async——此前三个未接入 CI，S6.55 一并补上；action-honesty 为 S6.56 新增），含
 S6.45 的 undo-baseline 29 条、S6.46 的 write-mutex 13 条、S6.47 的 agg-async 10 条与 S6.48 的 block-shared-str 37 条）；公式门禁 **178/178**；
 2026-12-20 S6.45/S6.46 落地后复跑 `--quick` 全绿。
 30 万行基准以 `test/bench-baseline.json`（2026-12-17，本机 i7-10750H / Node 20）为锚，劣化即失败。
@@ -729,10 +731,13 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
      （headAdd/footAdd/pageNum → headFootDlg，pivotFields/pivotRecommend → pivotDlg）；
   4. objectIns/screenshot 等「演示环境」占位本已诚实，不改。
 - `test/action-honesty.assert.js` 23 条（合并五动作真实生效、日期序列真实生成、
-  降级动作零谎报、对话框接线）；CI 接入（72 个断言文件全部接入）；`docs/project.md`
+  降级动作零谎报、对话框接线）；CI 接入（73 个断言文件全部接入）；`docs/project.md`
   功能清单与代码一致（内置函数数笔误 63→62 实测修正）。
 - 对话框 foot 层补充：`test/dialog-foot.assert.js` 37 条——33 支对话框 body 返回
   字符串、全部 foot 按钮在受控 DOM 桩下真实执行零崩溃（首次覆盖确定按钮处理函数）。
+- **图表创建崩溃**（续查发现）：单列选区下饼图/雷达图读 series[0].data 抛
+  TypeError（用户选一列点饼图是极常见操作）；bar/line 静默出空图。修复：无数值
+  系列时统一明确拒绝提示；`test/chart-create.assert.js` 9 条。
 
 ### S6.55 C3 填充异步化（2026-12-21 完成）
 
@@ -745,7 +750,7 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 同步/异步共用 `fillTaskGen` / `fillWriteDst`，写入语义只有一份实现。
 - `test/fill-async.assert.js` 15 条；`docs/fill-async.md`。
 - **CI 补漏**：核查发现 `agg-b4` / `block-idb-tx` / `block-row-move` 三个断言文件
-  从未接入 CI 第 6 步——一并补上，现 71 个断言文件全部接入（S6.56 新增 action-honesty 后为 71）。
+  从未接入 CI 第 6 步——一并补上，现 73 个断言文件全部接入。
 
 ### 双树互证：对照树「工程版-1bf49f9」（已完成）
 
@@ -781,7 +786,7 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 
 ### CI 一键门禁
 
-`bash test/ci.sh [--quick]`：10 步——① `node --check` 全部前端 js → ② `smoke.js` 加载冒烟 → ③ `formula.assert.js` → ④ `security.assert.js` → ⑤ `guard.assert.js` → ⑥ 全部语义断言脚本（history/calc/incremental/scale/stylepool/snapshot/recalc 及后续各 S6 专项，`test/` 现有 **72** 个 `*.assert.js`）→ ⑦ `py_compile` → ⑧ `server.assert.py` → ⑨ 30 万行基准（`--quick` 跳过）→ ⑩ **真实浏览器验证**（`test/browser-verify-chrome.mjs`，Chrome 可用时；无 Chrome 环境跳过不判失败，与 jsdom 缺失同口径）。任一环节失败整体退出 1。
+`bash test/ci.sh [--quick]`：10 步——① `node --check` 全部前端 js → ② `smoke.js` 加载冒烟 → ③ `formula.assert.js` → ④ `security.assert.js` → ⑤ `guard.assert.js` → ⑥ 全部语义断言脚本（history/calc/incremental/scale/stylepool/snapshot/recalc 及后续各 S6 专项，`test/` 现有 **73** 个 `*.assert.js`）→ ⑦ `py_compile` → ⑧ `server.assert.py` → ⑨ 30 万行基准（`--quick` 跳过）→ ⑩ **真实浏览器验证**（`test/browser-verify-chrome.mjs`，Chrome 可用时；无 Chrome 环境跳过不判失败，与 jsdom 缺失同口径）。任一环节失败整体退出 1。
 
 ## 七、合并记录（2026-12-11）
 

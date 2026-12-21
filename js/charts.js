@@ -371,6 +371,9 @@ function addChartWindow(type, showTitle) {
     }
     series.push({ name: colName(c0 + j) + ' 列', type: type === 'pie' ? 'pie' : (type === 'line' ? 'line' : (type === 'area' ? 'line' : 'bar')), data: data, smooth: true, areaStyle: type === 'area' ? {} : undefined });
   }
+  /* S6.56：单列选区（无数值系列）时饼图/雷达图会读 series[0].data 崩溃——
+     此前 bar/line 静默出空图、pie/radar 直接抛错。统一明确拒绝。 */
+  if (!series.length) { toast('图表需要至少两列数据：首列为分类，其余列为数值系列'); return; }
   const win = el('div', 'float-win');
   win.style.cssText = 'left:' + (140 + Math.random() * 60) + 'px;top:' + (110 + Math.random() * 50) + 'px;width:520px;height:340px;';
   const s = CS();

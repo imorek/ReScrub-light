@@ -37,6 +37,31 @@ return (async function () {
     /* 4) 异步重算 */
     out.asyncRecalc = await measure(function () { return recalcAllAsync({}); });
 
+    /* 5) 大选区统计后台化收益实测（审计项 #20）：同步直算 vs CalcWorker 后台。
+       两组都只量「统计本体」（colValues 提取是共同成本，UI 两边都要付）。 */
+    out.stats = { cells: 0, syncMs: -1, syncMaxStallMs: -1, workerMs: -1, workerMaxStallMs: -1, workerAvailable: false };
+    try {
+      var statsSel = { r1: 0, c1: 0, r2: R - 1, c2: 0 };
+      var nums = colValues(statsSel);
+      out.stats.cells = nums.length;
+      var s1 = await measure(function () {
+        var cnt = 0, sum = 0, mn = Infinity, mx = -Infinity;
+        for (var i = 0; i < nums.length; i++) {
+          var v = parseFloat(nums[i]); if (isNaN(v)) continue;
+          cnt++; sum += v; if (v < mn) mn = v; if (v > mx) mx = v;
+        }
+        return { count: cnt, sum: sum, min: mn === Infinity ? 0 : mn, max: mx === -Infinity ? 0 : mx };
+      });
+      out.stats.syncMs = s1.ms; out.stats.syncMaxStallMs = s1.maxStallMs;
+      var CW = null; try { CW = window.eval('CalcWorker'); } catch (e) {}
+      if (CW && CW.enabled) {
+        out.stats.workerAvailable = CW.available();
+        if (out.stats.workerAvailable) {
+          var s2 = await measure(function () { return CW.run('aggregate', { nums: nums }); });
+          out.stats.workerMs = s2.ms; out.stats.workerMaxStallMs = s2.maxStallMs;
+        }
+      }
+    } catch (e) { out.stats.error = e.message; }
     out.cells = R * C;
     out.logCounts = window.RSLog ? window.RSLog.counts() : 'n/a';
   } catch (e) { out.error = e.message; }

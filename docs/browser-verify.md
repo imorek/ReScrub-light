@@ -103,6 +103,9 @@ WebDriver:NewSession → WebDriver:Navigate → WebDriver:ExecuteScript
 ## 补充：真实浏览器的性能实测（S6.39/S6.40）
 
 - 新增 `test/browser/app-perf.js`：在真实浏览器里用 1 ms 心跳测「最长主线程独占」。
+  - 同文件实测大选区统计后台化收益（审计项 #20，2 万格单列）：同步直算 2 ms /
+    Worker 总量 10 ms（含序列化往返），两者主线程独占均为 0——此规模下 Worker 不省总时间、
+    只把计算移出主线程；收益要到更大规模（同步循环线性增长、Worker 主线程时间恒 ~0）才显现。
 - 实测揪出两处 Node 基准看不见的 live 膨胀（详见 `docs/browser-perf-live-bloat.md`）。
 - 修复后：异步排序最长独占 **38 ms**；同步排序 **223 ms 全程无心跳**（完全阻塞）；排序后异步快照 **11 ms / 独占 0 ms**。
 - IndexedDB 在本机 Firefox 的七种环境组合下均报同一个内部错误（`PBackgroundIDBFactory: message was deserialized, but contained an illegal value`）→ 判定为环境/浏览器问题，非本项目代码问题 ⚠️。

@@ -211,6 +211,9 @@ function runAction(id, ctx) {
   if (id.indexOf('cs') === 0 && /^cs[A-Z]/.test(id)) { applyCellStyle(id); return; }
   const f = ACTIONS[id];
   if (f) { f(ctx || {}); return; }
+  /* S3：能力表单一事实源——占位/不支持给诚实文案，未登记的才报「不可用」 */
+  const cap = typeof CAPABILITIES !== 'undefined' ? CAPABILITIES[id] : null;
+  if (cap) { toast(cap.note); return; }
   toast('「' + labelOfAction(id) + '」：该命令在当前演示工作簿中不可用');
 }
 function labelOfAction(id) {

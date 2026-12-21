@@ -175,7 +175,7 @@ function flowReplay(flow) {
 /* 回放并把每一步重建进记录器（每步重新采集 pre，导入后仍可逐条截断回退） */
 /* 回放期间是否已确认「回退快照装不下」——用于跳过注定被丢弃的快照 */
 let flowPreTooBig = false;
-function flowLoadToRecorder(flow) {
+async function flowLoadToRecorder(flow) {
   flowPreTooBig = false;
   if (!flow || !Array.isArray(flow.steps)) { toast('流程数据无效，无法载入'); return false; }
   if (Recorder.on) Recorder.stop();
@@ -202,7 +202,10 @@ function flowLoadToRecorder(flow) {
     }
   } finally { Recorder.replaying = false; }
   Recorder.items = items; Recorder.seq = items.length; Recorder.uid = items.length;
-  recalcAll(); layout(); renderGrid(); renderSheetTabs(); updateUndoBtns(); syncFxBar(true);
+  /* W11：收尾重算走异步分片版 */
+  if (typeof recalcAllAsync === 'function') await recalcAllAsync({});
+  else recalcAll();
+  layout(); renderGrid(); renderSheetTabs(); updateUndoBtns(); syncFxBar(true);
   renderRecordList(); updateRecordUI();
   setPaneVisible(true); switchPane('record');
   toast('已载入流程「' + flow.name + '」共 ' + items.length + ' 步，可在「记录」面板逐条查看');

@@ -374,13 +374,8 @@ const DIALOGS = {
         let hit = 0;
         for (let r = ns.r1; r <= ns.r2; r++) {
           const ct = getCell(r, col), v = ct ? String(ct.v) : '';
-          let m = false;
-          if (op === '为空') m = (v === '');
-          else if (op === '包含') m = v.indexOf(val) >= 0 && v !== '';
-          else if (op === '等于') m = (v === val);
-          else if (op === '不等于') m = (v !== val);
-          else if (!isNaN(Number(val))) { const a = Number(v), b = Number(val); if (v !== '' && !isNaN(a)) m = op === '大于' ? a > b : a < b; }
-          if (m) hit++;
+          /* W8：与高级筛选共用 filterMatch 谓词（中文运算符形态） */
+          if (filterMatch(v, op, val, val !== '' && !isNaN(Number(val)), Number(val))) hit++;
         }
         CS().filters = { col: col, op: op, val: val };
         renderGrid();

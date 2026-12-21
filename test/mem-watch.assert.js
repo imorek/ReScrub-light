@@ -43,12 +43,14 @@ const MB = n => n * 1024 * 1024;
     'for(var r=0;r<500;r++)for(var c=0;c<4;c++){var o=ensureCell(r,c);o.v="值"+r+"_"+c;}' +
     'CS()._store.compact();return 0;})()');
 
-  /* ---- 1. 默认关闭：即使超水位也不自动换出 ---- */
+  /* ---- 1. 开关语义：显式关闭时即使超水位也不自动换出；产品默认已翻开（S6.54/C2） ---- */
   {
+    ok(run('BLOCK_OVERFLOW_AUTO === true'), '产品默认翻开（C2/S6.54）');
     const before = run('CS()._store.coldCount()');
-    run('blockOverflowSetMeasurer(function(){return ' + MB(500) + ';})');
+    run('blockOverflowSetMeasurer(function(){return ' + MB(500) + ';}); blockOverflowAuto = false;');
     await run('blockOverflowMaybeRun(false)');
-    ok(run('CS()._store.coldCount()') === before, '默认关闭时超水位也不自动换出', { before, after: run('CS()._store.coldCount()') });
+    ok(run('CS()._store.coldCount()') === before, '显式关闭时超水位也不自动换出', { before, after: run('CS()._store.coldCount()') });
+    run('blockOverflowAuto = true;');
   }
 
   /* ---- 2. 开启后：超水位触发换出，未超不触发 ---- */

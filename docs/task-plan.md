@@ -19,7 +19,7 @@
 > 新增 `test/dialog-foot.assert.js` 37 条（33 支对话框 body + 全部 foot 按钮
 > 真实执行零崩溃），并修正 project.md「63 个内置函数」笔误（实测 62）。
 > 续查图表创建链路：单列选区下饼图/雷达图读 series[0].data 直接崩溃（极常见操作），
-> 已修复为明确拒绝提示；`test/chart-create.assert.js` 9 条（现 76 个断言文件全部接入）。
+> 已修复为明确拒绝提示；`test/chart-create.assert.js` 9 条（现 77 个断言文件全部接入）。
 >
 > **当前分支（`~/Item/ReScrub-light`）是唯一权威源**：代码评审、验证、测试都在这里进行。
 > 另一份副本 `~/Downloads/ReScrub-light-bd-202612112150` 的领先资产已全部合并进来（见 §六），它不再作为开发线。
@@ -44,7 +44,7 @@
 > 最新提交 `35543be`（文档审计）；S6.52–S6.55 均已完成并提交（归档见 §五）。
 > 本节数字全部引自各专项文档的实测记录（注明出处），本次整理不产生新测量。
 
-**门禁**：`bash test/ci.sh` 10 步（第 6 步串联全部断言脚本，`test/` 现有 **76** 个 `*.assert.js`（含 agg-b4 / block-idb-tx / block-row-move / fill-async——此前三个未接入 CI，S6.55 一并补上；action-honesty 为 S6.56 新增），含
+**门禁**：`bash test/ci.sh` 10 步（第 6 步串联全部断言脚本，`test/` 现有 **77** 个 `*.assert.js`（含 agg-b4 / block-idb-tx / block-row-move / fill-async——此前三个未接入 CI，S6.55 一并补上；action-honesty 为 S6.56 新增），含
 S6.45 的 undo-baseline 29 条、S6.46 的 write-mutex 13 条、S6.47 的 agg-async 10 条与 S6.48 的 block-shared-str 37 条）；公式门禁 **178/178**；
 2026-12-20 S6.45/S6.46 落地后复跑 `--quick` 全绿。
 30 万行基准以 `test/bench-baseline.json`（2026-12-17，本机 i7-10750H / Node 20）为锚，劣化即失败。
@@ -128,7 +128,7 @@ headless Firefox 的 IDB 内部错误为环境问题，非本项目代码）。
 | S3 | **CAPABILITIES 能力表**（F5） | 常量表（能力名 → 实现/占位/不支持）；菜单项从表生成；runAction 查表报错；project.md 功能清单从表生成 | 46 处「演示环境」占位全部入表；文档与代码不再可能漂移（「63 vs 62 个函数」笔误类归零） | 无 |
 | S4 | **依赖显式化 + 加载顺序校验**（F1）✅ 2026-12-21 完成 | commands.js 顶部声明依赖（charts.js/actions.js）；index.html 顺序校验断言；惰性箭头回退为直接引用；两个 harness 补 actions.js 加载序 |  8 条：引用文件全存在、charts<commands、actions<commands、capabilities<actions、依赖声明在位、惰性补丁已还原；lock-range/bulk-fill-parity/async-ui-wiring 迁移后全绿 | S1 |
 | S5 | **ACTIONS 注册集中化**（F6）✅ 2026-12-21 完成 | 8 个文件的 `Object.assign(ACTIONS, {...})` 注册块按加载序集中到 commands.js 末尾（覆盖语义保持；fill.js 的 fill* 注册有意保留原位——它覆盖 commands.js 的 S6.41 优化实现，移动会改变 vm 子集语义） | 全量 CI 10 步全绿（动作数 364、Chrome 实机保存正常）；async-ui-wiring 源码断言改指 commands.js；bootstrap.js 源码级 rsRecalcThen 检查随迁移更新 | S4 |
-| S6 | **会话句柄传参**（F2） | CS() 返回值当会话句柄按模块渐进传参；写路径白名单断言（grep 直写 sheets[ 的位置白名单化） | 并发推理不依赖全局；测试可并行跑用例（按迁移模块计） | S1 |
+| S6 | **会话句柄传参**（F2）✅ 2026-12-21 完成（执法半边） | 写路径白名单断言：会话状态写（sheets/curSheet）只允许出现在会话管理代码（model/commands/bootstrap/backend/structure/history）+ 显式例外清单（formula 重算迭代器/dialogs 会话重置与透视建表/render 初始化/tabletools 插表）；只读命令不改会话状态的运行时断言 | `test/write-path-whitelist.assert.js` 6 条：特性代码零直接写会话状态、白名单文件写行收敛、只读命令会话不变、addSheet 预期改会话、CS() 收口零 sheets[curSheet] 直接下标 | S1 |
 | S7 | **单文件版生成脚本化**（F7） | 从工程版自动拼接生成单文件版 + 逐字节断言（singlefile-sync 门禁已有） | 手工拼接环节归零；双源分叉风险消除 | 无 |
 
 **建议执行序**：S1 → S2 → S3（结构治理 I，约 2 天）→ S4 → S5 → S6（按模块）→ S7。
@@ -750,7 +750,7 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
      （headAdd/footAdd/pageNum → headFootDlg，pivotFields/pivotRecommend → pivotDlg）；
   4. objectIns/screenshot 等「演示环境」占位本已诚实，不改。
 - `test/action-honesty.assert.js` 23 条（合并五动作真实生效、日期序列真实生成、
-  降级动作零谎报、对话框接线）；CI 接入（76 个断言文件全部接入）；`docs/project.md`
+  降级动作零谎报、对话框接线）；CI 接入（77 个断言文件全部接入）；`docs/project.md`
   功能清单与代码一致（内置函数数笔误 63→62 实测修正）。
 - 对话框 foot 层补充：`test/dialog-foot.assert.js` 37 条——33 支对话框 body 返回
   字符串、全部 foot 按钮在受控 DOM 桩下真实执行零崩溃（首次覆盖确定按钮处理函数）。
@@ -769,7 +769,7 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 同步/异步共用 `fillTaskGen` / `fillWriteDst`，写入语义只有一份实现。
 - `test/fill-async.assert.js` 15 条；`docs/fill-async.md`。
 - **CI 补漏**：核查发现 `agg-b4` / `block-idb-tx` / `block-row-move` 三个断言文件
-  从未接入 CI 第 6 步——一并补上，现 76 个断言文件全部接入。
+  从未接入 CI 第 6 步——一并补上，现 77 个断言文件全部接入。
 
 ### 双树互证：对照树「工程版-1bf49f9」（已完成）
 
@@ -805,7 +805,7 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 
 ### CI 一键门禁
 
-`bash test/ci.sh [--quick]`：10 步——① `node --check` 全部前端 js → ② `smoke.js` 加载冒烟 → ③ `formula.assert.js` → ④ `security.assert.js` → ⑤ `guard.assert.js` → ⑥ 全部语义断言脚本（history/calc/incremental/scale/stylepool/snapshot/recalc 及后续各 S6 专项，`test/` 现有 **76** 个 `*.assert.js`）→ ⑦ `py_compile` → ⑧ `server.assert.py` → ⑨ 30 万行基准（`--quick` 跳过）→ ⑩ **真实浏览器验证**（`test/browser-verify-chrome.mjs`，Chrome 可用时；无 Chrome 环境跳过不判失败，与 jsdom 缺失同口径）。任一环节失败整体退出 1。
+`bash test/ci.sh [--quick]`：10 步——① `node --check` 全部前端 js → ② `smoke.js` 加载冒烟 → ③ `formula.assert.js` → ④ `security.assert.js` → ⑤ `guard.assert.js` → ⑥ 全部语义断言脚本（history/calc/incremental/scale/stylepool/snapshot/recalc 及后续各 S6 专项，`test/` 现有 **77** 个 `*.assert.js`）→ ⑦ `py_compile` → ⑧ `server.assert.py` → ⑨ 30 万行基准（`--quick` 跳过）→ ⑩ **真实浏览器验证**（`test/browser-verify-chrome.mjs`，Chrome 可用时；无 Chrome 环境跳过不判失败，与 jsdom 缺失同口径）。任一环节失败整体退出 1。
 
 ## 七、合并记录（2026-12-11）
 

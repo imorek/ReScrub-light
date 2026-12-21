@@ -633,8 +633,9 @@ const DIALOGS = {
         const ns = normSel(); pushUndo();
         /* S6.41：批量写样式与批注，直写列块、不物化 live（原实现逐格 ensureCell） */
         const st = CS()._store;
+        const cur = { v: '', f: '', s: null, cmt: '', err: null, link: '' };
         for (let r = ns.r1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) {
-          const cur = st.readFields(r, c);
+          st.readFields(r, c, cur);
           const merged = internStyle(Object.assign({}, cur.s || {}, { col: '#0563c1', u: 1 }));
           st.patchCell(r, c, { s: merged, cmt: (tip ? tip + '｜' : '') + url });
           markDirtyKey(CS().name, r + '_' + c);   /* S6.41：显式登记脏键 */

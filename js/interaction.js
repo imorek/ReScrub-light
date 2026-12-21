@@ -154,12 +154,13 @@ function doFill(p, opt) {
   const s = CS(), ns = normSel();
   pushUndo();
   const st = CS()._store;
+  const cur = { v: '', f: '', s: null, cmt: '', err: null, link: '' };
   if (p.r > ns.r2) {
     const span = ns.r2 - ns.r1 + 1;
     for (let r = ns.r2 + 1; r <= p.r; r++) {
       for (let c = ns.c1; c <= ns.c2; c++) {
         /* S6.41：readFields / patchCell 都不物化 live（原实现 getCell+ensureCell 会物化整个填充范围） */
-        const src = st.readFields(ns.r1 + ((r - ns.r1) % span), c);
+        st.readFields(ns.r1 + ((r - ns.r1) % span), c, cur); const src = cur;
         if (src.v !== '' || src.f !== '' || src.s !== null || src.cmt !== '') {
           st.patchCell(r, c, { v: src.v, f: src.f ? src.f.replace(/([A-Z]+)([0-9]+)/g, mk => shiftRef(mk, r - ns.r1 - ((r - ns.r1) % span))) : '', s: internStyle(src.s) });
           markDirtyKey(CS().name, r + '_' + c);   /* S6.41：显式登记脏键 */
@@ -169,14 +170,12 @@ function doFill(p, opt) {
   } else if (p.r < ns.r1) {
     for (let r = p.r; r < ns.r1; r++) for (let c = ns.c1; c <= ns.c2; c++) {
       /* S6.41：不物化 live */
-      const src = st.readFields(ns.r1, c);
-      if (src.v !== '' || src.f !== '' || src.s !== null || src.cmt !== '') { st.patchCell(r, c, { v: src.v, s: internStyle(src.s) }); markDirtyKey(CS().name, r + '_' + c); }
+      st.readFields(ns.r1, c, cur); if (cur.v !== '' || cur.f !== '' || cur.s !== null || cur.cmt !== '') { st.patchCell(r, c, { v: cur.v, s: internStyle(cur.s) }, cur); markDirtyKey(CS().name, r + '_' + c); }
     }
   } else if (p.c > ns.c2) {
     for (let c = ns.c2 + 1; c <= p.c; c++) for (let r = ns.r1; r <= ns.r2; r++) {
       /* S6.41：不物化 live */
-      const src = st.readFields(r, ns.c1);
-      if (src.v !== '' || src.f !== '' || src.s !== null || src.cmt !== '') { st.patchCell(r, c, { v: src.v, f: src.f || '', s: internStyle(src.s) }); markDirtyKey(CS().name, r + '_' + c); }
+      st.readFields(r, ns.c1, cur); if (cur.v !== '' || cur.f !== '' || cur.s !== null || cur.cmt !== '') { st.patchCell(r, c, { v: cur.v, f: cur.f || '', s: internStyle(cur.s) }, cur); markDirtyKey(CS().name, r + '_' + c); }
     }
   } else if (p.c < ns.c1) {
     for (let c = p.c; c < ns.c1; c++) for (let r = ns.r1; r <= ns.r2; r++) {

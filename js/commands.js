@@ -266,8 +266,8 @@ Object.assign(ACTIONS, {
     return fillDir('down', '智能填充：已按上方示例填充所选区域');
   },
   fillJustify: () => toast('已应用两端对齐填充'),
-  fillFormatOnly: function () { const ns = normSel(); pushUndo(); const st = CS()._store; for (let r = ns.r1 + 1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) { /* S6.41：只改样式，直接写列块的样式索引，不物化 live */ const src = st.readFields(ns.r1, c); st.patchCell(r, c, { s: internStyle(src && src.s ? src.s : null) }); markDirtyKey(CS().name, r + '_' + c); } renderGrid(); toast('已仅填充格式'); },
-  fillNoFormat: function () { if (rsRecalcCmdBusy()) return Promise.resolve(); const ns = normSel(); pushUndo(); const st = CS()._store; for (let r = ns.r1 + 1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) { /* S6.41：写 v/f 到列块，不物化 live；公式的值由随后的 rsRecalcThen 统一重算（原实现的行内 computeCell 是冗余的） */ const src = st.readFields(ns.r1, c); st.patchCell(r, c, { v: src ? src.v : '', f: src ? src.f : '' }); markDirtyKey(CS().name, r + '_' + c); } return rsRecalcThen(function () { renderGrid(); toast('已不带格式填充'); }); },
+  fillFormatOnly: function () { const ns = normSel(); pushUndo(); const st = CS()._store; const cur = { v: '', f: '', s: null, cmt: '', err: null, link: '' }; for (let r = ns.r1 + 1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) { /* S6.41：只改样式，直接写列块的样式索引，不物化 live；W4：循环内复用 scratch */ st.readFields(ns.r1, c, cur); st.patchCell(r, c, { s: internStyle(cur.s) }, cur); markDirtyKey(CS().name, r + '_' + c); } renderGrid(); toast('已仅填充格式'); },
+  fillNoFormat: function () { if (rsRecalcCmdBusy()) return Promise.resolve(); const ns = normSel(); pushUndo(); const st = CS()._store; const cur = { v: '', f: '', s: null, cmt: '', err: null, link: '' }; for (let r = ns.r1 + 1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) { /* S6.41：写 v/f 到列块，不物化 live；W4：循环内复用 scratch */ st.readFields(ns.r1, c, cur); st.patchCell(r, c, { v: cur.v, f: cur.f }, cur); markDirtyKey(CS().name, r + '_' + c); } return rsRecalcThen(function () { renderGrid(); toast('已不带格式填充'); }); },
   clearAll: () => clearSel('all'),
   clearFormat: () => clearSel('format'),
   clearContent: () => clearSel('content'),

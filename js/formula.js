@@ -487,6 +487,11 @@ async function rangeValuesAsync(ref, ctx, opts) {
   const stack = ctx.stack || [];
   const rLo = Math.min(r1, r2), rHi = Math.max(r1, r2), cLo = Math.min(c1, c2), cHi = Math.max(c2, c1);
   const sh = buildingSheet || CS(), st = sh._store;
+  /* W14：冷块异步代理——区间跨到的冷块先 await 换入，避免同步读空（此前只有
+     recalcAllAsync 的全表 loadAll 前置保护，直接被 UI 异步路径调用的区间读会踩空） */
+  const coldJobs = [];
+  for (let c = cLo; c <= cHi; c++) for (let b = 0; b <= (rHi / STORE_BLK) | 0; b++) if (st.coldAt(c, b)) coldJobs.push(st.loadBlock(c, b));
+  if (coldJobs.length) await Promise.all(coldJobs);
   if (!evalAggName || AGG_FN[evalAggName] !== 1) {
     /* 非聚合区间：B3 只管 AGG，退回同步路径（口径完全一致） */
     return Promise.resolve(rangeValues(ref, ctx));

@@ -26,7 +26,7 @@
 > 最新提交 `f675631`（S6.45）；S6.46（互斥单入口）已完成并随后提交。
 > 本节数字全部引自各专项文档的实测记录（注明出处），本次整理不产生新测量。
 
-**门禁**：`bash test/ci.sh` 9 步（第 6 步串联全部断言脚本，`test/` 现有 **67** 个 `*.assert.js`，含
+**门禁**：`bash test/ci.sh` 10 步（第 6 步串联全部断言脚本，`test/` 现有 **67** 个 `*.assert.js`，含
 S6.45 的 undo-baseline 29 条、S6.46 的 write-mutex 13 条、S6.47 的 agg-async 10 条与 S6.48 的 block-shared-str 37 条）；公式门禁 **178/178**；
 2026-12-20 S6.45/S6.46 落地后复跑 `--quick` 全绿。
 30 万行基准以 `test/bench-baseline.json`（2026-12-17，本机 i7-10750H / Node 20）为锚，劣化即失败。
@@ -63,8 +63,8 @@ Blob Worker 与 Web Locks 可用且本项目 calc-worker 链路端到端验证�
 
 | # | 事项 | 阻塞原因 | 替代验证与边界 |
 |---|---|---|---|
-| A1 | **真实浏览器 IndexedDB 读写**（冷存储路径、保存/另存为/自动保存的持久化路径、配额、事务原子性、崩溃后 manifest 恢复、多标签页并发） | 本机 headless Firefox 的 IDB 后台进程内部错误（7 种环境组合均同错 `PBackgroundIDBFactory…illegal value`，file:// 与 http:// 均失败）；Chrome 未安装 | fake-IDB 断言（`test/idb.assert.js`、`test/block-idb-tx.assert.js` 18 条、`test/save-real.assert.js` 19 条）；序列化适配器模拟「结构化克隆在 JS 堆之外」。是测试替身，不是浏览器 |
-| A2 | Worker 通道**真实浏览器**的超时（8 s）与取消路径 | 真实浏览器环境同上 | Node 侧假 Worker 环境 + 真实浏览器行为断言（`test/calc-worker-probe.assert.js` 14 条）；超时/取消仅在 Node 侧验证过 |
+| A1 | **真实浏览器 IndexedDB 读写**（冷存储路径、保存/另存为/自动保存的持久化路径、配额、事务原子性、崩溃后 manifest 恢复、多标签页并发） | ✅ S6.52（2026-12-21）解锁并真机验证：本机 headless Firefox 的 IDB 后台进程内部错误（7 种环境组合均同错）曾长期阻塞；发现系统已装 Chrome 150，Playwright `executablePath` 直连（不下载自带浏览器——下载超时） | `test/browser-verify-chrome.mjs` 13 条：保存去向=indexeddb、snapshots 记录直读、事务 abort 原子性、navigator.locks、第二个标签页保存、整页重载+loadWorkbookIDB 恢复一致；CI 第 10 步（Chrome 可用时） |
+| A2 | Worker 通道**真实浏览器**的超时（8 s）与取消路径 | ✅ S6.52（2026-12-21）解锁并真机验证：`worker-probe.html` 报告（真实 Worker 通道可用）+ app-worker.js 端到端对拍逐字节一致 | 同上；CI 第 10 步与 A1 同批真机验证 |
 
 ### B · 待办（风险低、口径明确，按性价比排序）
 

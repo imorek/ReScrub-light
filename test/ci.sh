@@ -46,7 +46,7 @@ pick_python() {
 pick_python || true
 
 # ---- 1. 语法检查 ----------------------------------------------------------
-step "1/9 node --check 前端脚本"
+step "1/10 node --check 前端脚本"
 N=0
 for f in js/*.js test/*.js; do
   [ -f "$f" ] || continue
@@ -61,30 +61,30 @@ run_node() { # $1=标题 $2=脚本
   step "$1"
   if node "$2" 2>&1 | tail -25; then :; else mark_fail "$2"; fi
 }
-run_node "2/9 加载冒烟"        test/smoke.js
-run_node "3/9 公式引擎断言"     test/formula.assert.js
-run_node "4/9 安全断言"        test/security.assert.js
-run_node "5/9 加载期防护断言"   test/guard.assert.js
-step "6/9 撤销、增量、样式、快照、导入、Block、容量扩容、表格工具、记录器与基准基线自检断言"
+run_node "2/10 加载冒烟"        test/smoke.js
+run_node "3/10 公式引擎断言"     test/formula.assert.js
+run_node "4/10 安全断言"        test/security.assert.js
+run_node "5/10 加载期防护断言"   test/guard.assert.js
+step "6/10 撤销、增量、样式、快照、导入、Block、容量扩容、表格工具、记录器与基准基线自检断言"
 if node test/history.assert.js 2>&1 | tail -8 && node test/legacy-memo.assert.js 2>&1 | tail -5 && node test/calc.assert.js 2>&1 | tail -5 && node test/incremental.assert.js 2>&1 | tail -6 && node test/scale.assert.js 2>&1 | tail -12 && node test/undo-gate.assert.js 2>&1 | tail -6 && node test/undo-baseline.assert.js 2>&1 | tail -6 && node test/write-mutex.assert.js 2>&1 | tail -6 && node test/agg-async.assert.js 2>&1 | tail -6 && node test/sort.assert.js 2>&1 | tail -5 && node test/stylepool.assert.js 2>&1 | tail -12 && node test/snapshot.assert.js 2>&1 | tail -12 && node test/recalc.assert.js 2>&1 | tail -6 && node test/stream-import.assert.js 2>&1 | tail -4 && node test/import.assert.js 2>&1 | tail -6 && node test/idb.assert.js 2>&1 | tail -10 && node test/stream-backend.assert.js 2>&1 | tail -5 && node test/summary-client.assert.js 2>&1 | tail -8 && node test/block-overflow.assert.js 2>&1 | tail -8 && node test/block-race.assert.js 2>&1 | tail -6 && node test/block-manifest.assert.js 2>&1 | tail -6 && node test/block-view.assert.js 2>&1 | tail -6 && node test/block-shared-str.assert.js 2>&1 | tail -6 && node test/gridgrow.assert.js 2>&1 | tail -6 && node test/gridgrow-io.assert.js 2>&1 | tail -8 && node test/fileio.assert.js 2>&1 | tail -8 && node test/recorder-truncate.assert.js 2>&1 | tail -8 && node test/tabletools.assert.js 2>&1 | tail -8 && node test/singlefile-sync.assert.js 2>&1 | tail -5 && node test/bench-baseline.assert.js 2>&1 | tail -8 && node test/restore-bulk.assert.js 2>&1 | tail -5 && node test/snapshot-v2.assert.js 2>&1 | tail -5 && node test/mem-watch.assert.js 2>&1 | tail -5 && node test/block-batch.assert.js 2>&1 | tail -5 && node test/snapshot-async.assert.js 2>&1 | tail -5 && node test/recalc-async.assert.js 2>&1 | tail -5 && node test/snapshot-diff-parity.assert.js 2>&1 | tail -5 && node test/struct-async.assert.js 2>&1 | tail -5 && RS_DIFF_BATCHES=5 node test/struct-differential.assert.js 2>&1 | tail -5 && node test/cells-enum.assert.js 2>&1 | tail -5 && node test/lock-range.assert.js 2>&1 | tail -5 && node test/format-bulk.assert.js 2>&1 | tail -5 && node test/bulk-writes.assert.js 2>&1 | tail -5 && node test/paste-bulk.assert.js 2>&1 | tail -5 && node test/calc-nolive.assert.js 2>&1 | tail -5 && node test/undo-writeback.assert.js 2>&1 | tail -5 && node test/busy-gate.assert.js 2>&1 | tail -5 && node test/multitab-conflict.assert.js 2>&1 | tail -5 && node test/live-bloat-guard.assert.js 2>&1 | tail -5 && node test/bulk-fill-parity.assert.js 2>&1 | tail -5 && node test/save-real.assert.js 2>&1 | tail -5 && node test/calc-worker-probe.assert.js 2>&1 | tail -5 && node test/aggregate-parity.assert.js 2>&1 | tail -5 && node test/mutator-guard.assert.js 2>&1 | tail -5 && RS_DIFF_BATCHES=5 node test/recalc-differential.assert.js 2>&1 | tail -5 && RS_DIFF_BATCHES=5 node test/async-snapshot-differential.assert.js 2>&1 | tail -5 && node test/sort-async.assert.js 2>&1 | tail -5 && node test/async-ui-wiring.assert.js 2>&1 | tail -5 && node test/calc-worker.assert.js 2>&1 | tail -5 && node test/calc-shard.assert.js 2>&1 | tail -5 && node test/worker-probe.assert.js 2>&1 | tail -5 && node test/worker-transfer-probe.assert.js 2>&1 | tail -5 && node test/nodecanvas-tools.assert.js 2>&1 | tail -5; then :; else mark_fail "history-calc-incremental-scale-stylepool-snapshot-recalc"; fi
 
 # ---- 7. 后端语法 ----------------------------------------------------------
-step "7/9 python -m py_compile server/server.py"
+step "7/10 python -m py_compile server/server.py"
 if [ -n "$PY" ]; then
   if $PY -m py_compile server/server.py; then echo "  server/server.py 编译通过"; else mark_fail "py_compile"; fi
 else echo "  - 未找到可用的 python3，跳过"; fi
 
 # ---- 7. 后端接口 ----------------------------------------------------------
-step "8/9 后端接口断言"
+step "8/10 后端接口断言"
 if [ -f test/server.assert.py ] && [ -n "$PY" ]; then
   if $PY test/server.assert.py 2>&1 | tail -18; then :; else mark_fail "server.assert"; fi
 else echo "  - 环境不足，跳过"; fi
 
 # ---- 8. 规模基准 ----------------------------------------------------------
 if [ "${1:-}" = "--quick" ]; then
-  step "9/9 规模基准（--quick，跳过）"
+  step "9/10 规模基准（--quick，跳过）"
 else
-  step "9/9 30 万行规模基准（每项 3 轮取中位数，与基线对比，劣化即失败）"
+  step "9/10 30 万行规模基准（每项 3 轮取中位数，与基线对比，劣化即失败）"
   BENCH_BASE="test/bench-baseline.json"
   # 30 万行基准需要大堆：默认堆会 OOM，因此固定 --expose-gc 与 3 GB 上限；
   # 基线存在且未显式跳过时走对比路径，缺基线则退化为「只采集、不判定」。
@@ -148,6 +148,20 @@ else
   else
     echo "  x Block 溢出基准执行失败"; tail -5 /tmp/rs-block-bench.log | sed 's/^/    /'; mark_fail "block-overflow-bench"
   fi
+fi
+
+step "10/10 真实浏览器验证（Chrome 可用时）"
+# A1/A2 的真机口径：本机 headless Firefox 的 IndexedDB 内部错误（长期阻塞根因），
+# 2026-12-21 起改用系统 Chrome（Playwright executablePath 直连，不下载自带浏览器）。
+# 无 Chrome 的环境跳过——环境依赖项不判失败（与 jsdom 缺失同口径）。
+CHROME_BIN=""
+for cand in "${RS_CHROME_BIN:-}" /opt/google/chrome/chrome /usr/bin/google-chrome /usr/bin/chromium; do
+  if [ -x "$cand" ]; then CHROME_BIN="$cand"; break; fi
+done
+if [ -n "$CHROME_BIN" ] && [ -d node_modules/playwright ]; then
+  if RS_CHROME_BIN="$CHROME_BIN" node test/browser-verify-chrome.mjs 2>&1 | tail -20; then :; else mark_fail "browser-chrome"; fi
+else
+  echo "  - 本机无 Chrome 或未装 playwright，跳过（环境依赖项）"
 fi
 
 # ---- 汇总 -----------------------------------------------------------------

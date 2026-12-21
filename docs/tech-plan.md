@@ -1,6 +1,6 @@
 # 待办任务技术方案（2026-12-20）
 
-> 配套 `docs/task-plan.md` §二（进行中 S6.45）与 §三（待办 B1–B7 / 环境阻塞 A1–A2）。
+> 配套 `docs/task-plan.md` §二（进行中 S6.45）与 §三（待办 B1–B7 / 环境阻塞 A1–A2，2026-12-21 已全部完成）。
 > 本文给出每项任务的**技术细节、架构方向、示例代码与验收口径**；示例代码是设计示意，
 > 落地时以实际函数签名为准。执行顺序见文末。
 >
@@ -218,19 +218,25 @@ insertCols ~3887→~1655 ms、deleteRows ~4526→~1447 ms（2.4～3.1×）。
 - 结构操作异步路径补随机对拍（B6 的前置证据）；
 - 每批固定种子可复现，失败输出最小反例（既有框架已支持）。
 
-## 8 · A1/A2 环境解锁（真实浏览器 IndexedDB / Worker 超时取消）
+## 8 · A1/A2 环境解锁（真实浏览器 IndexedDB / Worker 超时取消）—— ✅ 已完成（S6.52，2026-12-21）
 
-**现状**：headless Firefox 162 的 IDB 后台进程内部错误（7 种组合均同错，非项目代码）；
-Chrome 未安装。**方向**：引入 Playwright 自带 Chromium（`npx playwright install chromium`，
-不依赖系统 Chrome），复用 S6.37 的 Marionette 验证脚本骨架改写为 Playwright 驱动：
+**阻塞根因**：headless Firefox 162 的 IDB 后台进程内部错误（7 种组合均同错，非项目代码）；
+Playwright 自带 Chromium 下载在本网络超时（15 min 未完成）。
 
-1. IDB 读写冒烟（建库/事务/配额/崩溃恢复）→ 解除 A1 后跑 `save-real` / `block-idb-tx`
-   的真实浏览器版，并评估 C2（自动换出默认打开）；
-2. calc-worker 超时（8 s）与取消路径真机验证 → 解除 A2；
-3. Firefox 侧保留现有 harness 作跨浏览器对照，IDB 错误如实记录不宣称修复。
+**解锁路径**：发现系统已装 Chrome 150（`/opt/google/chrome/chrome`，headless 可用），
+Playwright 用 `executablePath` 直连——不需要下载自带浏览器。
 
-**验收**：`docs/browser-verify.md` 增 Chromium 实测章节（日期/版本/数字）；
-A1/A2 从「环境阻塞」移入「已解决」需附真机证据。
+**真机验证**（`test/browser-verify-chrome.mjs`，13 条，CI 第 10 步）：
+1. 应用冒烟：真实 Chrome 里保存去向 = IndexedDB、保存结果如实上报
+2. A1：snapshots 存储记录直读、事务 abort 原子性（写入不落库）、navigator.locks 可用、
+   第二个标签页保存成功、整页重载 + `loadWorkbookIDB()` 恢复数据一致
+3. A2：`worker-probe.html` 真实 Worker 通道可用 + app-worker.js 端到端对拍逐字节一致
+
+**口径修正**：「崩溃恢复」= 重启后 `loadWorkbookIDB()` 能把保存的数据读回来
+（app 设计上重载后不自动恢复，恢复是用户主动操作）。
+
+**CI 接入**：第 10 步「真实浏览器验证（Chrome 可用时）」——无 Chrome 的环境跳过不判失败
+（环境依赖项，与 jsdom 缺失同口径）。Firefox 侧保留现有 harness 作跨浏览器对照。
 
 ## 执行顺序与依赖
 

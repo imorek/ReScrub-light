@@ -478,7 +478,7 @@ function importCsvRun(file, enc) {
   /* 统一收尾：导入期间不逐格重算，末尾一次性 recalcAll，避免几十万次增量求值 */
   function finish(msg) {
     if (stopped) return; stopped = true;
-    recalcAll(); invalidateGraph(); layout(); renderGrid(); renderSheetTabs(); syncFxBar(); autoSaveHint();
+    rsRecalcThen(function () { invalidateGraph(); layout(); renderGrid(); renderSheetTabs(); syncFxBar(); autoSaveHint(); });
     impHide(); impBusy = false;
     if (!r0) { undoStack.pop(); dirtyKeys = null; updateUndoBtns(); }   /* 一个字都没写进：不留空层 */
     else settleTop();

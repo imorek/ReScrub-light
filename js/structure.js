@@ -394,6 +394,8 @@ function insertCellsShiftRight() {
     if (r >= ns.r1 && r <= ns.r2 && c >= ns.c1) return [r, c + w];
     return [r, c];
   });
+  /* 审计项 #14：UI 入口走 insertCellsShiftRightAsync（异步分片）；本同步版仅作
+     struct-differential 的对拍参考，保持「返回即重算完毕」的同步语义。 */
   recalcAll(); renderGrid(); toast('已插入单元格（活动单元格右移）');
 }
 function insertCellsShiftDown() {
@@ -403,6 +405,8 @@ function insertCellsShiftDown() {
     if (c >= ns.c1 && c <= ns.c2 && r >= ns.r1) return [r + h, c];
     return [r, c];
   });
+  /* 审计项 #14：UI 入口走 insertCellsShiftDownAsync（异步分片）；本同步版仅作
+     struct-differential 的对拍参考，保持「返回即重算完毕」的同步语义。 */
   recalcAll(); renderGrid(); toast('已插入单元格（活动单元格下移）');
 }
 /* 格式操作 */

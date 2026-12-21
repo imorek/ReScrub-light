@@ -579,8 +579,10 @@ function flashFillRun() {
     const t = ensureCell(r, c);
     t.f = ''; t.err = null; t.v = out; n++;
   }
-  recalcAll(); renderGrid();
-  toast(n ? '智能填充完成，共填入 ' + n + ' 个单元格' : '没有生成新的填充结果');
+  return rsRecalcThen(function () {
+    renderGrid();
+    toast(n ? '智能填充完成，共填入 ' + n + ' 个单元格' : '没有生成新的填充结果');
+  });
 }
 /* =======================================================================
    十、动作注册（覆盖 commands.js 里的同名动作）

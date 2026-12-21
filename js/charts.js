@@ -115,6 +115,8 @@ function doSort(colIdx, desc, hasHeader, ns) {
       if (cell.f) computeCell(r, ns.c1 + j);
     }
   });
+  /* 审计项 #14：UI 入口走 rsSortAsync（异步分片）；本同步版仅作 sort-async
+     的对拍参考，保持「返回即重算完毕」的同步语义。 */
   recalcAll(); renderGrid();
 }
 /* S6.10 异步分片排序：与 doSort 等价，但按行块让出主线程。

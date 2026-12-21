@@ -123,6 +123,9 @@ const Recorder = {
         dirtyKeys = new Set();
         dirtyFromSnapshots(before, pre, dirtyKeys);
       } else dirtyKeys = null;
+      /* 审计项 #14 例外：此处保持同步 recalcAll——记录截断回退后用户紧接着按 Ctrl+Z
+         撤销回退本身，异步重算占住忙碌闸会把这次撤销拒掉（recorder-truncate 实测）。
+         记录面板的回退规模受记录器快照上限约束，同步重算可接受。 */
       recalcAll(); renderGrid();
     }
     this.items.splice(idx, cut);

@@ -21,7 +21,8 @@ const cmdSrc = fs.readFileSync(path.join(ROOT, 'js/commands.js'), 'utf8');
 ok(cmdSrc.includes('function filterMatch('), 'commands.js 定义 filterMatch');
 ok(cmdSrc.includes('const hit = filterMatch(v, op,'), 'runAdvFilter 改用 filterMatch');
 const dlgSrc = fs.readFileSync(path.join(ROOT, 'js/dialogs.js'), 'utf8');
-ok(dlgSrc.includes('filterMatch(v, op, val'), 'filterDlg 改用 filterMatch');
+ok(dlgSrc.includes('autoFilterApply('), 'filterDlg 委托 autoFilterApply（W15 扫描收敛）');
+ok(cmdSrc.includes('filterMatch(v, op, val'), 'autoFilterScan 扫描用 filterMatch');
 
 /* 运行时：穷举运算符 */
 const { createHarness } = require('./harness');

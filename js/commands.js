@@ -621,6 +621,49 @@ Object.assign(ACTIONS, {
   feedback: () => openDialog('feedbackDlg'),
   about: () => openDialog('aboutDlg')
 });
+/* W15（审计项 #8）：全表自动筛选扫描分片——行数超阈值时按时间预算切片
+   （复用 S6.16 框架），命中计数口径与同步版完全一致；小规模走同步路径
+   （当前 MAXR=500 实测 <1ms，异步路径在 setGridRows 扩规模后生效）。 */
+var AUTO_FILTER_ASYNC_MIN = 4096;
+function autoFilterScan(ns, col, op, val) {
+  const isNum = val !== '' && !isNaN(Number(val)), numVal = Number(val);
+  let hit = 0;
+  for (let r = ns.r1; r <= ns.r2; r++) {
+    const ct = getCell(r, col), v = ct ? String(ct.v) : '';
+    if (filterMatch(v, op, val, isNum, numVal)) hit++;
+  }
+  return hit;
+}
+function autoFilterScanAsync(ns, col, op, val) {
+  const rows = ns.r2 - ns.r1 + 1;
+  if (rows <= AUTO_FILTER_ASYNC_MIN || typeof rsRunWrite !== 'function') {
+    return Promise.resolve(autoFilterScan(ns, col, op, val));
+  }
+  return rsRunWrite('autofilter', function () {
+    return new Promise(function (resolve) {
+      let r = ns.r1, hit = 0;
+      const isNum = val !== '' && !isNaN(Number(val)), numVal = Number(val);
+      const sliceMs = 8;
+      (function step() {
+        const t0 = Date.now();
+        while (r <= ns.r2) {
+          const ct = getCell(r, col), v = ct ? String(ct.v) : '';
+          if (filterMatch(v, op, val, isNum, numVal)) hit++;
+          r++;
+          if (Date.now() - t0 >= sliceMs) { setTimeout(step, 0); return; }
+        }
+        resolve(hit);
+      })();
+    });
+  });
+}
+function autoFilterApply(ns, col, op, val) {
+  autoFilterScanAsync(ns, col, op, val).then(function (hit) {
+    CS().filters = { col: col, op: op, val: val };
+    renderGrid();
+    toast('筛选条件已记录：命中 ' + hit + ' 行（演示环境不隐藏行）');
+  });
+}
 /* W3：用上次筛选的条件对当前数据真重算（无存的条件给诚实提示） */
 function advFilterReapply() {
   const f = CS().advFilter;

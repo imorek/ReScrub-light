@@ -368,18 +368,9 @@ const DIALOGS = {
     },
     foot: [{ label: '取消' }, {
       label: '确定', cls: 'pri', fn: function (dlg) {
-        const ns = normSel();
-        const col = parseInt(dlg.querySelector('#flCol').value, 10);
-        const op = dlg.querySelector('#flOp').value, val = dlg.querySelector('#flVal').value;
-        let hit = 0;
-        for (let r = ns.r1; r <= ns.r2; r++) {
-          const ct = getCell(r, col), v = ct ? String(ct.v) : '';
-          /* W8：与高级筛选共用 filterMatch 谓词（中文运算符形态） */
-          if (filterMatch(v, op, val, val !== '' && !isNaN(Number(val)), Number(val))) hit++;
-        }
-        CS().filters = { col: col, op: op, val: val };
-        renderGrid();
-        toast('筛选条件已记录：命中 ' + hit + ' 行（演示环境不隐藏行）');
+        /* W15：扫描收敛到 commands.js autoFilterApply（小规模同步、大规模时间预算分片） */
+        autoFilterApply(normSel(), parseInt(dlg.querySelector('#flCol').value, 10),
+          dlg.querySelector('#flOp').value, dlg.querySelector('#flVal').value);
       }
     }]
   },

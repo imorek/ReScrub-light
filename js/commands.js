@@ -21,6 +21,20 @@
  *   js/charts.js 中定义的第一批动作。
  * 依赖：core.js、model.js、render.js、history.js、actions.js、dialogs.js
  * =========================================================================== */
+/* W2/W6：会话入口（白名单文件）——对话框侧一律经此，不再直接写 sheets/curSheet */
+function newSheetNamed(name) {
+  pushUndo();
+  sheets.push(mkSheet(name));
+  curSheet = sheets.length - 1;
+  layout(); renderSheetTabs(); renderGrid();
+  toast('已新建工作表「' + name + '」');
+}
+function resetWorkbook(msg) {
+  sheets = [mkSheet('Sheet1')]; curSheet = 0;
+  undoStack.length = 0; redoStack.length = 0;
+  layout(); renderSheetTabs(); renderGrid(); updateUndoBtns();
+  toast(msg || '已关闭工作簿，回到空白工作簿');
+}
 function addNewSheet() {
   pushUndo();
   let n = sheets.length + 1;

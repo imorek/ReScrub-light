@@ -619,7 +619,7 @@ document.addEventListener('keydown', function (e) {
     else if (kk === 'i') { applyFormat({ i: 1 }); e.preventDefault(); }
     else if (kk === 'u') { applyFormat({ u: 1 }); e.preventDefault(); }
     else if (kk === 'f') { e.stopPropagation(); document.getElementById('globalSearch').focus(); }
-    else if (kk === 's') { toast('工作簿已保存'); autoSaveHint(); e.preventDefault(); }
+    else if (kk === 's') { e.preventDefault(); if (typeof beSaveWorkbookUI === 'function') beSaveWorkbookUI(); else { toast('工作簿已保存'); autoSaveHint(); } }
     else if (kk === 'k') { openDialog('hyperlinkDlg'); e.preventDefault(); }
     else if (kk === '1') { openDialog('cellFormatDlg'); e.preventDefault(); }
     /* 填充快捷键（对齐 WPS）：Ctrl+D 向下填充、Ctrl+R 向右填充、Ctrl+E 智能填充 */

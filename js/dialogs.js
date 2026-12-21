@@ -193,22 +193,32 @@ const DIALOGS = {
         '已用单元格 ' + n + ' 个 · 工作表 ' + sheets.length + ' 张<br>' +
         '关闭后将回到空白工作簿，未保存的内容不可恢复。</div></div></div>' +
         '<div class="frow"><label>关闭前</label><select class="sel" id="cbAct">' +
-        dlgOpts([['save', '提示保存（演示环境仅提示）'], ['drop', '直接关闭，不保存'], ['new', '关闭并新建空白工作簿']], 'drop') +
+        dlgOpts([['save', '保存到本地（IndexedDB）'], ['drop', '直接关闭，不保存'], ['new', '关闭并新建空白工作簿']], 'drop') +
         '</select></div>' +
-        '<div class="hint">本工程的数据只保存在浏览器内存中，刷新页面同样会回到空白工作簿。</div>';
+        '<div class="hint">「保存到本地」会真落盘到 IndexedDB（本浏览器内可经「数据恢复」取回）；刷新页面回到空白工作簿。</div>';
     },
     foot: [{ label: '取消' }, {
       label: '确定关闭', cls: 'pri', dgr: true, fn: function (dlg) {
         const act = dlg.querySelector('#cbAct').value;
-        if (act === 'save') { toast('工作簿已保存（演示环境为界面反馈）'); }
-        else if (act === 'new') {
-          sheets = [mkSheet('Sheet1')]; curSheet = 0; layout(); renderSheetTabs(); renderGrid();
-          toast('已关闭并新建空白工作簿'); return false;
+        const closeCommon = function () { resetWorkbook('已关闭工作簿，回到空白工作簿'); };
+        if (act === 'save') {
+          /* W2：保存选项真落盘（此前只弹提示）；冲突时不关闭，让用户先处理 */
+          if (typeof saveWorkbookIDB === 'function') {
+            saveWorkbookIDB().then(function (where) {
+              if (where === 'conflict') return;
+              toast(where === 'indexeddb' ? '已保存到 IndexedDB。' : '已保存。');
+              closeCommon();
+            });
+            return;
+          }
+          toast('工作簿已保存（当前环境不支持本地落盘）');
+          closeCommon();
+          return;
         }
-        sheets = [mkSheet('Sheet1')]; curSheet = 0;
-        undoStack.length = 0; redoStack.length = 0;
-        layout(); renderSheetTabs(); renderGrid(); updateUndoBtns();
-        toast('已关闭工作簿，回到空白工作簿');
+        if (act === 'new') {
+          resetWorkbook('已关闭并新建空白工作簿'); return false;
+        }
+        closeCommon();
       }
     }]
   },
@@ -815,7 +825,7 @@ const DIALOGS = {
         '<div><b>注册动作</b>　' + Object.keys(ACTIONS).length + ' 项 · 对话框 ' + Object.keys(DIALOGS).length + ' 支</div>' +
         '<div><b>单元格上限</b>　' + MAXR + ' 行 × ' + MAXC + ' 列</div>' +
         '<div><b>内置函数</b>　' + Object.keys(FN).length + ' 个（演示级实现）</div>' +
-        '<div><b>数据持久化</b>　仅浏览器内存，刷新即回到空白工作簿</div>' +
+        '<div><b>数据持久化</b>　IndexedDB 真落盘，刷新回空白但可恢复</div>' +
         '</div></div></div>' +
         '<div class="hint" style="margin-top:12px;border-top:1px dashed var(--line-2);padding-top:10px">' +
         '本工程为界面与交互的教学 / 演示用途复刻，不与 WPS Office 存在任何关联；<br>' +
@@ -920,8 +930,7 @@ const DIALOGS = {
         if (!keys.length) { toast('没有可用于汇总的数据'); return false; }
         const aggName = { sum: '求和', count: '计数', mean: '平均值', max: '最大值', min: '最小值' }[agg];
         const name = '透视' + (sheets.length + 1);
-        sheets.push(mkSheet(name));
-        curSheet = sheets.length - 1;
+        newSheetNamed(name);
         const t = CS();
         setCellInput(0, 0, colName(rc) + ' 列分组');
         setCellInput(0, 1, colName(vc) + ' 列' + aggName);

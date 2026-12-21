@@ -25,11 +25,11 @@ function ok(cond, name, detail) {
 /* ---- 1. 静态写路径白名单 ---- */
 const SANCTIONED = new Set(['model.js', 'commands.js', 'bootstrap.js', 'backend.js', 'structure.js', 'history.js']);
 const WRITE_RE = /(?:^|[^.\w])(?:sheets\s*=[^=]|curSheet\s*=[^=]|sheets\s*\.(?:push|splice|pop|shift|unshift)\b|sheets\[[^\]]+\]\s*=[^=])/;
-/* 已知合法例外（F2 全量句柄重构前的显式登记，改这两处请同步改这里）：
+/* 已知合法例外（F2 全量句柄重构前的显式登记，改这几处请同步改这里）：
    - formula.js recalcWorkbookAllAsync：会话级迭代器（写 curSheet 逐表重算、finally 还原）
-   - dialogs.js 透视建表：mkSheet+push+切换（待收敛到 addSheet 入口） */
+   - render.js 初始化播种、tabletools.js 插表：历史遗留，待收敛 */
 const EXCEPTIONS = function (loc) {
-  return /^formula\.js:(9[6-9][0-9]|10[0-3][0-9])$/.test(loc) || /^dialogs\.js:(20[0-9]|21[0-9]|9[0-2][0-9])$/.test(loc) || /^render\.js:30[0-9]$/.test(loc) || /^tabletools\.js:4[4-7][0-9]$/.test(loc);
+  return /^formula\.js:(9[6-9][0-9]|10[0-3][0-9])$/.test(loc) || /^render\.js:30[0-9]$/.test(loc) || /^tabletools\.js:4[4-7][0-9]$/.test(loc);
 };
 const violators = [];
 for (const f of fs.readdirSync(path.join(ROOT, 'js')).filter(f => f.endsWith('.js')).sort()) {

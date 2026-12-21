@@ -257,7 +257,8 @@ async function xlsxReadSheets(source, handlers, opts) {
   };
   /* 让 files[path] 的存在性判断覆盖全部 ZIP 条目（工作表内容不在此读，只判存在）。 */
   Object.keys(index.byPath).forEach(function (k) { if (files[k] === undefined) files[k] = ''; });
-  const shared = xlsxShared(await xlsxReadEntry(index, source, 'xl/sharedStrings.xml'));
+  /* W17（审计项 #6）：共享串表分块流式解析（不再整读 sharedStrings.xml） */
+  const shared = await xlsxSharedStream(source, index, 'xl/sharedStrings.xml');
   let list = xlsxSheetList(files);
   const named = list.length > 0;
   if (!named) {

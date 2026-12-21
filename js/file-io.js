@@ -142,22 +142,44 @@ function xlsxNormPath(t) {
   });
   return parts.join('/');
 }
+function xlsxParseSi(seg) {
+  if (seg === undefined || seg === null) return '';
+  const inner = String(seg).replace(/<rPh\b[\s\S]*?<\/rPh>/g, '');
+  const ts = inner.match(/<t\b[^>]*>[\s\S]*?<\/t>/g) || [];
+  let s = '';
+  for (let j = 0; j < ts.length; j++) {
+    const mm = ts[j].match(/<t\b[^>]*>([\s\S]*?)<\/t>/);
+    s += mm ? xlsxXmlDec(mm[1]) : '';
+  }
+  return s;
+}
 function xlsxShared(xml) {
   const out = [];
   if (!xml) return out;
   const re = /<si\b[^>]*\/>|<si\b[^>]*>([\s\S]*?)<\/si>/g;
   let m;
-  while ((m = re.exec(String(xml)))) {
-    if (m[1] === undefined) { out.push(''); continue; }
-    const seg = m[1].replace(/<rPh\b[\s\S]*?<\/rPh>/g, '');
-    const ts = seg.match(/<t\b[^>]*>[\s\S]*?<\/t>/g) || [];
-    let s = '';
-    for (let j = 0; j < ts.length; j++) {
-      const mm = ts[j].match(/<t\b[^>]*>([\s\S]*?)<\/t>/);
-      s += mm ? xlsxXmlDec(mm[1]) : '';
-    }
-    out.push(s);
+  while ((m = re.exec(String(xml)))) out.push(xlsxParseSi(m[1]));
+  return out;
+}
+/* W17（审计项 #6）：sharedStrings.xml 分块流式解析——不再整读条目文本。
+   语义与 xlsxShared 完全一致（<si> 条目、rPh 剔除、<t> 拼接、实体解码），
+   只是「整文本正则扫描」换成「块到达即扫、缓冲只留未闭合尾巴」。
+   依赖 xlsxPumpEntry（file-io-stream.js，运行时解析——加载序在其后）。 */
+async function xlsxSharedStream(source, index, name) {
+  const out = [];
+  if (!index || !index.byPath || !index.byPath[name]) return out;
+  const re = /<si\b[^>]*\/>|<si\b[^>]*>([\s\S]*?)<\/si>/g;
+  let buf = '';
+  async function drain() {
+    let m, last = 0;
+    while ((m = re.exec(buf))) { out.push(xlsxParseSi(m[1])); last = re.lastIndex; }
+    if (last > 0) buf = buf.slice(last);
+    /* 防病态巨型条目撑爆缓冲：超 4 MB 仍无完整条目时从最后一个 '<' 截断
+       （任何 <si> 必以 '<' 开头，安全） */
+    if (buf.length > 4194304) { const cut = buf.lastIndexOf('<'); if (cut > 0) buf = buf.slice(cut); }
   }
+  await xlsxPumpEntry(source, index, name, function (text) { buf += text; return drain(); }, {});
+  await drain();
   return out;
 }
 function xlsxInlineText(inner) {

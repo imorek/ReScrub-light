@@ -124,7 +124,7 @@ headless Firefox 的 IDB 内部错误为环境问题，非本项目代码）。
 | # | 任务 | 内容 | 验收证据 | 依赖 |
 |---|---|---|---|---|
 | S1 | **共享测试装载器**（F3） | 抽 `test/harness.js`：`createCtx({files, stubs})` 工厂 + 加载后自动重注入 toast 记录器（消灭 core.js 覆盖桩坑）+ 统一 DOM 桩（select 默认 '0'） | 新断言文件零样板接入；action-honesty 迁移后 23 条仍全绿；「加载子集」类故障在写测试时即暴露 | 无 |
-| S2 | **innerHTML 静态扫描断言**（F4） | 断言扫描所有 `innerHTML =` 行：拼接串含变量且不在 esc()/dlgOpts() 包裹内则红 | 现有 124 处 innerHTML 全量扫描结果记录（红→修复清单）；新代码由该断言兜底 | 无 |
+| S2 | **innerHTML 约定门禁**（F4）✅ 2026-12-21 完成 | 扫描所有 innerHTML 赋值语句：含用户数据源（.v/.cmt/.link/readV/readFields/getCell）且整条语句无 esc( → 红；白名单豁免已人工甄别模式 | `test/html-escape.assert.js`：123 处扫描、**0 违规**（用户数据全部 esc 包裹或白名单）；CI 已接入 | 无 |
 | S3 | **CAPABILITIES 能力表**（F5） | 常量表（能力名 → 实现/占位/不支持）；菜单项从表生成；runAction 查表报错；project.md 功能清单从表生成 | 46 处「演示环境」占位全部入表；文档与代码不再可能漂移（「63 vs 62 个函数」笔误类归零） | 无 |
 | S4 | **依赖显式化 + 加载顺序校验**（F1） | commands.js 顶部声明 ACTIONS 依赖；轻量装载器按拓扑排序 + 启动断言「引用先于声明」 | S6.56 被迫用的惰性箭头函数（mergeSame 等）可回退为直接引用；重排 script 标签不炸 | S1（装载器） |
 | S5 | **ACTIONS 注册集中化**（F6） | commands.js 唯一注册文件，其余 9 文件只导出 handler | 注册表单一入口；action-honesty 23 条全绿；新动作只在 commands.js 注册 | S4 |

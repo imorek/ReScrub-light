@@ -105,14 +105,17 @@ function snapshotState() {
     ['js/history.js', 'function pasteClip() {', 'rsIsBusy()'],
     ['js/structure.js', 'function applyFormat(patch) {', 'rsIsBusy()'],
     ['js/bootstrap.js', 'function convertChars(toTrad) {', 'rsIsBusy()'],
-    ['js/fill.js', 'function fillExec(ns, dir, to, mode, force, opt) {', 'rsIsBusy()'],
+    /* C3（S6.55）后：fillExec 的闸门分两路——大填充走 rsRunWrite（调用即置闸 +
+       FIFO 串行），小填充在函数体内 rsIsBusy 拒绝。两种都算「有忙碌闸门检查」。 */
+    ['js/fill.js', 'function fillExec(ns, dir, to, mode, force, opt) {', ['rsIsBusy()', 'rsRunWrite(']],
     ['js/charts.js', 'function doReplace(dlg, all) {', 'rsIsBusy()']
   ];
   for (const [file, fnAnchor, needle] of checks) {
     const src = fs.readFileSync(path.join(ROOT, file), 'utf8');
     const at = src.indexOf(fnAnchor);
-    const body = at >= 0 ? src.slice(at, at + 700) : '';
-    ok(at >= 0 && body.indexOf(needle) >= 0,
+    const body = at >= 0 ? src.slice(at, at + (file === 'js/fill.js' ? 1600 : 700)) : '';
+    const hit = Array.isArray(needle) ? needle.some(n => body.indexOf(n) >= 0) : body.indexOf(needle) >= 0;
+    ok(at >= 0 && hit,
       file + ' 的 ' + fnAnchor.replace('function ', '').replace(/\{.*/, '') + ' 有忙碌闸门检查');
   }
 }

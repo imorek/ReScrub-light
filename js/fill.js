@@ -205,62 +205,113 @@ function fillValOf(r, c) {
   return ct.v;
 }
 /* 实际写值。mode：auto / copy / series / format / noformat */
+/* C3（S6.55）：大填充异步切分的阈值——目标格超此数走 rsRunWrite 排队 + 分片让出 */
+var FILL_ASYNC_MIN = 8192, FILL_SLICE_MS = 8;
+
+/* 单条通道的取值生成（copy / formula / 序列三选一），同步与异步路径共用 */
+function fillTaskGen(task, srcs, mode2, force) {
+  const srcVals = srcs.map(ct => (ct && ct.v !== undefined && ct.v !== null) ? ct.v : '');
+  const anyFormula = srcs.some(ct => ct && ct.f);
+  return (mode2 === 'copy') ? { vals: srcVals, type: 'copy' }
+    : (anyFormula && mode2 !== 'series' ? { vals: srcVals, type: 'formula' } : fillGenSeries(srcVals, task.dst.length, force));
+}
+/* 单个目标格的写入（三种模式分支）。同步与异步路径共用，保证写入语义逐格一致 */
+function fillWriteDst(task, srcs, d, i, gen, mode2) {
+  /* S6.23：目标格改用 putBulkOverride 直写列块（不再逐格 ensureCell 把填充区塞进 live）。
+     语义照搬旧实现：只写 v/f/s/err，目标的批注与链接保持原样。 */
+  const dstStore = CS()._store;
+  const idx = i % task.src.length;
+  const src = srcs[idx], base = task.src[idx];
+  if (mode2 === 'format') {
+    dstStore.putBulkOverride(d.r, d.c, {
+      v: dstStore.readV(d.r, d.c), f: dstStore.readF(d.r, d.c), s: internStyle(src && src.s ? src.s : null),
+      cmt: dstStore.readCmt(d.r, d.c), err: dstStore.readErr(d.r, d.c), link: dstStore.readLink(d.r, d.c)
+    });
+    markDirtyKey(CS().name, d.r + '_' + d.c);
+    return;
+  }
+  const sNew = (mode2 === 'noformat' || !src) ? null : internStyle(src.s);
+  const v = gen.vals[i % (gen.vals.length || 1)];
+  if (src && src.f) {
+    dstStore.putBulkOverride(d.r, d.c, {
+      v: dstStore.readV(d.r, d.c), f: fillShiftFormula(src.f, d.r - base.r, d.c - base.c), s: sNew,
+      cmt: dstStore.readCmt(d.r, d.c), err: null, link: dstStore.readLink(d.r, d.c)
+    });
+    markDirtyKey(CS().name, d.r + '_' + d.c);
+    computeCell(d.r, d.c);
+  } else {
+    dstStore.putBulkOverride(d.r, d.c, {
+      v: (v === undefined || v === null) ? '' : v, f: '', s: sNew,
+      cmt: dstStore.readCmt(d.r, d.c), err: null, link: dstStore.readLink(d.r, d.c)
+    });
+    markDirtyKey(CS().name, d.r + '_' + d.c);
+  }
+  /* 目标格最终为完全空（无公式 / 值空 / 无样式 / 无批注）→ 从 cells 视图移除。
+     （S6.23 重构遗留的未定义变量 t 导致本行 ReferenceError——C3 重构一并修复） */
+  if (v === '' && !sNew && !dstStore.readCmt(d.r, d.c)) {
+    delete CS().cells[d.r + '_' + d.c];
+    markDirtyKey(CS().name, d.r + '_' + d.c);
+  }
+}
 function fillExec(ns, dir, to, mode, force, opt) {
-  /* S6.27：全表异步操作进行中时拒绝本命令——
-     异步操作会分片让出主线程，期间用户若触发别的写命令，
-     两者的写回会交错，结果不可预期（旧的会被覆盖或覆盖新的）。 */
-  if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return false; }
   opt = opt || {};
   to = (dir === 'down' || dir === 'up') ? clamp(to, 0, MAXR - 1) : clamp(to, 0, MAXC - 1);
   const plan = fillPlan(ns, dir, to);
   if (!plan.length || !plan[0].dst.length) { toast('填充范围没有变化'); return false; }
-  if (opt.undo !== false) pushUndo();
-  const mode2 = mode || 'auto';
-  const stat = { series: 0, copy: 0, formula: 0 };
-  plan.forEach(function (task) {
-    const srcs = task.src.map(p => getCell(p.r, p.c));
-    const srcVals = srcs.map(ct => (ct && ct.v !== undefined && ct.v !== null) ? ct.v : '');
-    const anyFormula = srcs.some(ct => ct && ct.f);
-    const gen = (mode2 === 'copy') ? { vals: srcVals, type: 'copy' }
-      : (anyFormula && mode2 !== 'series' ? { vals: srcVals, type: 'formula' } : fillGenSeries(srcVals, task.dst.length, force));
-    stat[gen.type] = (stat[gen.type] || 0) + 1;
-    task.dst.forEach(function (d, i) {
-      /* S6.23：目标格改用 putBulkOverride 直写列块（不再逐格 ensureCell 把填充区塞进 live）。
-         语义照搬旧实现：只写 v/f/s/err，目标的批注与链接保持原样。 */
-      const dstStore = CS()._store;
-      const idx = i % task.src.length;
-      const src = srcs[idx], base = task.src[idx];
-      if (mode2 === 'format') {
-        dstStore.putBulkOverride(d.r, d.c, {
-          v: dstStore.readV(d.r, d.c), f: dstStore.readF(d.r, d.c), s: internStyle(src && src.s ? src.s : null),
-          cmt: dstStore.readCmt(d.r, d.c), err: dstStore.readErr(d.r, d.c), link: dstStore.readLink(d.r, d.c)
-        });
-        markDirtyKey(CS().name, d.r + '_' + d.c);
-        return;
-      }
-      const sNew = (mode2 === 'noformat' || !src) ? null : internStyle(src.s);
-      if (src && src.f) {
-        dstStore.putBulkOverride(d.r, d.c, {
-          v: dstStore.readV(d.r, d.c), f: fillShiftFormula(src.f, d.r - base.r, d.c - base.c), s: sNew,
-          cmt: dstStore.readCmt(d.r, d.c), err: null, link: dstStore.readLink(d.r, d.c)
-        });
-        markDirtyKey(CS().name, d.r + '_' + d.c);
-        computeCell(d.r, d.c);
-      } else {
-        const v = gen.vals[i % (gen.vals.length || 1)];
-        dstStore.putBulkOverride(d.r, d.c, {
-          v: (v === undefined || v === null) ? '' : v, f: '', s: sNew,
-          cmt: dstStore.readCmt(d.r, d.c), err: null, link: dstStore.readLink(d.r, d.c)
-        });
-        markDirtyKey(CS().name, d.r + '_' + d.c);
-      }
-      if (!t.f && t.v === '' && !t.s && !t.cmt) { delete CS().cells[d.r + '_' + d.c]; markDirtyKey(CS().name, d.r + '_' + d.c); }
+  const cells = plan.reduce(function (n, t) { return n + t.dst.length; }, 0);
+  const tipOf = function (stat) {
+    return stat.series ? '序列填充' : (stat.formula ? '公式引用已随之调整' : '复制填充');
+  };
+  const tail = function (stat) {
+    if (typeof recalcAll === 'function') recalcAll();
+    if (typeof renderGrid === 'function') renderGrid();
+    toast('已' + ({ down: '向下', up: '向上', left: '向左', right: '向右' })[dir] + '填充（' + tipOf(stat) + '）');
+  };
+  /* C3（S6.55）：大填充异步切分——目标格超 FILL_ASYNC_MIN 走 rsRunWrite
+     （调用即置闸 + FIFO 串行，与 sort/structure/recalc 同口径），写入顺序与
+     同步版完全一致，只在线程块边界让出；recalc/render/toast 在完成后执行 */
+  if (cells > FILL_ASYNC_MIN && typeof rsRunWrite === 'function') {
+    if (opt.undo !== false) pushUndo();
+    return rsRunWrite('fill', function () {
+      return fillRunPlan(plan, mode || 'auto', force, true).then(function (stat) { tail(stat); return true; });
     });
-  });
-  recalcAll(); renderGrid();
-  const tip = stat.series ? '序列填充' : (stat.formula ? '公式引用已随之调整' : '复制填充');
-  toast('已' + ({ down: '向下', up: '向上', left: '向左', right: '向右' })[dir] + '填充（' + tip + '）');
+  }
+  /* S6.27：同步小填充无法排队，忙碌中直接拒绝 */
+  if (typeof rsIsBusy === 'function' && rsIsBusy()) { toast('正在处理，请稍候'); return false; }
+  if (opt.undo !== false) pushUndo();
+  const stat = fillRunPlan(plan, mode || 'auto', force, false);
+  tail(stat);
   return true;
+}
+/* 执行计划：async=false 同步 forEach；async=true 分片让出（写入顺序不变）。
+   同步与异步共用 fillTaskGen / fillWriteDst，保证写入语义逐格一致。 */
+function fillRunPlan(plan, mode2, force, async) {
+  const stat = { series: 0, copy: 0, formula: 0 };
+  if (!async) {
+    plan.forEach(function (task) {
+      const srcs = task.src.map(p => getCell(p.r, p.c));
+      const gen = fillTaskGen(task, srcs, mode2, force);
+      stat[gen.type] = (stat[gen.type] || 0) + 1;
+      task.dst.forEach(function (d, i) { fillWriteDst(task, srcs, d, i, gen, mode2); });
+    });
+    return stat;
+  }
+  const yieldTo = (typeof defaultYieldToMain === 'function') ? defaultYieldToMain : function () { return Promise.resolve(); };
+  const sliceMs = FILL_SLICE_MS;
+  let t0 = Date.now(), ti = 0;
+  function next() {
+    while (ti < plan.length) {
+      const task = plan[ti++];
+      const srcs = task.src.map(p => getCell(p.r, p.c));
+      const gen = fillTaskGen(task, srcs, mode2, force);
+      stat[gen.type] = (stat[gen.type] || 0) + 1;
+      task.dst.forEach(function (d, i) { fillWriteDst(task, srcs, d, i, gen, mode2); });
+      if (Date.now() - t0 > sliceMs) { t0 = Date.now(); return Promise.resolve(yieldTo()).then(next); }
+      if (Date.now() - t0 > sliceMs) { t0 = Date.now(); return Promise.resolve().then(next); }
+    }
+    return Promise.resolve(stat);
+  }
+  return next();
 }
 /* 「填充」菜单命令：以选区首行（向下）/首列（向右）等为源，填满整个选区 */
 function fillCmd(dir, mode) {
@@ -290,9 +341,12 @@ function fillHandleRelease(p, opt) {
   if (opt.dbl) {
     const info = fillAutoInfo(ns);
     if (!info) { toast('未找到相邻的数据区域，无法自动填充'); return; }
-    if (fillExec(ns, 'down', info.to, 'auto', false, { undo: true })) {
-      showFillOptions({ ns: ns, dir: 'down', to: info.to, before: snapshotCompact(), mode: 'auto' });
-    }
+    const before = snapshotCompact();
+    const res = fillExec(ns, 'down', info.to, 'auto', false, { undo: true });
+    if (res && typeof res.then === 'function') res.then(function () {
+      showFillOptions({ ns: ns, dir: 'down', to: info.to, before: before, mode: 'auto' });
+    });
+    else if (res) showFillOptions({ ns: ns, dir: 'down', to: info.to, before: before, mode: 'auto' });
     return;
   }
   const d = fillDirOf(ns, p);
@@ -301,9 +355,11 @@ function fillHandleRelease(p, opt) {
      改用紧凑格式 v2——同样内容体积约 1/5、生成快约 6 倍，
      避免大工作簿上每次填充都冻结近 1 秒。 */
   const before = snapshotCompact();
-  if (fillExec(ns, d.dir, d.to, 'auto', !!opt.ctrl, { undo: true })) {
+  const res = fillExec(ns, d.dir, d.to, 'auto', !!opt.ctrl, { undo: true });
+  if (res && typeof res.then === 'function') res.then(function () {
     showFillOptions({ ns: ns, dir: d.dir, to: d.to, before: before, mode: 'auto' });
-  }
+  });
+  else if (res) showFillOptions({ ns: ns, dir: d.dir, to: d.to, before: before, mode: 'auto' });
 }
 /* 双击填充柄：按左侧（或右侧）相邻列的数据范围向下填满 */
 function fillAutoInfo(ns) {

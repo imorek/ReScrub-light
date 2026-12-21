@@ -1,6 +1,13 @@
 /* ===========================================================================
  * commands.js —— 各选项卡命令的具体实现（ACTIONS 续篇）
  * ---------------------------------------------------------------------------
+ * ⚠ S4 依赖声明（加载顺序即依赖图，index.html 顺序必须满足）：
+ *   - ACTIONS 声明于 charts.js（本文件注册进该表，charts.js 须先于本文件）；
+ *   - mergeSelection / mergeSameSel / mergeAcrossSel / unmergeSelection 声明于
+ *     actions.js（本文件直接引用，actions.js 须先于本文件）；
+ *   - normSel / pushUndo / ensureCell / getCell / markDirtyKey / internStyle /
+ *     refOf / colName 声明于 model.js / core.js。
+ *   test/load-order.assert.js 校验 index.html 顺序满足本声明。
  * 一、工作表与行列辅助：
  *   - addNewSheet / openRenameDialog 新建与重命名工作表
  *   - fillDir(dir) 按方向填充；copyCell 单元格复制
@@ -152,9 +159,9 @@ Object.assign(ACTIONS, {
   /* S6.56：合并五个菜单项接线到 actions.js 的真实实现（此前从未注册，点击只报「不可用」） */
   mergeCells: () => mergeSelection(false),
   mergeCenter: () => mergeSelection(true),
-  mergeSame: () => mergeSameSel(),
-  mergeAcross: () => mergeAcrossSel(),
-  unmergeCells: () => unmergeSelection(),
+  mergeSame: mergeSameSel,
+  mergeAcross: mergeAcrossSel,
+  unmergeCells: unmergeSelection,
   hideRow: function () { const ns = normSel(); CS().hideRows = CS().hideRows || {}; for (let r = ns.r1; r <= ns.r2; r++) CS().hideRows[r] = 1; renderGrid(); toast('已隐藏所选行'); },
   hideCol: function () { const ns = normSel(); CS().hideCols = CS().hideCols || {}; for (let c = ns.c1; c <= ns.c2; c++) { CS().hideCols[c] = 1; CS().cw[c] = 0.001; } layout(); renderGrid(); toast('已隐藏所选列'); },
   unhideAll: function () { pushUndo(); CS().hideRows = {}; CS().hideCols = {}; Object.keys(CS().cw).forEach(k => { if (CS().cw[k] < 1) delete CS().cw[k]; }); layout(); renderGrid(); toast('已取消隐藏'); },

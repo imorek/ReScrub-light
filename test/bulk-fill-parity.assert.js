@@ -24,7 +24,7 @@ const ctx = vm.createContext({
   },
   renderGrid() {}, renderSheetTabs() {}, updateUndoBtns() {}, layout() {}, invalidateGraph() {}, syncFxBar() {}
 });
-for (const f of ['model.js', 'formula.js', 'history.js', 'charts.js', 'commands.js', 'interaction.js', 'snapshot-v2.js']) {
+for (const f of ['model.js', 'formula.js', 'history.js', 'actions.js', 'charts.js', 'commands.js', 'interaction.js', 'snapshot-v2.js']) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), ctx, { filename: f });
 }
 const run = src => vm.runInContext(src, ctx, { filename: 'bulk-fill-parity(vm)' });

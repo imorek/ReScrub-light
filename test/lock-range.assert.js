@@ -9,24 +9,14 @@
  * 本测试锁定：区域表示、锁定真正拒改、解锁只解指定范围、全表锁定 O(1)。
  * 运行：node test/lock-range.assert.js
  * =========================================================================== */
-const fs = require('fs'), vm = require('vm'), path = require('path'), assert = require('assert');
-const ROOT = path.resolve(__dirname, '..');
-const toasts = [];
-const ctx = vm.createContext({
-  console, Math, Number, String, Boolean, Date, JSON, Object, Array, Map, Set, RegExp,
-  Error, TypeError, isNaN, parseInt, parseFloat, setTimeout, clearTimeout,
-  toast(msg) { toasts.push(String(msg)); },
-  document: {
-    addEventListener() {}, getElementById() { return { addEventListener() {}, classList: { toggle() {} }, style: {}, value: '', innerHTML: '' }; },
-    querySelectorAll() { return []; }, querySelector() { return null; }
-  },
-  renderGrid() {}, renderSheetTabs() {}, updateUndoBtns() {}, layout() {}, invalidateGraph() {}, syncFxBar() {}
+const { createHarness } = require('./harness');
+/* S1/S4：迁移到共享装载器——actions.js 在 commands.js 之前加载（依赖声明见 commands.js 顶部） */
+const h = createHarness({
+  files: ['model.js', 'formula.js', 'history.js', 'actions.js', 'commands.js']
 });
-ctx.ACTIONS = {};
-for (const f of ['model.js', 'formula.js', 'history.js', 'commands.js']) {
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), ctx, { filename: f });
-}
-const run = src => vm.runInContext(src, ctx, { filename: 'lock-range(vm)' });
+const ctx = h.ctx;
+const toasts = h.toasts;
+const run = h.run;
 let pass = 0, fail = 0;
 const bad = [];
 function ok(cond, name, detail) {

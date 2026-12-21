@@ -3,6 +3,11 @@
 > **2026-12-20 整理**：去除重复章节（S5 附录曾出现两次）、S6 归档按编号排序、
 > 「进行中 / 待办 / 已完成归档」分离、登记未提交的 S6.45；历史实测数字一律保留出处，不改写。
 >
+> **2026-12-21 增补**（S6.52–S6.55 归档）：A1/A2 环境阻塞解除（真实 Chrome 真机验证，
+> 系统已装 Chrome 150 被 Playwright `executablePath` 直连）；B4 块级聚合摘要缓存、
+> C2 自动换出默认翻开（用户拍板）、C3 填充异步化（含 fillExec 潜伏 bug 修复）均已完成；
+> CI 补接三个此前漏接入的断言文件（现 70 个全部接入），门禁升级为 10 步。
+>
 > **当前分支（`~/Item/ReScrub-light`）是唯一权威源**：代码评审、验证、测试都在这里进行。
 > 另一份副本 `~/Downloads/ReScrub-light-bd-202612112150` 的领先资产已全部合并进来（见 §六），它不再作为开发线。
 >
@@ -21,9 +26,9 @@
 | P2 | 工程卫生：低成本高回报 |
 | P3 | 规模化：依赖 P0 完成 |
 
-## 一、当前状态总览（2026-12-20 整理）
+## 一、当前状态总览（2026-12-21 更新）
 
-> 最新提交 `f675631`（S6.45）；S6.46（互斥单入口）已完成并随后提交。
+> 最新提交 `35543be`（文档审计）；S6.52–S6.55 均已完成并提交（归档见 §五）。
 > 本节数字全部引自各专项文档的实测记录（注明出处），本次整理不产生新测量。
 
 **门禁**：`bash test/ci.sh` 10 步（第 6 步串联全部断言脚本，`test/` 现有 **70** 个 `*.assert.js`（含 agg-b4 / block-idb-tx / block-row-move / fill-async——此前三个未接入 CI，S6.55 一并补上），含
@@ -46,14 +51,16 @@ S6.45 的 undo-baseline 29 条、S6.46 的 write-mutex 13 条、S6.47 的 agg-as
 
 **真实浏览器**（headless Firefox 162，S6.37 / S6.43）：应用启动 0 错误；异步排序/快照/重算/撤销全部正确；
 Blob Worker 与 Web Locks 可用且本项目 calc-worker 链路端到端验证通过。
-**IndexedDB 仍未在真实浏览器验证**（Firefox 内部错误，非本项目代码问题，见 §三 A1）。
+**IndexedDB 已在真实浏览器验证**（S6.52：系统 Chrome 150 + Playwright `executablePath`，
+13 条真机断言——保存去向、事务原子性、navigator.locks、多标签页、重载恢复；
+headless Firefox 的 IDB 内部错误为环境问题，非本项目代码）。
 
 ## 二、进行中
 
 > **进行中：无。** S6.45 已于 2026-12-20 修复缺陷、补齐断言、实测并提交
 > （归档见 §五，专项文档 `docs/undo-baseline.md`：基线构建 650 ms vs Map 版 1637 ms）。
 
-## 三、待办与未解决（2026-12-20 整理）
+## 三、待办与未解决（2026-12-21 更新）
 
 > 整理自各专项文档的「仍未解决」清单（`docs/audit-s6.md` §5/§8 及各 S6 专项文档 §4-§6），
 > 已剔除被后续工作解决的过期项（列入 §三-E 备案）。
@@ -650,6 +657,64 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
   （二次复杂度挂死）。详见 `docs/struct-block-move.md` 双树互证节。
 - 详见 `docs/struct-block-move.md`。
 
+### S6.51 B6 双树互证修复（2026-12-21 完成）
+
+- 与 `工程版-6ed0434`（另一套 B6 实现）交叉验证，移植其 `test/block-row-move.assert.js`（35 条）后
+  捕获并修复本地六个缺口：快速路径缺 assertHot（冷块 manifest 错位）；删除传 `-n`
+  （符号语义，splice 计数取 `Math.abs(n)`）；边界数学统一 `dn=Math.abs(n)`；
+  `remapLiveRows` 丢弃删除范围内 live 格；`markLiveMoved` 只跳 `r<at`（删除范围须登记旧坐标）；
+  异步标记从当前块续标（此前每片从列首重标 = 二次复杂度挂死）。
+- 断言 67 → 68；block-row-move 35/35、struct-differential 31/31、CI `--quick` 全绿、公式门禁 178/178。
+- 详见 `docs/struct-block-move.md` 双树互证节。
+
+### S6.52 A1/A2 环境解锁：真实 Chrome 真机验证（2026-12-21 完成）
+
+- 阻塞根因：headless Firefox 162 的 IDB 后台进程内部错误（7 种环境组合均同错，
+  非项目代码）；Playwright 自带 Chromium 下载在本网络超时。
+- 解锁路径：发现系统已装 Chrome 150（`/opt/google/chrome/chrome`，headless 可用），
+  Playwright 用 `executablePath` 直连——不需要下载自带浏览器。
+- 真机验证（`test/browser-verify-chrome.mjs`，13 条，CI 第 10 步）：应用冒烟（保存去向 =
+  indexeddb、如实上报）；A1——snapshots 记录直读、事务 abort 原子性、navigator.locks、
+  第二个标签页保存、整页重载 + `loadWorkbookIDB()` 恢复一致（崩溃恢复口径：app 设计上
+  重载后不自动恢复，恢复是用户主动操作）；A2——`worker-probe.html` 真实 Worker 通道 +
+  app-worker.js 端到端对拍逐字节一致。
+- CI 接入：第 10 步「真实浏览器验证（Chrome 可用时）」——无 Chrome 的环境跳过不判失败
+  （环境依赖项，与 jsdom 缺失同口径）。
+- 口径修正：「崩溃恢复」= 重启后 `loadWorkbookIDB()` 能把保存的数据读回来。
+
+### S6.53 B4 块级聚合摘要缓存（2026-12-21 完成）
+
+- 单列区间按 (列,块) 缓存摘要 `{sum,count,min,max,nonEmpty,product,hasF,epoch}`
+  （`st._aggSum`）：整块覆盖且命中 → O(1)/块，**不读块本体**；命中仍按格登记依赖。
+- 失效三源：脏块集合（`aggDirtyBlocks`，写入漏斗 getCell/ensureCell/markDirtyKey/
+  storeWriteRows 同步维护）、块内有公式格（逐格回退）、纪元 +1（dirtyKeys 清空 =
+  快照恢复等整簿重置，`bumpAggEpoch()`）。
+- 一致性口径：仅单列区间用摘要——多列区间保留行外层逐格，浮点累加顺序与 legacy
+  逐位一致（B3 承诺优先）；带谓词聚合（SUMIF）不适用仍走 B3 切片。
+- 实测（5 万行单列）：cold 22 ms → warm 0.35 ms/次（~63×）。
+- `test/agg-b4.assert.js` 29 条；`docs/agg-b4.md`。
+
+### S6.54 C2 自动换出默认翻开（2026-12-21 完成）
+
+- `BLOCK_OVERFLOW_AUTO` false → true。此前默认关闭的两个理由：① 逐块 IO 在几十万块
+  规模下耗时明显（S6.5 已压成 1 次事务）；② 「改变数据所在位置」的操作默认不该
+  悄悄替用户决定。①已由 A1 真机验证缓解，②由用户拍板（2026-12-21 确认翻开）。
+- 用户仍可在内存诊断面板显式关闭；`test/mem-watch.assert.js` 13 条
+  （含「显式关闭不换出」+「默认翻开」双向覆盖）；`docs/mem-watch.md` 同步。
+
+### S6.55 C3 填充异步化（2026-12-21 完成）
+
+- `fillExec`：`FILL_ASYNC_MIN`（8192）以上走 `rsRunWrite('fill', …)` 排队 +
+  分片让出（`FILL_SLICE_MS`=8），写入顺序与同步版逐格一致；口径沿用 B2——
+  忙碌闸 + FIFO 串行（排队期间编辑被拒，不存在取数窗口交错）；`pushUndo` 在
+  fn 内写入前执行；recalc/render/toast 与填充柄弹窗在 promise 完成后执行。
+- 顺带修复 S6.23 遗留的未定义变量 `t`——**每次真实填充**都抛 ReferenceError
+  （填充菜单路径全断，仅因无单测覆盖而长期存活），改为按写入结果判定。
+- 同步/异步共用 `fillTaskGen` / `fillWriteDst`，写入语义只有一份实现。
+- `test/fill-async.assert.js` 15 条；`docs/fill-async.md`。
+- **CI 补漏**：核查发现 `agg-b4` / `block-idb-tx` / `block-row-move` 三个断言文件
+  从未接入 CI 第 6 步——一并补上，现 70 个断言文件全部接入。
+
 ### 双树互证：对照树「工程版-1bf49f9」（已完成）
 
 - 门禁：先验对照树自身 CI——其 5 项失败经核实全为环境性（缺 jsdom、基线跨机型、非 git 仓库）。
@@ -678,11 +743,13 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 3. 阶段完成跑完整 `bash test/ci.sh`；
 4. 测试必须能区分错误实现：当前 68 条在对照代码上 63/68 是有效范例；
 5. 文档中的实测数字注明日期和场景，历史报告不随新结果悄悄改写，另加状态记录；
-6. 当前仓库是唯一权威源，对照目录只读，不直接在其中修改或安装依赖。
+6. 当前仓库是唯一权威源，对照目录只读，不直接在其中修改或安装依赖；
+7. 真实浏览器验证（Chrome 可用时）进 CI——环境依赖项缺失时跳过不判失败，不因
+   本机环境差异误红（与 jsdom 缺失同口径）。
 
 ### CI 一键门禁
 
-`bash test/ci.sh [--quick]`：9 步——① `node --check` 全部前端 js → ② `smoke.js` 加载冒烟 → ③ `formula.assert.js` → ④ `security.assert.js` → ⑤ `guard.assert.js` → ⑥ 全部语义断言脚本（history/calc/incremental/scale/stylepool/snapshot/recalc 及后续各 S6 专项，`test/` 现有 63 个 `*.assert.js`）→ ⑦ `py_compile` → ⑧ `server.assert.py` → ⑨ 30 万行基准（`--quick` 跳过）。任一环节失败整体退出 1。
+`bash test/ci.sh [--quick]`：10 步——① `node --check` 全部前端 js → ② `smoke.js` 加载冒烟 → ③ `formula.assert.js` → ④ `security.assert.js` → ⑤ `guard.assert.js` → ⑥ 全部语义断言脚本（history/calc/incremental/scale/stylepool/snapshot/recalc 及后续各 S6 专项，`test/` 现有 **70** 个 `*.assert.js`）→ ⑦ `py_compile` → ⑧ `server.assert.py` → ⑨ 30 万行基准（`--quick` 跳过）→ ⑩ **真实浏览器验证**（`test/browser-verify-chrome.mjs`，Chrome 可用时；无 Chrome 环境跳过不判失败，与 jsdom 缺失同口径）。任一环节失败整体退出 1。
 
 ## 七、合并记录（2026-12-11）
 

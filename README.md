@@ -38,29 +38,39 @@ ReScrub-light/
 │   ├── flows.css               流程管理：流程库面板 / 流程卡片 / 导入导出样式
 │   ├── nodecanvas.css          节点工作区：无限画布 / 节点卡片 / 分组节点库（搜索框）/ 预览窗口（列标 / 统计栏）样式
 │   └── errorlog.css            错误与运行日志：状态栏日志徽标 / 日志中心面板（级别筛选 / 搜索 / 堆栈详情 / 后端日志）样式
-├── js/
-│   ├── core.js                 基础工具（$ / $$ / el / toast / clamp）+ 图标库
-│   ├── ribbon.js               功能区数据（RIBBON）与渲染
-│   ├── model.js                表格数据模型（纯数据，无 DOM）
-│   ├── render.js               网格渲染与视图同步
-│   ├── formula.js              公式引擎（解析 + 求值 + 内置函数表 FN）
-│   ├── interaction.js          选区、填充柄、行列宽高拖拽、单元格编辑
-│   ├── history.js              撤销/重做、剪贴板、名称框与编辑栏
-│   ├── structure.js            插入/删除行列、格式应用、工作表标签
-│   ├── menu.js                 弹出菜单系统（MENUS 菜单内容）
-│   ├── actions.js              动作分发、缩放与自适应、常用格式辅助
-│   ├── dialogs.js              对话框系统（DIALOGS）+ 系统设置表单
-│   ├── charts.js               查找/排序/打印等辅助 + 图表浮层 + 动作表第一批
-│   ├── commands.js             工作表辅助 + 动作表续篇（Object.assign(ACTIONS,…)）
-│   ├── sidepanel.js            右侧任务窗格 + 操作记录器 Recorder
-│   ├── formulahelp.js          公式助手：函数说明、候选补全、参数提示、鼠标拾取
-│   ├── backend.js              可选本地数据增强服务客户端（Python 3.13）
-│   ├── fill.js                 单元格数据填充引擎（序列识别 / 拖拽 / 双击 / 智能填充）
-│   ├── conditional.js          条件格式（突出显示 / 数据条 / 色阶 / 图标集 / 规则管理）
-│   ├── flows.js                流程库与流程管理（录制步骤导入导出 / 分享复现 / 流程包数据）
-│   ├── nodecanvas.js           节点工作区（无限画布 + 拖拽连线 + 42 个 Excel 操作节点 / 分组节点库 + 数据源接文件 + 标题行数 + 布局便捷工具 + 上 60% 预览窗口）
-│   ├── bootstrap.js            初始化、全局事件与快捷键、启动入口 boot()（按阶段逐项兜底）
-│   └── errorlog.js             全局错误捕获与运行日志中心 RSLog、日志面板、诊断入口
+├── js/                          32 个模块（下列顺序 = index.html 加载序）
+│   ├── capabilities.js          CAPABILITIES 能力表（占位/不支持动作的单一事实源，runAction 查表）
+│   ├── core.js                  基础工具（$ / $$ / el / toast / clamp）+ 图标库
+│   ├── ribbon.js                功能区数据（RIBBON）与渲染
+│   ├── model.js                 表格数据模型（纯数据，无 DOM）+ 忙碌闸 rsRunWrite / 受控切表入口
+│   ├── file-io.js               文件编码探测、CSV 解析、xlsx XML 解析（含共享串流式）
+│   ├── file-io-stream.js        xlsx ZIP 分段解压与按行块流式交付
+│   ├── snapshot-v2.js           紧凑快照 v2（列块 + 稀疏覆盖层）与异步分片出口
+│   ├── block-overflow.js        冷块换入换出、堆水位、Block 持久化（IndexedDB/localStorage）
+│   ├── mem-watch.js             内存水位观测与换出触发
+│   ├── render.js                网格渲染与视图同步 + 大选区统计后台化
+│   ├── formula.js               公式引擎（解析 + 求值 + FN 函数表 + 依赖图 + 跨表 CROSS_DEP）
+│   ├── calc-kernel.js           后台计算内核（排序索引 / 聚合，Worker 与主线程共用）
+│   ├── calc-worker.js           CalcWorker 通道（Blob Worker、探测、超时回退）
+│   ├── interaction.js           选区、填充柄、行列宽高拖拽、单元格编辑
+│   ├── history.js               撤销/重做、剪贴板、名称框与编辑栏、快照 restore
+│   ├── structure.js             插入/删除行列、格式应用、工作表标签（同步 + 异步分片）
+│   ├── menu.js                  弹出菜单系统（MENUS 菜单内容）
+│   ├── actions.js               动作分发、缩放与自适应、SYS_CFG 与 applySysCfg 唯一应用点
+│   ├── dialogs.js               对话框系统（DIALOGS）+ 系统设置/自动保存统一表单
+│   ├── charts.js                查找/排序/打印等辅助 + 图表浮层 + 动作表第一批
+│   ├── commands.js              工作表辅助 + ACTIONS 集中注册（S5）+ 筛选谓词与分片扫描
+│   ├── sidepanel.js             右侧任务窗格 + 操作记录器 Recorder
+│   ├── formulahelp.js           公式助手：函数说明、候选补全、参数提示、鼠标拾取
+│   ├── stream-import.js         CSV/JSON 流式导入（行块交付、编码探测）
+│   ├── backend.js               本地数据增强客户端 + IndexedDB 保存 + 自动保存调度
+│   ├── fill.js                  单元格数据填充引擎（序列识别 / 拖拽 / 双击 / 智能填充 / 异步分片）
+│   ├── conditional.js           条件格式（突出显示 / 数据条 / 色阶 / 图标集 / 规则管理）
+│   ├── flows.js                 流程库与流程管理（录制导入导出 / 分享复现 / pre 统一 v2）
+│   ├── nodecanvas.js            节点工作区（无限画布 + 拖拽连线 + Excel 操作节点）
+│   ├── tabletools.js            表格拆分与合并工具
+│   ├── bootstrap.js             初始化、全局事件与快捷键、启动入口 boot()（按阶段逐项兜底）
+│   └── errorlog.js              全局错误捕获与运行日志中心 RSLog、日志面板、诊断入口
 ├── server/
 │   ├── server.py                  可选本地数据增强 HTTP 服务（仅监听 127.0.0.1）
 │   ├── README.md                  服务启动与接口说明
@@ -71,10 +81,12 @@ ReScrub-light/
 ├── test/
 │   ├── ci.sh                      最小 CI 入口：bash test/ci.sh
 │   ├── smoke.js                   加载冒烟（两版真机加载，10 秒内发现白屏类回归）
-│   ├── formula.assert.js          公式引擎断言（53 条）
+│   ├── formula.assert.js          公式引擎断言（178 条）
 │   ├── security.assert.js         安全断言（转义 / 口令不进快照与分享码）
 │   ├── guard.assert.js            加载期防护断言（缺文件必须可见报错）
 │   ├── server.assert.py           可选后端接口断言（版本 / 跨站拦截 / 413 上限）
+│   ├── *.assert.js                共 94 个断言文件，全部接入 ci.sh 第 6 步（逐条独立判失败）
+│   ├── harness.js                 共享 vm 装载器（createHarness：DOM 桩 / toast 记录器）
 │   └── bench.js                   30 万行性能基准（3 轮中位数，可 --save/--baseline 判劣化）
 └── LICENSE                        本项目许可（MIT；第三方库许可见 vendors/README.md）
 ```
@@ -83,33 +95,44 @@ ReScrub-light/
 
 ## 三、模块职责与依赖
 
-加载顺序**严格按文件名编号**，不可调换。依赖一律是「向后依赖」：只引用比自己
-编号小的文件。
+加载顺序**严格按 index.html 的 script 序**（下表序号），不可调换。依赖一律是「向后依赖」：
+顶层立即执行的语句只引用编号更小的文件（`test/load-order.assert.js` 门禁校验）。
+函数体内的前向引用允许（运行时才解析），如 commands.js 注册 fill.js 的实现。
 
 | 序号 | 文件 | 职责 | 依赖 |
 |---|---|---|---|
-| 01 | core.js | 工具函数、SVG 图标库 `I`、`ico()` | — |
-| 02 | ribbon.js | 功能区数据 `RIBBON`、`B()/S()/T()`、`renderRibbon()` | 01 |
-| 03 | model.js | `sheets`、`getCell/ensureCell`、`layout()`、列名与地址换算 | — |
-| 04 | render.js | `renderGrid()`、`fmtValue()`、选区绘制、状态栏统计、编辑栏同步 | 01、03 |
-| 05 | formula.js | `tokenize()`、`evalFormula()`、函数表 `FN`、`recalcAll()` | 03 |
-| 06 | interaction.js | 命中测试、选择、填充柄（含双击判定）、拖拽列宽行高、`startEdit/commitEdit` | 04、05 |
-| 07 | history.js | 快照式撤销重做、复制粘贴、移动、名称框/编辑栏绑定 | 06 |
-| 08 | structure.js | 插入删除行列与单元格、格式应用、工作表标签 | 07 |
-| 09 | menu.js | `showMenu()`、`showMenuFrom()`、菜单内容 `MENUS` | 02 |
-| 10 | actions.js | `runAction()`、`zoomTo()`、自适应缩放、`SYS_CFG` 与格式辅助 | 09 |
-| 11 | dialogs.js | `openDialog()`、`DIALOGS`、系统设置表单 `sysCfgBody()` | 10 |
-| 12 | charts.js | 查找替换/排序/打印预览、`addChartWindow()`、动作表第一批 | 11 |
-| 13 | commands.js | `addNewSheet()` 等辅助、动作表续篇 | 12 |
-| 14 | sidepanel.js | 任务窗格 `sidePanel`、操作记录器 `Recorder`、面板同步 | 10、12 |
-| 15 | formulahelp.js | 帮助表 `FX_FN`、`fxMatch`、`fxHelpKey/Input/Hide`、鼠标拾取 `fxPickDown/Up` | 05、06、07 |
-| 16 | backend.js | 本地服务客户端 `beCall`、`beParseCsv`、`openDataBoostDlg()`、`initBackend()` | 01、10 |
-| 17 | fill.js | 序列识别 `fillGenSeries`、拖拽 `fillHandleRelease`、双击 `fillAutoInfo`、智能填充 `flashFillRun`、填充选项浮钮 | 03、05、06 |
-| 18 | conditional.js | 规则匹配 `cfMatch`、渲染钩子 `condPaint`、规则对话框与管理、动作注册 | 03、04、07、09、11 |
-| 19 | flows.js | 流程库存储 `flowsLoad/flowsWrite`、流程包 `flowPackFromRecorder`、解析 `flowParseText`、复现 `flowLoadToRecorder`、管理面板 `openFlowsMgr()`、`initFlows()` | 03、05、07、09、11、14 |
-| 20 | nodecanvas.js | 节点分类 `NC_CATS` 与类型表 `NC_TYPES`（42 节点）、多输入表 `NC_MULTI`、行列范围解析 `ncRowSpan/ncColSpan`、分组节点库 `ncRenderPalette/ncPalGroups/ncRenderPalGroups`、单输入执行 `ncApplyNode`、多输入执行 `ncApplyMulti`、无限画布 `NC`、拖拽连线 `ncAddEdge/ncDelEdge`、拓扑执行 `ncTopo()/ncRun()`、数据源读文件 `ncPickFile/ncUnzipXlsx`、表头行数 `ncHeadRows`、预览渲染 `ncRenderPreview`、节点自适应 `ncNodeWidth/ncZoomFit`、布局便捷工具 `ncAutoLayout/ncSnapAllToGrid/ncResetView/ncToggleSnap/ncLayoutLevels`、`openNodeWorkspace()`、`initNodeCanvas()` | 01、03、04、19 |
-| 21 | bootstrap.js | 初始化、快捷键、`boot()`：把「界面框架 / 任务窗格 / 公式助手 / 数据填充 / 条件格式 / 流程库 / 节点工作区 / 本地服务」逐阶段独立兜底，任一阶段失败只记日志、不影响整机启动 | 全部 |
-| 22 | errorlog.js | 全局错误捕获（`error` / `unhandledrejection` / 资源加载失败）、`console.error` 与 `console.warn` 镜像、运行日志中心 `RSLog`（`log` `debug` `info` `warn` `error` `safe` `wrap` `list` `counts` `clear` `text` `download` `backend`）、日志面板与后端日志视图 | 01、10 |
+| 01 | capabilities.js | CAPABILITIES 能力表（占位/不支持动作单一事实源） | — |
+| 02 | core.js | 工具函数、SVG 图标库 `I`、`ico()` | — |
+| 03 | ribbon.js | 功能区数据 `RIBBON`、`B()/S()/T()`、`renderRibbon()` | 02 |
+| 04 | model.js | `sheets`、`getCell/ensureCell`、列块存储、忙碌闸 `rsRunWrite`、受控切表 | 02 |
+| 05 | file-io.js | 编码探测、CSV/xlsx XML 解析、共享串流式 `xlsxSharedStream` | 02 |
+| 06 | file-io-stream.js | xlsx ZIP 分段解压、按行块流式交付 `xlsxReadSheets` | 05 |
+| 07 | snapshot-v2.js | 紧凑快照 v2 与异步分片 `snapshotCompactAsync` | 04 |
+| 08 | block-overflow.js | 冷块换入换出、堆水位、Block 持久化 | 04 |
+| 09 | mem-watch.js | 内存水位观测与换出触发 | 08 |
+| 10 | render.js | `renderGrid()`、选区绘制、状态栏统计（大选区走 Worker） | 02、04 |
+| 11 | formula.js | `tokenize/evalFormula/FN`、依赖图、跨表 `CROSS_DEP`、异步重算 | 04、07 |
+| 12 | calc-kernel.js | 后台计算内核（排序索引/聚合，Worker 与主线程共用） | — |
+| 13 | calc-worker.js | `CalcWorker` 通道（Blob Worker、探测、超时回退） | 12 |
+| 14 | interaction.js | 命中测试、选择、填充柄、拖拽列宽行高、`startEdit/commitEdit` | 10、11 |
+| 15 | history.js | 撤销重做、剪贴板、名称框/编辑栏、`restore()` 双格式 | 14 |
+| 16 | structure.js | 插入删除行列与单元格（同步 + 异步分片）、格式应用、工作表标签 | 15 |
+| 17 | menu.js | `showMenu()/showMenuFrom()`、菜单内容 `MENUS` | 03 |
+| 18 | actions.js | `runAction()`、缩放自适应、`SYS_CFG`、`applySysCfg()` 唯一应用点 | 17、01 |
+| 19 | dialogs.js | `openDialog()`、`DIALOGS`、系统设置/自动保存统一表单 | 18 |
+| 20 | charts.js | 查找替换/排序/打印预览、`addChartWindow()`、ACTIONS 声明 | 19 |
+| 21 | commands.js | 工作表辅助、ACTIONS 集中注册（S5）、筛选谓词与分片扫描 | 20、18 |
+| 22 | sidepanel.js | 任务窗格、操作记录器 `Recorder`、面板同步 | 18、20 |
+| 23 | formulahelp.js | 帮助表 `FX_FN`、候选补全、参数提示、鼠标拾取 | 11 |
+| 24 | stream-import.js | CSV/JSON 流式导入（行块交付、编码探测） | 05 |
+| 25 | backend.js | 本地服务客户端、IndexedDB 保存、自动保存调度 `beAutoSaveSchedule` | 07、18 |
+| 26 | fill.js | 序列识别、拖拽/双击填充、智能填充、异步分片（覆盖 commands 优化实现） | 21、25 |
+| 27 | conditional.js | 规则匹配 `cfMatch`、渲染钩子 `condPaint`、规则管理 | 04、10、15 |
+| 28 | flows.js | 流程库、流程包打包/解析、`flowLoadToRecorder`（pre 统一 v2） | 15、22 |
+| 29 | nodecanvas.js | 节点工作区（无限画布 + 拖拽连线 + Excel 操作节点） | 18 |
+| 30 | tabletools.js | 表格拆分与合并工具 | 15、18 |
+| 31 | bootstrap.js | 初始化、快捷键、`boot()` 逐阶段兜底、导入主流程 | 全部 |
+| 32 | errorlog.js | 全局错误捕获、`RSLog` 日志中心、日志面板与后端日志视图 | 02、18 |
 
 > 关键约定：跨文件的顶层 `const / let` 声明共享同一个全局作用域，因此函数之间可以
 > 直接互相调用；但**顶层立即执行的语句只能引用编号更小的文件里的定义**（新增代码
@@ -593,7 +616,7 @@ bash test/ci.sh
 |---|---|---|
 | 1 | `node --check` 全部 js | 语法错误、括号不闭合这类硬错误 |
 | 2 | `test/smoke.js` | 两版真机加载：加载期无脚本错误、关键模块齐全、`boot()` 各阶段全成功、动作表达标 |
-| 3 | `test/formula.assert.js` | 公式引擎：百分比、`TEXTJOIN`、日期函数、除零与越界错误码等 53 条 |
+| 3 | `test/formula.assert.js` | 公式引擎：百分比、`TEXTJOIN`、日期函数、除零与越界错误码等 178 条 |
 | 4 | `test/security.assert.js` | `esc()` 转义、单元格原文进属性前转义、口令字段遮蔽、导出剔除 `password` |
 | 5 | `test/guard.assert.js` | 加载期防护：正常时 `__rsReady === true`，缺文件时必须出现可见错误卡片 |
 | 6 | `python3 -m py_compile server/server.py` | 可选后端语法 |
@@ -644,7 +667,7 @@ git commit -m "说明本次改了什么"
 - `.gitattributes` 统一按 LF 归一化换行，`vendors/*.min.js` 按二进制处理，
   避免 Windows 与 Linux 协作时出现「整个文件全行改动」的假 diff。
 - 修改模块时遵守加载顺序约定：**编号即加载顺序、只向后依赖**；
-  新增文件请取下一个未占用的编号（当前最大为 `errorlog.js`）。
+  新增文件在 index.html 里插到依赖它的最早模块之前，并同步本表与 `test/load-order.assert.js`。
 - 提交信息建议写明改动模块与目的，例如
   `feat(sidepanel): 删除记录步骤时连同其后步骤一起截断`。
 

@@ -23,6 +23,9 @@ desktop.ini
 # ---- 本地临时 / 备份 / 日志 ----
 *.log
 *.tmp
+# 一次性补丁脚本（.tmp-*.js 后缀躲过 *.tmp 规则——互证报告 §1 教训）
+*.tmp-*.js
+test/.tmp-*
 *.bak
 *.orig
 *.rej

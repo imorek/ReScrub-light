@@ -17,11 +17,19 @@
 #       --quick 跳过 30 万行规模基准（省一两分钟）
 #
 # 环境说明
-#   - jsdom 未安装时，smoke.js 自动退到零依赖的 vm 加载器，门禁不会失效；
+#   - jsdom 未安装时，smoke.js 自动退到零依赖的 vm 加载器，但 fileio / flow-pre-v2 /
+#     auto-save 等真机断言会失败——克隆/解压后先执行：cd test && npm i jsdom
+#     （已装在其他目录时可用 NODE_PATH=/path/to/node_modules bash test/ci.sh）；
 #   - 本机 PYTHONHOME/PYTHONPATH 异常时，python 步骤会自动用 env -u 重试；
 #   - 可选后端未启动时，server.assert.py 会自行拉起临时实例，不需要手工准备。
 # ===========================================================================
 set -u
+
+# 前置依赖提示（互证报告 §5.3：zip/clone 不带 node_modules，裸跑必现 4 项失败）
+if ! node -e "require('jsdom')" 2>/dev/null && [ -z "${NODE_PATH:-}" ] && [ ! -d test/node_modules/jsdom ]; then
+  echo "提示：未检测到 jsdom——真机断言会失败。先执行：cd test && npm i jsdom"
+  echo "      （或 NODE_PATH=/path/to/node_modules bash test/ci.sh）"
+fi
 set -o pipefail          # 每一步都管道到 tail，没有它测试失败会被 tail 的退出码掩盖
 cd "$(dirname "$0")/.." || exit 2
 ROOT="$(pwd)"
@@ -66,7 +74,101 @@ run_node "3/10 公式引擎断言"     test/formula.assert.js
 run_node "4/10 安全断言"        test/security.assert.js
 run_node "5/10 加载期防护断言"   test/guard.assert.js
 step "6/10 撤销、增量、样式、快照、导入、Block、容量扩容、表格工具、记录器与基准基线自检断言"
-if node test/history.assert.js 2>&1 | tail -8 && node test/legacy-memo.assert.js 2>&1 | tail -5 && node test/calc.assert.js 2>&1 | tail -5 && node test/incremental.assert.js 2>&1 | tail -6 && node test/scale.assert.js 2>&1 | tail -12 && node test/undo-gate.assert.js 2>&1 | tail -6 && node test/undo-baseline.assert.js 2>&1 | tail -6 && node test/write-mutex.assert.js 2>&1 | tail -6 && node test/agg-async.assert.js 2>&1 | tail -6 && node test/sort.assert.js 2>&1 | tail -5 && node test/stylepool.assert.js 2>&1 | tail -12 && node test/snapshot.assert.js 2>&1 | tail -12 && node test/recalc.assert.js 2>&1 | tail -6 && node test/stream-import.assert.js 2>&1 | tail -4 && node test/import.assert.js 2>&1 | tail -6 && node test/idb.assert.js 2>&1 | tail -10 && node test/stream-backend.assert.js 2>&1 | tail -5 && node test/summary-client.assert.js 2>&1 | tail -8 && node test/block-overflow.assert.js 2>&1 | tail -8 && node test/block-race.assert.js 2>&1 | tail -6 && node test/block-manifest.assert.js 2>&1 | tail -6 && node test/block-view.assert.js 2>&1 | tail -6 && node test/block-shared-str.assert.js 2>&1 | tail -6 && node test/gridgrow.assert.js 2>&1 | tail -6 && node test/gridgrow-io.assert.js 2>&1 | tail -8 && node test/fileio.assert.js 2>&1 | tail -8 && node test/recorder-truncate.assert.js 2>&1 | tail -8 && node test/flow-pre-v2.assert.js 2>&1 | tail -5 && node test/tabletools.assert.js 2>&1 | tail -8 && node test/bench-baseline.assert.js 2>&1 | tail -8 && node test/restore-bulk.assert.js 2>&1 | tail -5 && node test/snapshot-v2.assert.js 2>&1 | tail -5 && node test/mem-watch.assert.js 2>&1 | tail -5 && node test/block-batch.assert.js 2>&1 | tail -5 && node test/snapshot-async.assert.js 2>&1 | tail -5 && node test/recalc-async.assert.js 2>&1 | tail -5 && node test/snapshot-diff-parity.assert.js 2>&1 | tail -5 && node test/struct-async.assert.js 2>&1 | tail -5 && RS_DIFF_BATCHES=5 node test/struct-differential.assert.js 2>&1 | tail -5 && node test/cells-enum.assert.js 2>&1 | tail -5 && node test/lock-range.assert.js 2>&1 | tail -5 && node test/format-bulk.assert.js 2>&1 | tail -5 && node test/bulk-writes.assert.js 2>&1 | tail -5 && node test/paste-bulk.assert.js 2>&1 | tail -5 && node test/calc-nolive.assert.js 2>&1 | tail -5 && node test/undo-writeback.assert.js 2>&1 | tail -5 && node test/busy-gate.assert.js 2>&1 | tail -5 && node test/multitab-conflict.assert.js 2>&1 | tail -5 && node test/live-bloat-guard.assert.js 2>&1 | tail -5 && node test/bulk-fill-parity.assert.js 2>&1 | tail -5 && node test/block-idb-tx.assert.js 2>&1 | tail -6 && node test/block-row-move.assert.js 2>&1 | tail -5 && node test/agg-b4.assert.js 2>&1 | tail -5 && node test/fill-async.assert.js 2>&1 | tail -5 && node test/action-honesty.assert.js 2>&1 | tail -5 && node test/dialog-foot.assert.js 2>&1 | tail -5 && node test/chart-create.assert.js 2>&1 | tail -5 && node test/html-escape.assert.js 2>&1 | tail -5 && node test/capabilities-matrix.assert.js 2>&1 | tail -5 && node test/load-order.assert.js 2>&1 | tail -5 && node test/write-path-whitelist.assert.js 2>&1 | tail -5 && node test/single-file-build.assert.js 2>&1 | tail -5 && node test/singlefile-sync.assert.js 2>&1 | tail -5 && node test/save-chain.assert.js 2>&1 | tail -5 && node test/auto-save-unify.assert.js 2>&1 | tail -5 && node test/save-real.assert.js 2>&1 | tail -5 && node test/calc-worker-probe.assert.js 2>&1 | tail -5 && node test/aggregate-parity.assert.js 2>&1 | tail -5 && node test/mutator-guard.assert.js 2>&1 | tail -5 && RS_DIFF_BATCHES=5 node test/recalc-differential.assert.js 2>&1 | tail -5 && RS_DIFF_BATCHES=5 node test/async-snapshot-differential.assert.js 2>&1 | tail -5 && node test/sort-async.assert.js 2>&1 | tail -5 && node test/async-ui-wiring.assert.js 2>&1 | tail -5 && node test/calc-worker.assert.js 2>&1 | tail -5 && node test/calc-shard.assert.js 2>&1 | tail -5 && node test/worker-probe.assert.js 2>&1 | tail -5 && node test/worker-transfer-probe.assert.js 2>&1 | tail -5 && node test/nodecanvas-tools.assert.js 2>&1 | tail -5 && node test/json-open.assert.js 2>&1 | tail -5 && node test/filter-reapply.assert.js 2>&1 | tail -5 && node test/lock-persist.assert.js 2>&1 | tail -5 && node test/sheet-protect.assert.js 2>&1 | tail -5 && node test/filter-match.assert.js 2>&1 | tail -5 && node test/replace-local-recalc.assert.js 2>&1 | tail -5 && node test/heap-evict-trigger.assert.js 2>&1 | tail -5 && node test/flow-replay-async.assert.js 2>&1 | tail -5 && node test/range-dep.assert.js 2>&1 | tail -5; then :; else mark_fail "history-calc-incremental-scale-stylepool-snapshot-recalc"; fi
+# 互证报告 §5.1：原为一条 && 长链——任一断言偶发失败即整步失败且后续不再执行。
+# 改为逐条独立执行、独立记失败：一处失败不拖垮其余断言的回归防护。
+S6_FAIL=0
+if node test/history.assert.js 2>&1 | tail -8; then :; else mark_fail "test/history.assert.js"; S6_FAIL=1; fi
+if node test/legacy-memo.assert.js 2>&1 | tail -5; then :; else mark_fail "test/legacy-memo.assert.js"; S6_FAIL=1; fi
+if node test/calc.assert.js 2>&1 | tail -5; then :; else mark_fail "test/calc.assert.js"; S6_FAIL=1; fi
+if node test/incremental.assert.js 2>&1 | tail -6; then :; else mark_fail "test/incremental.assert.js"; S6_FAIL=1; fi
+if node test/scale.assert.js 2>&1 | tail -12; then :; else mark_fail "test/scale.assert.js"; S6_FAIL=1; fi
+if node test/undo-gate.assert.js 2>&1 | tail -6; then :; else mark_fail "test/undo-gate.assert.js"; S6_FAIL=1; fi
+if node test/undo-baseline.assert.js 2>&1 | tail -6; then :; else mark_fail "test/undo-baseline.assert.js"; S6_FAIL=1; fi
+if node test/write-mutex.assert.js 2>&1 | tail -6; then :; else mark_fail "test/write-mutex.assert.js"; S6_FAIL=1; fi
+if node test/agg-async.assert.js 2>&1 | tail -6; then :; else mark_fail "test/agg-async.assert.js"; S6_FAIL=1; fi
+if node test/sort.assert.js 2>&1 | tail -5; then :; else mark_fail "test/sort.assert.js"; S6_FAIL=1; fi
+if node test/stylepool.assert.js 2>&1 | tail -12; then :; else mark_fail "test/stylepool.assert.js"; S6_FAIL=1; fi
+if node test/snapshot.assert.js 2>&1 | tail -12; then :; else mark_fail "test/snapshot.assert.js"; S6_FAIL=1; fi
+if node test/recalc.assert.js 2>&1 | tail -6; then :; else mark_fail "test/recalc.assert.js"; S6_FAIL=1; fi
+if node test/stream-import.assert.js 2>&1 | tail -4; then :; else mark_fail "test/stream-import.assert.js"; S6_FAIL=1; fi
+if node test/import.assert.js 2>&1 | tail -6; then :; else mark_fail "test/import.assert.js"; S6_FAIL=1; fi
+if node test/idb.assert.js 2>&1 | tail -10; then :; else mark_fail "test/idb.assert.js"; S6_FAIL=1; fi
+if node test/stream-backend.assert.js 2>&1 | tail -5; then :; else mark_fail "test/stream-backend.assert.js"; S6_FAIL=1; fi
+if node test/summary-client.assert.js 2>&1 | tail -8; then :; else mark_fail "test/summary-client.assert.js"; S6_FAIL=1; fi
+if node test/block-overflow.assert.js 2>&1 | tail -8; then :; else mark_fail "test/block-overflow.assert.js"; S6_FAIL=1; fi
+if node test/block-race.assert.js 2>&1 | tail -6; then :; else mark_fail "test/block-race.assert.js"; S6_FAIL=1; fi
+if node test/block-manifest.assert.js 2>&1 | tail -6; then :; else mark_fail "test/block-manifest.assert.js"; S6_FAIL=1; fi
+if node test/block-view.assert.js 2>&1 | tail -6; then :; else mark_fail "test/block-view.assert.js"; S6_FAIL=1; fi
+if node test/block-shared-str.assert.js 2>&1 | tail -6; then :; else mark_fail "test/block-shared-str.assert.js"; S6_FAIL=1; fi
+if node test/gridgrow.assert.js 2>&1 | tail -6; then :; else mark_fail "test/gridgrow.assert.js"; S6_FAIL=1; fi
+if node test/gridgrow-io.assert.js 2>&1 | tail -8; then :; else mark_fail "test/gridgrow-io.assert.js"; S6_FAIL=1; fi
+if node test/fileio.assert.js 2>&1 | tail -8; then :; else mark_fail "test/fileio.assert.js"; S6_FAIL=1; fi
+if node test/recorder-truncate.assert.js 2>&1 | tail -8; then :; else mark_fail "test/recorder-truncate.assert.js"; S6_FAIL=1; fi
+if node test/flow-pre-v2.assert.js 2>&1 | tail -5; then :; else mark_fail "test/flow-pre-v2.assert.js"; S6_FAIL=1; fi
+if node test/tabletools.assert.js 2>&1 | tail -8; then :; else mark_fail "test/tabletools.assert.js"; S6_FAIL=1; fi
+if node test/bench-baseline.assert.js 2>&1 | tail -8; then :; else mark_fail "test/bench-baseline.assert.js"; S6_FAIL=1; fi
+if node test/restore-bulk.assert.js 2>&1 | tail -5; then :; else mark_fail "test/restore-bulk.assert.js"; S6_FAIL=1; fi
+if node test/snapshot-v2.assert.js 2>&1 | tail -5; then :; else mark_fail "test/snapshot-v2.assert.js"; S6_FAIL=1; fi
+if node test/mem-watch.assert.js 2>&1 | tail -5; then :; else mark_fail "test/mem-watch.assert.js"; S6_FAIL=1; fi
+if node test/block-batch.assert.js 2>&1 | tail -5; then :; else mark_fail "test/block-batch.assert.js"; S6_FAIL=1; fi
+if node test/snapshot-async.assert.js 2>&1 | tail -5; then :; else mark_fail "test/snapshot-async.assert.js"; S6_FAIL=1; fi
+if node test/recalc-async.assert.js 2>&1 | tail -5; then :; else mark_fail "test/recalc-async.assert.js"; S6_FAIL=1; fi
+if node test/snapshot-diff-parity.assert.js 2>&1 | tail -5; then :; else mark_fail "test/snapshot-diff-parity.assert.js"; S6_FAIL=1; fi
+if node test/struct-async.assert.js 2>&1 | tail -5; then :; else mark_fail "test/struct-async.assert.js"; S6_FAIL=1; fi
+if RS_DIFF_BATCHES=5 node test/struct-differential.assert.js 2>&1 | tail -5; then :; else mark_fail "test/struct-differential.assert.js"; S6_FAIL=1; fi
+if node test/cells-enum.assert.js 2>&1 | tail -5; then :; else mark_fail "test/cells-enum.assert.js"; S6_FAIL=1; fi
+if node test/lock-range.assert.js 2>&1 | tail -5; then :; else mark_fail "test/lock-range.assert.js"; S6_FAIL=1; fi
+if node test/format-bulk.assert.js 2>&1 | tail -5; then :; else mark_fail "test/format-bulk.assert.js"; S6_FAIL=1; fi
+if node test/bulk-writes.assert.js 2>&1 | tail -5; then :; else mark_fail "test/bulk-writes.assert.js"; S6_FAIL=1; fi
+if node test/paste-bulk.assert.js 2>&1 | tail -5; then :; else mark_fail "test/paste-bulk.assert.js"; S6_FAIL=1; fi
+if node test/calc-nolive.assert.js 2>&1 | tail -5; then :; else mark_fail "test/calc-nolive.assert.js"; S6_FAIL=1; fi
+if node test/undo-writeback.assert.js 2>&1 | tail -5; then :; else mark_fail "test/undo-writeback.assert.js"; S6_FAIL=1; fi
+if node test/busy-gate.assert.js 2>&1 | tail -5; then :; else mark_fail "test/busy-gate.assert.js"; S6_FAIL=1; fi
+if node test/multitab-conflict.assert.js 2>&1 | tail -5; then :; else mark_fail "test/multitab-conflict.assert.js"; S6_FAIL=1; fi
+if node test/live-bloat-guard.assert.js 2>&1 | tail -5; then :; else mark_fail "test/live-bloat-guard.assert.js"; S6_FAIL=1; fi
+if node test/bulk-fill-parity.assert.js 2>&1 | tail -5; then :; else mark_fail "test/bulk-fill-parity.assert.js"; S6_FAIL=1; fi
+if node test/block-idb-tx.assert.js 2>&1 | tail -6; then :; else mark_fail "test/block-idb-tx.assert.js"; S6_FAIL=1; fi
+if node test/block-row-move.assert.js 2>&1 | tail -5; then :; else mark_fail "test/block-row-move.assert.js"; S6_FAIL=1; fi
+if node test/agg-b4.assert.js 2>&1 | tail -5; then :; else mark_fail "test/agg-b4.assert.js"; S6_FAIL=1; fi
+if node test/fill-async.assert.js 2>&1 | tail -5; then :; else mark_fail "test/fill-async.assert.js"; S6_FAIL=1; fi
+if node test/action-honesty.assert.js 2>&1 | tail -5; then :; else mark_fail "test/action-honesty.assert.js"; S6_FAIL=1; fi
+if node test/dialog-foot.assert.js 2>&1 | tail -5; then :; else mark_fail "test/dialog-foot.assert.js"; S6_FAIL=1; fi
+if node test/chart-create.assert.js 2>&1 | tail -5; then :; else mark_fail "test/chart-create.assert.js"; S6_FAIL=1; fi
+if node test/html-escape.assert.js 2>&1 | tail -5; then :; else mark_fail "test/html-escape.assert.js"; S6_FAIL=1; fi
+if node test/capabilities-matrix.assert.js 2>&1 | tail -5; then :; else mark_fail "test/capabilities-matrix.assert.js"; S6_FAIL=1; fi
+if node test/load-order.assert.js 2>&1 | tail -5; then :; else mark_fail "test/load-order.assert.js"; S6_FAIL=1; fi
+if node test/write-path-whitelist.assert.js 2>&1 | tail -5; then :; else mark_fail "test/write-path-whitelist.assert.js"; S6_FAIL=1; fi
+if node test/autofilter-sharding.assert.js 2>&1 | tail -5; then :; else mark_fail "test/autofilter-sharding.assert.js"; S6_FAIL=1; fi
+if node test/cold-async-proxy.assert.js 2>&1 | tail -5; then :; else mark_fail "test/cold-async-proxy.assert.js"; S6_FAIL=1; fi
+if node test/shared-strings-stream.assert.js 2>&1 | tail -5; then :; else mark_fail "test/shared-strings-stream.assert.js"; S6_FAIL=1; fi
+if node test/cross-sheet-ref.assert.js 2>&1 | tail -5; then :; else mark_fail "test/cross-sheet-ref.assert.js"; S6_FAIL=1; fi
+if node test/single-file-build.assert.js 2>&1 | tail -5; then :; else mark_fail "test/single-file-build.assert.js"; S6_FAIL=1; fi
+if node test/singlefile-sync.assert.js 2>&1 | tail -5; then :; else mark_fail "test/singlefile-sync.assert.js"; S6_FAIL=1; fi
+if node test/save-chain.assert.js 2>&1 | tail -5; then :; else mark_fail "test/save-chain.assert.js"; S6_FAIL=1; fi
+if node test/auto-save-unify.assert.js 2>&1 | tail -5; then :; else mark_fail "test/auto-save-unify.assert.js"; S6_FAIL=1; fi
+if node test/save-real.assert.js 2>&1 | tail -5; then :; else mark_fail "test/save-real.assert.js"; S6_FAIL=1; fi
+if node test/calc-worker-probe.assert.js 2>&1 | tail -5; then :; else mark_fail "test/calc-worker-probe.assert.js"; S6_FAIL=1; fi
+if node test/aggregate-parity.assert.js 2>&1 | tail -5; then :; else mark_fail "test/aggregate-parity.assert.js"; S6_FAIL=1; fi
+if node test/mutator-guard.assert.js 2>&1 | tail -5; then :; else mark_fail "test/mutator-guard.assert.js"; S6_FAIL=1; fi
+if RS_DIFF_BATCHES=5 node test/recalc-differential.assert.js 2>&1 | tail -5; then :; else mark_fail "test/recalc-differential.assert.js"; S6_FAIL=1; fi
+if RS_DIFF_BATCHES=5 node test/async-snapshot-differential.assert.js 2>&1 | tail -5; then :; else mark_fail "test/async-snapshot-differential.assert.js"; S6_FAIL=1; fi
+if node test/sort-async.assert.js 2>&1 | tail -5; then :; else mark_fail "test/sort-async.assert.js"; S6_FAIL=1; fi
+if node test/async-ui-wiring.assert.js 2>&1 | tail -5; then :; else mark_fail "test/async-ui-wiring.assert.js"; S6_FAIL=1; fi
+if node test/calc-worker.assert.js 2>&1 | tail -5; then :; else mark_fail "test/calc-worker.assert.js"; S6_FAIL=1; fi
+if node test/calc-shard.assert.js 2>&1 | tail -5; then :; else mark_fail "test/calc-shard.assert.js"; S6_FAIL=1; fi
+if node test/worker-probe.assert.js 2>&1 | tail -5; then :; else mark_fail "test/worker-probe.assert.js"; S6_FAIL=1; fi
+if node test/worker-transfer-probe.assert.js 2>&1 | tail -5; then :; else mark_fail "test/worker-transfer-probe.assert.js"; S6_FAIL=1; fi
+if node test/nodecanvas-tools.assert.js 2>&1 | tail -5; then :; else mark_fail "test/nodecanvas-tools.assert.js"; S6_FAIL=1; fi
+if node test/json-open.assert.js 2>&1 | tail -5; then :; else mark_fail "test/json-open.assert.js"; S6_FAIL=1; fi
+if node test/filter-reapply.assert.js 2>&1 | tail -5; then :; else mark_fail "test/filter-reapply.assert.js"; S6_FAIL=1; fi
+if node test/lock-persist.assert.js 2>&1 | tail -5; then :; else mark_fail "test/lock-persist.assert.js"; S6_FAIL=1; fi
+if node test/sheet-protect.assert.js 2>&1 | tail -5; then :; else mark_fail "test/sheet-protect.assert.js"; S6_FAIL=1; fi
+if node test/filter-match.assert.js 2>&1 | tail -5; then :; else mark_fail "test/filter-match.assert.js"; S6_FAIL=1; fi
+if node test/replace-local-recalc.assert.js 2>&1 | tail -5; then :; else mark_fail "test/replace-local-recalc.assert.js"; S6_FAIL=1; fi
+if node test/heap-evict-trigger.assert.js 2>&1 | tail -5; then :; else mark_fail "test/heap-evict-trigger.assert.js"; S6_FAIL=1; fi
+if node test/flow-replay-async.assert.js 2>&1 | tail -5; then :; else mark_fail "test/flow-replay-async.assert.js"; S6_FAIL=1; fi
+if node test/range-dep.assert.js 2>&1 | tail -5; then :; else mark_fail "test/range-dep.assert.js"; S6_FAIL=1; fi
+if [ "$S6_FAIL" = 1 ]; then mark_fail "history-calc-incremental-scale-stylepool-snapshot-recalc"; fi
 
 # ---- 7. 后端语法 ----------------------------------------------------------
 step "7/10 python -m py_compile server/server.py"

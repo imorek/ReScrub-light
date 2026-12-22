@@ -126,11 +126,12 @@ async function testCompactAsync() {
     const o = c.ensureCell(r, cc); o.v = cc === 0 ? String(r) : 't' + r + '_' + cc; o.f = '';
   }
   c.CS()._store.compact();
-  let ticked = false;
-  const timer = setTimeout(() => { ticked = true; }, 0);
-  await c.snapshotCompactAsync({});
-  clearTimeout(timer);
-  ok(ticked === true, '异步紧凑快照期间事件循环得到执行');
+  /* 互证报告 §5.1 修复：原实现用 setTimeout(0) 与 await 赛跑——vm 无 MessageChannel 时
+     让出走 setTimeout(0)，FIFO 下快照先注册、断言定时器后注册，ticked 恒 false（flaky）。
+     改为注入可控 yieldTo 计数器：确定性验证「分片确实让出 ≥1 次」，不依赖调度顺序。 */
+  let yields = 0;
+  await c.snapshotCompactAsync({ yieldTo: function () { yields++; return Promise.resolve(); }, sliceMs: 1 });
+  ok(yields >= 1, '异步紧凑快照期间确实分片让出（注入计数器 ' + yields + ' 次）', yields);
   const signal = { aborted: true };   /* 已取消的信号应立即拒绝 */
   let rejected = null;
   try { await c.snapshotCompactAsync({ signal: signal, sliceMs: 0.001 }); } catch (e) { rejected = e; }

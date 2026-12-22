@@ -46,6 +46,19 @@
 > 快照的 cross-sheet-dep（_xref/_xin 架构）与我方 CROSS_DEP **互斥，不吸收**——保留我方架构，
 > 其文档随附（docs/cross-sheet-dep.md、远端互证核对-08323c1.md、backlog-order.md）供追溯。
 > harness DOM 桩补 classList.contains。断言文件 93 → 94，CI 10 步全绿。
+> **2026-12-22 增补六**（第三份交叉互证报告落地）：报告对比旧 HEAD 6362059，其
+> 「远端 4 项缺口」已在增补五吸收；本轮修掉报告指出的**双方共有缺陷**：
+> ① **flaky 竞态断言**（snapshot-v2 「事件循环得到执行」用 setTimeout(0) 与 await 赛跑，
+> vm 无 MessageChannel 时 FIFO 下恒 false）→ 改注入可控 yieldTo 计数器（确定性验证
+> 分片让出 ≥1 次），连跑 5 次 21/0 稳定；② **CI 第 6 步 && 长链**（一处偶发失败拖垮
+> 整步且后续不再执行）→ 87 条断言逐条独立执行、独立 mark_fail；③ **4 个死断言**
+> （autofilter-sharding / cold-async-proxy / shared-strings-stream / cross-sheet-ref
+> 写了断言从未接入门禁——W14/W15/W17 的接线在并行工作流合并时丢失）→ 全部接入，
+> 94/94 零死断言；④ **README 严重滞后** → §二 js 清单 22→32 个（按实际加载序）、
+> §三 依赖表重写 32 行、公式断言 53→178 条、test 清单补 94 断言与 harness；
+> ⑤ **开箱提示**：ci.sh 开头检测 jsdom 缺失即打印 npm i jsdom 前置步骤；
+> ⑥ 清理 test/.tmp-w3b.js（.js 后缀躲过 *.tmp 忽略规则）并加固 .gitignore。
+> flow-pre.bench 采集经查在我方 CI 第 9 步一直在位（报告所指缺失是快照侧）。
 >
 > **2026-12-21 增补三**（S6.56 续）：对话框 foot 按钮层从未被批量执行过——
 > 新增 `test/dialog-foot.assert.js` 37 条（33 支对话框 body + 全部 foot 按钮

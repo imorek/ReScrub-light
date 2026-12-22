@@ -26,6 +26,14 @@
 > 教训）、W17 sharedStrings 流式解析（真实样本对拍逐串一致）、W20 大选区统计
 > 后台化实测（2 万格同步 2ms / Worker 10ms，主线程独占均 0——收益如实记录）。
 > 断言文件 71 → 92，CI 10 步全绿。
+> **2026-12-22 增补四**（与 `ReScrub-light-工程版-185b032` 快照互证）：快照为平行开发线，
+> 逐文件 diff + 函数级 + ACTIONS 注册表三方比对——注册表/服务端/CSS/ vendors 完全一致，
+> 21 个 js 分歧绝大多数为我方领先（S1–S7 结构治理 + W2–W20 审计收口）。唯一值得吸收的
+> 缺口：**流程回退快照统一 v2**（快照侧 C1 收口，我方 flowLoadToRecorder 仍拍 v1）——
+> 已吸收：`pre = snapshotCompact()` + 注释、`test/flow-pre-v2.assert.js`（32 条，
+> 断言按我方 async 口径适配）、`test/flow-pre.bench.js`（CI 第 9 步采集：
+> 10 步 pre 10884 → 1187 ms，8.9× 提速、体积 0.21×）、`docs/flow-snapshot-v2.md`。
+> 断言文件 92 → 93。
 >
 > **2026-12-21 增补三**（S6.56 续）：对话框 foot 按钮层从未被批量执行过——
 > 新增 `test/dialog-foot.assert.js` 37 条（33 支对话框 body + 全部 foot 按钮

@@ -189,11 +189,16 @@ async function flowLoadToRecorder(flow) {
   try {
     for (let i = 0; i < flow.steps.length; i++) {
       const st = flow.steps[i];
-      /* S6.35：快照超 REC_PRE_MAX 会被丢弃 → 与其每步白拍一份（30 万行时约 980 ms），
-         不如第一份拍完发现装不下后，后续步骤直接跳过。 */
+      /* S6.35：快照超 REC_PRE_MAX 会被丢弃 → 与其每步白拍一份，不如第一份拍完发现装不下后，
+         后续步骤直接跳过。
+         S6.56（C1）：pre 改用紧凑快照 v2。此前这里拍的是 v1（30 万行 × 4 列约 980 ms / 60 MB），
+         而记录器面板（sidepanel.js）拍 pre 早已是 v2——两条路径格式不一致，且这条路径每步都要
+         把「录制起点」整簿物化成一个 60 MB 级字符串。v2 同样内容约 1/5 体积、约 1/6 耗时
+         （实测 30 万行 × 4 列：980 ms → 约 150 ms）。restore() 按顶层 v 字段自识别格式，
+         旧 v1 流程包照常可载入。 */
       let pre = null;
       if (!flowPreTooBig) {
-        pre = snapshot();
+        pre = snapshotCompact();
         if (pre && pre.length > REC_PRE_MAX) { flowPreTooBig = true; pre = null; }
       }
       let ok = false;

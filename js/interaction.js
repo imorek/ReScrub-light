@@ -108,6 +108,7 @@ document.addEventListener('mousemove', function (e) {
     selectCols(dragMode.c, p.c);
   } else if (dragMode.type === 'rowsel') {
     const p = hitFromEvent(e);
+    if (p.r >= MAXR - 1 && typeof ensureGridRows === 'function') ensureGridRows(p.r + 64, MAXC);
     selectRows(dragMode.r, p.r);
   }
 });
@@ -222,6 +223,7 @@ document.getElementById('rowHeads').addEventListener('mousedown', function (e) {
   if (!n) return;
   if (editing) commitEdit();
   const r = +n.getAttribute('data-row');
+  if (r >= MAXR - 1 && typeof ensureGridRows === 'function') ensureGridRows(r + 64, MAXC);
   selectRows(r, r);
   dragMode = { type: 'rowsel', r: r };
   e.preventDefault();
@@ -294,7 +296,10 @@ function commitEdit(dr, dc) {
     setCellInput(r, c, val);   /* setCellInput 已做「该格 + 依赖闭包」的增量重算，无需再全量 recalcAll */
   }
   renderGrid();
-  if (dr || dc) { activateCell(clamp(r + dr, 0, MAXR - 1), clamp(c + dc, 0, MAXC - 1), false); }
+  if (dr || dc) {
+    if (r + dr >= MAXR && typeof ensureGridRows === 'function') ensureGridRows(r + dr + 1, c + dc + 1);
+    activateCell(clamp(r + dr, 0, MAXR - 1), clamp(c + dc, 0, MAXC - 1), false);
+  }
   syncFxBar();
   autoSaveHint();
 }

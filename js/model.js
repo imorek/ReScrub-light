@@ -1060,7 +1060,7 @@ function markDirtyKey(sheetName, key) {
 }
 function hasCell(r, c) { return CS()._store.existsRC(r, c); }
 function cw(c) { return (CS().cw[c] || COL_W) * viewScale; }
-function rh(r) { return (CS().rh[r] || ROW_H) * viewScale; }
+function rh(r) { const s = CS(); return (s.hideRows && s.hideRows[r]) ? 0 : (s.rh[r] || ROW_H) * viewScale; }
 function sameLayoutMap(a, b) {
   if (!a || !b) return false;
   const ka = Object.keys(a), kb = Object.keys(b);
@@ -1071,7 +1071,8 @@ function sameLayoutMap(a, b) {
 function layout() {
   const s = CS();
   if (s._cx && s._ry && s._layoutScale === viewScale &&
-      sameLayoutMap(s.cw, s._layoutCw) && sameLayoutMap(s.rh, s._layoutRh)) return;
+      sameLayoutMap(s.cw, s._layoutCw) && sameLayoutMap(s.rh, s._layoutRh) &&
+      sameLayoutMap(s.hideRows || {}, s._layoutHideRows || {})) return;
   const cx = new Array(MAXC), ry = new Array(MAXR), customC = Object.keys(s.cw).length > 0, customR = Object.keys(s.rh).length > 0;
   let x = 0, y = 0;
   if (!customC) {
@@ -1086,7 +1087,24 @@ function layout() {
   s._ry = ry; s._th = y;
   s._layoutCw = Object.assign({}, s.cw);
   s._layoutRh = Object.assign({}, s.rh);
+  s._layoutHideRows = Object.assign({}, s.hideRows || {});
   s._layoutScale = viewScale;
+}
+/* S6.62：网格行容量按需自动扩容（默认 500 行，超出即增，只增不减）。
+   返回是否发生扩容；供写入入口在触碰边界前调用。
+   每次按 256 行对齐并至少预留 +256 行，避免逐行写入时每行都触发一次 growRows
+   （那会把 500→501→502… 变成 O(n²) 搬块）。
+   受 GRID_ROW_HARD / GRID_CELL_HARD 双硬顶约束；触顶返回 false，由调用方诚实截断。 */
+function ensureGridRows(need, cols) {
+  if (!(need > MAXR)) return false;
+  if (need > GRID_ROW_HARD) return false;
+  const c = Math.max(1, cols || MAXC);
+  if (need * c > GRID_CELL_HARD) return false;
+  const step = Math.max(256, Math.ceil(MAXR * 0.5));
+  let target = Math.ceil(need / 256) * 256;
+  if (target < need + step) target = Math.ceil((need + step) / 256) * 256;
+  setGridRows(Math.min(GRID_ROW_HARD, target));
+  return true;
 }
 /* 只增行容量、不缩容；列数不变，因此 live/依赖图使用的 idx 不需要重映射。 */
 function setGridRows(n) {
@@ -1703,6 +1721,11 @@ function csvScanner(delim) {
 function storeWriteRows(store, r0, c0, rows, opts) {
   const sheetName = opts && opts.dirty ? opts.sheetName : null;
   let written = 0, truncated = false;
+  if (r0 + rows.length > store.maxr) {
+    let cols = 0;
+    for (let i = 0; i < rows.length; i++) cols = Math.max(cols, rows[i].length);
+    if (typeof ensureGridRows === 'function') ensureGridRows(r0 + rows.length, c0 + cols);
+  }
   for (let i = 0; i < rows.length; i++) {
     const r = r0 + i;
     if (r >= store.maxr) { truncated = true; break; }

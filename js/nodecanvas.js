@@ -83,6 +83,8 @@ const NC_CATS = [
   { id: 'out',    label: '输出' }
 ];
 /* 多输入节点：需要两条及以上连线（合并计算 / 查找引用 / 双表连接） */
+/* 表格已实现命令的安全白名单（仅无参、幂等或只读命令；写表命令需显式确认） */
+const NC_ACTION_SAFE = ['unhideAll','filterClear','recalcAll','sortAsc','sortDesc','autoSum','selectAll'];
 const NC_MULTI = { consolidate: 1, vlookup: 1, join: 1 };
 
 /* 节点类型表：每个节点对应一项 Excel 操作，覆盖数据接入、清洗、筛选排序、
@@ -241,7 +243,39 @@ const NC_TYPES = {
             f:[ {k:'type',lb:'类型',t:'sel',d:'bar',o:[['bar','柱状图'],['line','折线图'],['pie','饼图'],['scatter','散点图']]},
                 {k:'x',lb:'分类列',t:'text',d:''}, {k:'y',lb:'数值列',t:'text',d:''} ] },
   out:    { cat:'out', label:'输出',         color:'#5b6470', ic:'outNode',desc:'流水线终点，给运行结果命名',
-            f:[ {k:'title',lb:'标题',t:'text',d:'结果'} ] }
+            f:[ {k:'title',lb:'标题',t:'text',d:'结果'} ] },
+  /* ---------------- S6.64：补全系统已实现能力 ---------------- */
+  findReplace:{ cat:'clean', label:'查找替换', color:'#0f9bd7', ic:'replace', desc:'按列查找文本并替换（支持区分大小写与整格匹配）',
+            f:[ {k:'col',lb:'列',t:'text',d:'留空则整表'},
+                {k:'find',lb:'查找',t:'text',d:''},
+                {k:'to',lb:'替换为',t:'text',d:''},
+                {k:'mode',lb:'方式',t:'sel',d:'part',o:[['part','部分匹配'],['exact','整格匹配']]},
+                {k:'ci',lb:'忽略大小写',t:'sel',d:'1',o:[['1','是'],['0','否']]} ] },
+  splitRow:  { cat:'rowcol', label:'拆分行',   color:'#8a5cf0', ic:'splittable', desc:'按分隔符把一行拆成多行（可指定列）',
+            f:[ {k:'col',lb:'列',t:'text',d:'留空则整行按首个分隔列拆'},
+                {k:'sep',lb:'分隔符',t:'text',d:','} ] },
+  calcCol:   { cat:'calc', label:'公式列',    color:'#c07b1f', ic:'fx', desc:'调用表格公式引擎求值（支持 SUM/IF/ROUND/ABS/LEN 等与 A1/B2 引用）',
+            f:[ {k:'name',lb:'列名',t:'text',d:'公式结果'},
+                {k:'expr',lb:'公式',t:'text',d:'=A1+B1'} ] },
+  filterRow: { cat:'filter', label:'筛除空行/重复行', color:'#d63a2f', ic:'filter', desc:'快速删除空行或重复行（保留首行）',
+            f:[ {k:'mode',lb:'方式',t:'sel',d:'blank',o:[['blank','删除空行'],['dup','删除重复行']]},
+                {k:'col',lb:'判定列',t:'text',d:'留空则整行'} ] },
+  freezePane:{ cat:'format', label:'冻结/隐藏设置', color:'#5b6470', ic:'freeze', desc:'对输出表设置冻结行列与隐藏行列标记（写入预览状态）',
+            f:[ {k:'freezeRow',lb:'冻结前 N 行',t:'num',d:'0',min:0,step:1},
+                {k:'freezeCol',lb:'冻结前 N 列',t:'num',d:'0',min:0,step:1},
+                {k:'hideRows',lb:'隐藏行号',t:'text',d:'如 2,5-7'},
+                {k:'hideCols',lb:'隐藏列标',t:'text',d:'如 B,D-F'} ] },
+  sortByRow: { cat:'filter', label:'按行排序', color:'#0f9bd7', ic:'sort', desc:'以指定列为键重排数据行（同步表格按行排序语义）',
+            f:[ {k:'key',lb:'键列',t:'text',d:'A'},
+                {k:'dir',lb:'次序',t:'sel',d:'asc',o:[['asc','升序'],['desc','降序']]} ] },
+  conditional:{ cat:'cond', label:'条件格式规则', color:'#b8842a', ic:'condFmt', desc:'输出条件格式规则（高亮/色阶/数据条），由预览窗口着色',
+            f:[ {k:'col',lb:'列',t:'text',d:''},
+                {k:'rule',lb:'规则',t:'sel',d:'gt',o:[['gt','大于'],['lt','小于'],['between','介于'],['dup','重复值'],['bar','数据条'],['scale','色阶']]},
+                {k:'v1',lb:'值 1',t:'text',d:''},
+                {k:'v2',lb:'值 2',t:'text',d:''} ] },
+  runAction: { cat:'out', label:'执行表格命令', color:'#c07b1f', ic:'gear', desc:'在流水线末端调用表格已实现的命令（如 sortAsc/filterClear/unhideAll）',
+            f:[ {k:'act',lb:'命令 id',t:'text',d:'unhideAll',title:'输入 ACTIONS 中的命令 id'} ] }
+
 };
 
 /* 计算列公式中可用的函数名（不作为列引用识别） */
@@ -1160,6 +1194,111 @@ function ncApplyNode(nd, data, head, headN) {
       return rr;
     });
   }
+  /* ---------------- S6.64：新增节点执行 ---------------- */
+  if (t === 'findReplace') {
+    ci = ncColIdx(data, head, f.col, top);
+    var find = String(f.find || ''), to = String(f.to || ''), exact = f.mode === 'exact', ciOn = String(f.ci) !== '0';
+    if (!find) return data;
+    var needle = ciOn ? find.toLowerCase() : find;
+    return data.map(function (row, ix) {
+      if (ix < top) return row.slice();
+      var rr = row.slice();
+      var cols = ci >= 0 ? [ci] : rr.map(function (_, k) { return k; });
+      cols.forEach(function (k) {
+        var v = String(rr[k] == null ? '' : rr[k]);
+        var hv = ciOn ? v.toLowerCase() : v;
+        if (exact ? hv === needle : hv.indexOf(needle) >= 0) {
+          var escRe = function (s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); };
+          rr[k] = exact ? to : (ciOn ? v.replace(new RegExp(escRe(find), 'gi'), to) : v.split(find).join(to));
+        }
+      });
+      return rr;
+    });
+  }
+  if (t === 'splitRow') {
+    var sep = String(f.sep == null ? ',' : f.sep);
+    if (!sep) return data;
+    var sc = f.col ? ncColIdx(data, head, f.col, top) : -1;
+    out = ncHeadCopyRows(data, top);
+    for (i = top; i < data.length; i++) {
+      var row = data[i] || [], parts;
+      if (sc >= 0) {
+        parts = String(row[sc] == null ? '' : row[sc]).split(sep);
+        for (var pi = 0; pi < parts.length; pi++) {
+          var nr = row.slice(); nr[sc] = parts[pi]; out.push(nr);
+        }
+      } else {
+        var pick = -1;
+        for (var pc = 0; pc < row.length && pick < 0; pc++) if (String(row[pc] == null ? '' : row[pc]).indexOf(sep) >= 0) pick = pc;
+        if (pick < 0) { out.push(row.slice()); continue; }
+        parts = String(row[pick]).split(sep);
+        for (var pj = 0; pj < parts.length; pj++) { var nr2 = row.slice(); nr2[pick] = parts[pj]; out.push(nr2); }
+      }
+    }
+    return out;
+  }
+  if (t === 'calcCol') {
+    ci = (data[0] ? data[0].length : 0);
+    out = data.map(function (row) { return row.slice(); });
+    if (top > 0 && out[top - 1]) out[top - 1].push(f.name || '公式结果');
+    for (i = top; i < out.length; i++) {
+      var expr = String(f.expr || '');
+      if (expr.charAt(0) === '=') expr = expr.slice(1);
+      out[i].push(ncFmt(ncEvalCalc(expr, out[i])));
+    }
+    return out;
+  }
+  if (t === 'filterRow') {
+    ci = f.col ? ncColIdx(data, head, f.col, top) : -1;
+    out = ncHeadCopyRows(data, top);
+    var seen = {};
+    for (i = top; i < data.length; i++) {
+      var row = data[i] || [], key;
+      if (f.mode === 'blank') {
+        key = ci >= 0 ? String(row[ci] == null ? '' : row[ci]).trim() : row.every(function (v) { return String(v == null ? '' : v).trim() === ''; }) ? '' : 'x';
+        if (key === '') continue;
+      } else {
+        key = ci >= 0 ? String(row[ci] == null ? '' : row[ci]) : row.map(function (v) { return v == null ? '' : String(v); }).join(String.fromCharCode(31));
+        if (key in seen) continue;
+        seen[key] = 1;
+      }
+      out.push(row.slice());
+    }
+    return out;
+  }
+  if (t === 'sortByRow') {
+    ci = ncColIdx(data, head, f.key, top);
+    if (ci < 0) return data;
+    var bd = ncDataRows(data, top).map(function (row) { return row.slice(); });
+    var dir = f.dir === 'desc' ? -1 : 1;
+    bd.sort(function (a, b) {
+      var x = a[ci], y = b[ci];
+      var cmp = (ncIsNum(x) && ncIsNum(y)) ? (ncNum(x) - ncNum(y)) : String(x).localeCompare(String(y));
+      return cmp * dir;
+    });
+    return ncHeadCopyRows(data, top).concat(bd);
+  }
+  if (t === 'freezePane') {
+    var parseIdx = function (txt, isCol) {
+      var res = {};
+      String(txt || '').split(/[,，\s]+/).forEach(function (tok) {
+        if (!tok) return;
+        var mm = /^([A-Za-z0-9]+)(-?)([A-Za-z0-9]+)?$/.exec(tok);
+        if (!mm) return;
+        var a = isCol ? ncColLetters(mm[1]) : (parseInt(mm[1], 10) - 1);
+        var b = mm[3] != null ? (isCol ? ncColLetters(mm[3]) : (parseInt(mm[3], 10) - 1)) : a;
+        for (var k = Math.min(a, b); k <= Math.max(a, b); k++) if (k >= 0) res[k] = 1;
+      });
+      return res;
+    };
+    data.ncViewCfg = {
+      freezeRow: Math.max(0, parseInt(f.freezeRow, 10) || 0),
+      freezeCol: Math.max(0, parseInt(f.freezeCol, 10) || 0),
+      hideRows: parseIdx(f.hideRows, false),
+      hideCols: parseIdx(f.hideCols, true)
+    };
+    return data;
+  }
   return data;
 }
 /* ============================ 多输入节点执行 ============================ */
@@ -1326,6 +1465,22 @@ function ncPipeline() {
       outMap[nd.id] = { data: inData };
       continue;
     }
+    if (nd.type === 'conditional') {
+      /* S6.64：可叠加多条条件格式规则，结果随流水线传递 */
+      var cr = ncBuildCond(inData, head, nd, headN);
+      if (cr) { conds.push(cr); inData = inData.map(function (r) { return r.slice(); }); }
+      outMap[nd.id] = { data: inData };
+      continue;
+    }
+    if (nd.type === 'runAction') {
+      /* S6.64：在节点画布中调用表格已实现的 ACTIONS 命令，写回当前工作簿 */
+      var actId = String(nd.f.act || '').trim();
+      if (actId && NC_ACTION_SAFE.indexOf(actId) >= 0 && typeof ACTIONS !== 'undefined' && typeof ACTIONS[actId] === 'function') {
+        try { ACTIONS[actId](); } catch (e) { if (window.RSLog) window.RSLog.warn('节点工作区', '执行表格命令 ' + actId + ' 失败'); }
+      }
+      outMap[nd.id] = { data: inData };
+      continue;
+    }
     if (NC_MULTI[nd.type]) { outMap[nd.id] = { data: ncApplyMulti(nd, inAll, head, headN) }; continue; }
     outMap[nd.id] = { data: ncApplyNode(nd, inData, head, headN) };
   }
@@ -1436,7 +1591,9 @@ function ncRenderPreview() {
     body.push('<tr' + (((i - headN) % 2) ? ' class="alt"' : '') + '><td class="nc-rown">' + (i + 1) + '</td>');
     for (c = 0; c < maxC; c++) {
       var v = data[i] && data[i][c] != null ? data[i][c] : '';
+      var vcfg = data.ncViewCfg;
       var st = ncCellStyle(out, c, i, v);
+      if (vcfg && ((vcfg.hideRows && vcfg.hideRows[i]) || (vcfg.hideCols && vcfg.hideCols[c]))) st = (st ? st + ';' : '') + 'display:none;';
       var blank = String(v).trim() === '';
       var txt = blank ? '' : ncFmt(v);
       var cls = 'nc-c' + (numCol[c] ? ' nc-numv' : '') + (blank ? ' nc-blank' : '') + (st ? ' nc-cond' : '');
@@ -1450,7 +1607,8 @@ function ncRenderPreview() {
       + (headN > 1 ? ' · 标题 ' + headN + ' 行' : (headN === 0 ? ' · 无标题行' : ''))
       + (maxR < data.length ? ' · 仅预览前 ' + maxR + ' 行' : '')
       + (out.srcName ? ' · ' + out.srcName : '')
-      + (out.conds.length ? ' · ' + out.conds.length + ' 条条件格式' : '');
+      + (out.conds.length ? ' · ' + out.conds.length + ' 条条件格式' : '')
+      + (data.ncViewCfg ? (' · 冻结 ' + data.ncViewCfg.freezeRow + ' 行/' + data.ncViewCfg.freezeCol + ' 列，隐藏 ' + Object.keys(data.ncViewCfg.hideRows).length + ' 行/' + Object.keys(data.ncViewCfg.hideCols).length + ' 列') : '');
   }
 }
 function ncDrawChart(out) {

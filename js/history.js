@@ -554,6 +554,7 @@ function pasteClip() {
   function apply(snap) {
     pushUndo();
     const s = CS(), base = s.active;
+    if (typeof ensureGridRows === 'function') ensureGridRows(base.r + snap.rows.length, base.c + (snap.rows[0] ? snap.rows[0].length : 1));
     for (let i = 0; i < snap.rows.length; i++) for (let j = 0; j < snap.rows[i].length; j++) {
       const r = base.r + i, c = base.c + j;
       if (r >= MAXR || c >= MAXC) continue;

@@ -888,3 +888,24 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
    - 42 节点 / 12 分类全部有真实执行分支，无空壳；拓扑执行、多输入、环检测、画布编辑、撤销重做、流程库互通、敏感字段剥离均完备。
    - 修复 1 处真实缺陷：`ncSetView('chart')` 切图表视图前补 `ncRun()`，新增图表节点后无需先点运行即可出图。
 4. **验证**：新增 `test/sheet-delete.assert.js`(31)、`test/menu-anchor.assert.js`(44)、`test/dialog-anchor.assert.js`(14)、`test/node-system-eval.assert.js`(27)、`test/browser-ui-verify.mjs`(28 实机 Chrome)，全部接入 CI；断言文件 94→98；CI 10 步全绿。
+
+### 增补八：S6.62–S6.65——自动扩容 / 功能补全 / 节点补强 / 系统优化
+
+1. **S6.62 表格 500 行自动扩容**：
+   - `js/model.js` 新增 `ensureGridRows(need, cols)`：按需扩容、256 行对齐并至少预留 +256 行，受 `GRID_ROW_HARD` / `GRID_CELL_HARD` 双硬顶约束；`setGridRows` 只增不减。
+   - 全部写入口接入：`setCellInput` / `storeWriteRows` / `pasteClip` / 粘贴格式 / `doSort` / `doSortWork` / `fillDir` / `commitEdit` / 行选择触底 / 滚动触底（render.js）。
+   - 公式引用（`=A501+5`、`=SUM(A501:A601)`）随 `MAXR` 动态生效。断言 `test/grid-auto-grow.assert.js`（26/0）+ 实机 Chrome。
+2. **S6.63 未实现/未完善功能补全**：
+   - 自动筛选真正隐藏不匹配行（`rh(r)=0`、渲染跳过、清除筛选还原），并新增「不为空」条件；隐藏行/列补 `pushUndo()` + `layout()`。
+   - 「定位」对话框 5 种条件（引用/末尾/空单元格/公式/批注）全部真实实现，公式定位走 `eachFormula` 游标。
+   - 排序对话框「按行排序」新增 `doSortByRowWork()`（经 `rsRunWrite` 串行化+分片让出）。
+   - 断言 `test/feature-gaps.assert.js`（19/0）。
+3. **S6.64 节点系统补强（42→50 节点）**：
+   - 新增 `findReplace` / `splitRow` / `calcCol` / `filterRow` / `freezePane` / `sortByRow` / `conditional` / `runAction` 共 8 节点，全部有真实执行分支；`runAction` 受 `NC_ACTION_SAFE` 白名单约束。
+   - 预览窗口按 `ncViewCfg` 隐藏行列并统计展示；`conditional` 可叠加多条规则。
+   - 断言 `test/node-enhance.assert.js`（17/0），`test/node-system-eval.assert.js` 同步更新为 50 节点口径。
+4. **S6.65 系统优化与强化**：
+   - CSV 导出由「toast 假导出」改为真实文件下载（按实际已用范围、UTF-8 BOM、RFC4180 转义）；PNG 导出用 Canvas 逐格绘制真实内容下载；PDF 导出打开打印视图（浏览器另存为 PDF），不再谎报已导出。
+   - 修复单文件版构建时内联 `<script>` 导致 HTML 提前闭合的问题（拆分字面量 `'</scr'+'ipt>'`）。
+   - 断言 `test/system-optimize.assert.js`（17/0）、`test/smoke.js` 15/0、实机 `browser-ui-verify.mjs` 32/0。
+5. **验证**：断言文件 98→102 全部接入 CI；CI 10 步全绿。

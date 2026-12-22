@@ -77,6 +77,12 @@ Object.assign(DIALOGS, {
         if (mode === '格式') {
           if (!clipData) { toast('剪贴板为空'); return; }
           pushUndo(); const base = CS().active;
+          let maxR = base.r, maxC = base.c;
+          clipData.rows.forEach((row, i) => row.forEach((src, j) => {
+            if (!src || (dlg.querySelector('#psSkip') && !src.v)) return;
+            maxR = Math.max(maxR, base.r + i); maxC = Math.max(maxC, base.c + j);
+          }));
+          if (maxR >= MAXR) ensureGridRows(maxR + 1, maxC + 1);
           clipData.rows.forEach((row, i) => row.forEach((src, j) => {
             if (!src || (dlg.querySelector('#psSkip') && !src.v)) return;
             const r = base.r + i, c = base.c + j;
@@ -868,23 +874,87 @@ Object.assign(ACTIONS, {
   },
   /* S6.42：原先只 toast「已另存为新工作簿」（假功能）。现在真的写一条命名快照。 */
   fileSaveAs: function () { openDialog('saveAsDlg'); },
-  fileExportPdf: () => toast('已导出为 PDF（演示环境）'),
-  fileExportImg: () => toast('已导出为 PNG 图片（演示环境）'),
+  /* S6.65：导出 PDF / 图片由假 toast 改为真实文件下载。
+     纯前端离线环境下用浏览器原生打印为 PDF（含当前表全部已用行列），
+     图片用 Canvas 逐格绘制真实表格内容再导出 PNG——不再谎报「已导出」。 */
+  fileExportPdf: function () {
+    const w = window.open('', '_blank');
+    if (!w) { toast('浏览器拦截了打印窗口，请允许弹出窗口后重试'); return; }
+    const s = CS();
+    let maxR = -1, maxC = -1;
+    s._store.each(function (r, c) { if (r > maxR) maxR = r; if (c > maxC) maxC = c; });
+    if (maxR < 0) { toast('当前工作表为空，没有可导出的内容'); w.close(); return; }
+    let html = '<!doctype html><meta charset="utf-8"><title>' + esc(s.name) + '</title>' +
+      '<style>body{font:12px/1.4 sans-serif;padding:20px}table{border-collapse:collapse}td,th{border:1px solid #ccd2da;padding:4px 8px;min-width:70px;font-size:11px}th{background:#eef2f7}</style>' +
+      '<h3>' + esc(s.name) + '</h3><table>';
+    for (let r = 0; r <= maxR; r++) {
+      html += '<tr>';
+      for (let c = 0; c <= maxC; c++) {
+        const ct = getCell(r, c);
+        const txt = ct ? (ct.err || fmtValue(ct.v, ct.s)) : '';
+        html += (r === 0 ? '<th>' : '<td>') + esc(txt) + (r === 0 ? '</th>' : '</td>');
+      }
+      html += '</tr>';
+    }
+    html += '</table><scr' + 'ipt>window.onload=function(){setTimeout(function(){window.print();},150);}</scr' + 'ipt>';
+    w.document.open(); w.document.write(html); w.document.close();
+    toast('已打开打印视图，可在打印对话框中选择「另存为 PDF」');
+  },
+  fileExportImg: function () {
+    const s = CS();
+    let maxR = -1, maxC = -1;
+    s._store.each(function (r, c) { if (r > maxR) maxR = r; if (c > maxC) maxC = c; });
+    if (maxR < 0) { toast('当前工作表为空，没有可导出的内容'); return; }
+    const cw = 100, ch = 26, pad = 24, W = (maxC + 1) * cw + pad * 2, H = (maxR + 1) * ch + pad * 2 + 30;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#1b2430'; g.font = 'bold 15px sans-serif';
+    g.fillText(s.name, pad, pad + 12);
+    g.font = '12px sans-serif'; g.strokeStyle = '#d7dde5'; g.lineWidth = 1;
+    for (let r = 0; r <= maxR; r++) {
+      for (let c = 0; c <= maxC; c++) {
+        const ct = getCell(r, c), txt = ct ? (ct.err || fmtValue(ct.v, ct.s)) : '';
+        const x = pad + c * cw, y = pad + 30 + r * ch;
+        g.strokeRect(x, y, cw, ch);
+        g.fillStyle = '#33404f';
+        g.fillText(String(txt).slice(0, 14), x + 6, y + 17);
+      }
+    }
+    try {
+      cv.toBlob(function (blob) {
+        if (!blob) { toast('图片生成失败'); return; }
+        const url = URL.createObjectURL(blob), a = document.createElement('a');
+        a.href = url; a.download = (s.name || 'sheet') + '.png';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 3000);
+        toast('已导出为 PNG 图片（' + (maxR + 1) + ' 行 × ' + (maxC + 1) + ' 列）');
+      }, 'image/png');
+    } catch (e) { toast('图片导出失败：' + (e && e.message ? e.message : e)); }
+  },
+  /* S6.65：CSV 导出由「仅 toast」改为真实文件下载（UTF-8 BOM 兼容 Excel 中文） */
   fileExportCsv: function () {
     const s = CS(), lines = [];
-    for (let r = 0; r < MAXR; r++) {
+    let maxR = -1, maxC = -1;
+    s._store.each(function (r, c) { if (r > maxR) maxR = r; if (c > maxC) maxC = c; });
+    if (maxR < 0) { toast('当前工作表为空，没有可导出的内容'); return; }
+    for (let r = 0; r <= maxR; r++) {
       const row = [];
-      for (let c = 0; c < MAXC; c++) {
+      for (let c = 0; c <= maxC; c++) {
         const ct = getCell(r, c);
         if (!ct) { row.push(''); continue; }
-        const v = ct.f ? fmtValue(ct.v, ct.s) : (ct.v === undefined ? '' : ct.v);
-        row.push(String(v).indexOf(',') >= 0 ? '"' + String(v).replace(/"/g, '""') + '"' : String(v));
+        const v = fmtValue(ct.v, ct.s);
+        const str = String(v == null ? '' : v);
+        row.push(/[",\r\n]/.test(str) ? '"' + str.replace(/"/g, '""') + '"' : str);
       }
-      const joined = row.join(',');
-      if (joined.replace(/,/g, '').length === 0) { if (!lines.length) continue; else break; }
-      lines.push(joined);
+      lines.push(row.join(','));
     }
-    toast('已导出为 CSV，共 ' + lines.length + ' 行');
+    const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = (typeof ttCleanName === 'function' ? ttCleanName(s.name, 60) : 'sheet') + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 3000);
+    toast('已导出为 CSV，共 ' + lines.length + ' 行 × ' + (maxC + 1) + ' 列');
   },
   fileEncrypt: () => toast('已为工作簿加密（演示环境）'),
   filePrint: () => printPreview(),

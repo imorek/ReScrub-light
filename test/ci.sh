@@ -172,6 +172,10 @@ if node test/sheet-delete.assert.js 2>&1 | tail -5; then :; else mark_fail "test
 if node test/menu-anchor.assert.js 2>&1 | tail -5; then :; else mark_fail "test/menu-anchor.assert.js"; S6_FAIL=1; fi
 if node test/dialog-anchor.assert.js 2>&1 | tail -5; then :; else mark_fail "test/dialog-anchor.assert.js"; S6_FAIL=1; fi
 if node test/node-system-eval.assert.js 2>&1 | tail -5; then :; else mark_fail "test/node-system-eval.assert.js"; S6_FAIL=1; fi
+if node test/grid-auto-grow.assert.js 2>&1 | tail -5; then :; else mark_fail "test/grid-auto-grow.assert.js"; S6_FAIL=1; fi
+if node test/feature-gaps.assert.js 2>&1 | tail -5; then :; else mark_fail "test/feature-gaps.assert.js"; S6_FAIL=1; fi
+if node test/node-enhance.assert.js 2>&1 | tail -5; then :; else mark_fail "test/node-enhance.assert.js"; S6_FAIL=1; fi
+if node test/system-optimize.assert.js 2>&1 | tail -5; then :; else mark_fail "test/system-optimize.assert.js"; S6_FAIL=1; fi
 if [ "$S6_FAIL" = 1 ]; then mark_fail "history-calc-incremental-scale-stylepool-snapshot-recalc"; fi
 
 # ---- 7. 后端语法 ----------------------------------------------------------

@@ -41,6 +41,7 @@ function resetWorkbook(msg) {
    在此循环外套时间预算切片（与 snapshotCompactJSONAsync 同款）即可。 */
 function filterMatch(v, op, val, isNum, numVal) {
   if (op === '为空') return v === '';
+  if (op === '不为空') return v !== '';
   if (op === '包含') return v.indexOf(val) >= 0 && v !== '';
   /* 运算符归一化：中文形态 → 符号形态，两分支共用一套比较 */
   if (op === '大于') op = '>';
@@ -141,6 +142,7 @@ function fillDir(dir, extraMsg) {
   if (rsRecalcCmdBusy()) return Promise.resolve();
   const ns = normSel();
   if (ns.r1 === ns.r2 && ns.c1 === ns.c2) { toast('请先选择包含源数据的区域'); return; }
+  if (ns.r2 >= MAXR && typeof ensureGridRows === 'function') ensureGridRows(ns.r2 + 1, ns.c2 + 1);
   pushUndo();
   if (dir === 'down') for (let r = ns.r1 + 1; r <= ns.r2; r++) for (let c = ns.c1; c <= ns.c2; c++) copyCell(ns.r1, c, r, c);
   if (dir === 'up') for (let r = ns.r2 - 1; r >= ns.r1; r--) for (let c = ns.c1; c <= ns.c2; c++) copyCell(ns.r2, c, r, c);
@@ -248,8 +250,8 @@ Object.assign(ACTIONS, {
   mergeSame: mergeSameSel,
   mergeAcross: mergeAcrossSel,
   unmergeCells: unmergeSelection,
-  hideRow: function () { const ns = normSel(); CS().hideRows = CS().hideRows || {}; for (let r = ns.r1; r <= ns.r2; r++) CS().hideRows[r] = 1; renderGrid(); toast('已隐藏所选行'); },
-  hideCol: function () { const ns = normSel(); CS().hideCols = CS().hideCols || {}; for (let c = ns.c1; c <= ns.c2; c++) { CS().hideCols[c] = 1; CS().cw[c] = 0.001; } layout(); renderGrid(); toast('已隐藏所选列'); },
+  hideRow: function () { pushUndo(); const ns = normSel(); CS().hideRows = CS().hideRows || {}; for (let r = ns.r1; r <= ns.r2; r++) CS().hideRows[r] = 1; layout(); renderGrid(); toast('已隐藏所选行'); },
+  hideCol: function () { pushUndo(); const ns = normSel(); CS().hideCols = CS().hideCols || {}; for (let c = ns.c1; c <= ns.c2; c++) { CS().hideCols[c] = 1; CS().cw[c] = 0.001; } layout(); renderGrid(); toast('已隐藏所选列'); },
   unhideAll: function () { pushUndo(); CS().hideRows = {}; CS().hideCols = {}; Object.keys(CS().cw).forEach(k => { if (CS().cw[k] < 1) delete CS().cw[k]; }); layout(); renderGrid(); toast('已取消隐藏'); },
   renameSheet: () => openRenameDialog(curSheet),
   moveSheet: () => openDialog('moveSheetDlg'),
@@ -315,7 +317,7 @@ Object.assign(ACTIONS, {
     renderGrid(); toast('已清除超链接');
   },
   clearCircle: () => toast('已清除验证圈'),
-  filterClear: function () { CS().hideRows = {}; renderGrid(); toast('已清除筛选'); },
+  filterClear: function () { CS().hideRows = {}; layout(); renderGrid(); toast('已清除筛选'); },
   filterReapply: () => advFilterReapply(),
   filterAdvanced: () => openDialog('advFilterDlg'),
   /* S6.11：排序改走异步分片版本，期间用忙碌闸门挡住编辑与撤销。 */
@@ -659,11 +661,25 @@ function autoFilterScanAsync(ns, col, op, val) {
     });
   });
 }
+/* 共享筛选谓词：供自动筛选与定位条件复用，口径与 filterMatch 一致 */
+function autoFilterHit(v, op, val) {
+  const isNum = val !== '' && !isNaN(Number(val)), numVal = Number(val);
+  return filterMatch(v == null ? '' : String(v), op, val, isNum, numVal);
+}
 function autoFilterApply(ns, col, op, val) {
   autoFilterScanAsync(ns, col, op, val).then(function (hit) {
     CS().filters = { col: col, op: op, val: val };
-    renderGrid();
-    toast('筛选条件已记录：命中 ' + hit + ' 行（演示环境不隐藏行）');
+    /* S6.63：自动筛选真正隐藏不匹配的行（不再只记录条件且不隐藏行）。
+       统一走 layout() 里 rh(r)=0 的隐藏语义，取消隐藏/清除筛选立即还原。 */
+    const sh = CS();
+    sh.hideRows = sh.hideRows || {};
+    for (let r = ns.r1; r <= ns.r2; r++) {
+      const ct = getCell(r, col), v = ct ? String(ct.v) : '';
+      if (autoFilterHit(v, op, val)) delete sh.hideRows[r];
+      else sh.hideRows[r] = 1;
+    }
+    layout(); renderGrid();
+    toast('筛选条件已记录：命中 ' + hit + ' 行（隐藏 ' + (ns.r2 - ns.r1 + 1 - hit) + ' 行）');
   });
 }
 /* W3：用上次筛选的条件对当前数据真重算（无存的条件给诚实提示） */

@@ -375,11 +375,15 @@ const DIALOGS = {
         const ns = normSel();
         const desc = dlg.querySelector('#soDesc').value === 'desc';
         const hasHead = dlg.querySelector('#soHead').checked;
-        if (dlg.querySelector('#soDir').value === 'row') { toast('按行排序：演示环境请改用「按列排序」'); return false; }
-        /* S6.11：改走异步分片排序，完成后再提示 */
+        /* S6.63：按行/按列排序均真正实现（按行时以所选首列为键重排各行） */
         const col = parseInt(dlg.querySelector('#soCol').value, 10);
-        const label = '已按 ' + colName(col) + ' 列' + (desc ? '降序' : '升序') + '排序';
-        rsSortAsync(col, desc, hasHead, ns, label);
+        const dirName = dlg.querySelector('#soDir').value === 'row' ? '行' : '列';
+        const label = '已按 ' + colName(col) + (dirName === '行' ? ' 列为键按行' : ' 列') + (desc ? '降序' : '升序') + '排序';
+        if (dirName === 'row') {
+          pushUndo();
+          rsRunWrite('sort-by-row', function (signal) { return doSortByRowWork(col, desc, hasHead, ns, { signal: signal }); })
+            .then(function () { toast(label); }, function (e) { toast('排序失败：' + (e && e.message ? e.message : e)); });
+        } else rsSortAsync(col, desc, hasHead, ns, label);
         return true;
       }
     }]
@@ -399,7 +403,7 @@ const DIALOGS = {
       }
       return '<div class="frow"><label>字段</label><select class="sel" id="flCol">' + dlgOpts(cols, String(ns.c1)) + '</select></div>' +
         '<div class="frow"><label>条件</label><select class="sel" id="flOp">' +
-        dlgOpts(['等于', '不等于', '大于', '小于', '包含', '为空'], '等于') + '</select></div>' +
+        dlgOpts(['等于', '不等于', '大于', '小于', '包含', '为空', '不为空'], '等于') + '</select></div>' +
         '<div class="frow"><label>值</label><input class="inp" id="flVal" list="flVals" placeholder="可留空"><datalist id="flVals">' +
         vals.map(function (v) { return '<option value="' + dlgEscAttr(v) + '">'; }).join('') + '</datalist></div>' +
         '<div class="hint">本工程的筛选为界面演示：会记录筛选条件到工作表状态，并在状态栏提示命中行数，不隐藏网格中的行。</div>';
@@ -709,18 +713,40 @@ const DIALOGS = {
     },
     foot: [{ label: '取消' }, {
       label: '定位', cls: 'pri', fn: function (dlg) {
+        /* S6.63：定位条件 5 种全部真正实现——按引用 / 数据末尾 / 空单元格 / 公式 / 批注 */
         const cond = dlg.querySelector('#gotoCond').value;
-        if (cond !== 'ref') { toast('该定位条件在演示环境中未实现'); return false; }
-        const v = dlg.querySelector('#gotoRef').value.trim().replace(/\$/g, '');
-        const m = /^([A-Za-z]{1,3})([0-9]+)(?::([A-Za-z]{1,3})([0-9]+))?$/.exec(v);
-        if (!m) { toast('请输入有效地址，如 A1 或 A1:C100'); return false; }
-        const r1 = parseInt(m[2], 10) - 1, c1 = colIndex(m[1]);
-        const r2 = m[4] ? parseInt(m[4], 10) - 1 : r1, c2 = m[3] ? colIndex(m[3]) : c1;
-        if (r1 < 0 || c1 < 0 || r2 >= MAXR || c2 >= MAXC) { toast('地址超出表格范围'); return false; }
-        const s = CS();
+        const s = CS(), st = s._store;
+        let r1 = 0, c1 = 0, r2 = 0, c2 = 0, msg = '';
+        if (cond === 'ref') {
+          const v = dlg.querySelector('#gotoRef').value.trim().replace(/\$/g, '');
+          const m = /^([A-Za-z]{1,3})([0-9]+)(?::([A-Za-z]{1,3})([0-9]+))?$/.exec(v);
+          if (!m) { toast('请输入有效地址，如 A1 或 A1:C100'); return false; }
+          r1 = parseInt(m[2], 10) - 1; c1 = colIndex(m[1]);
+          r2 = m[4] ? parseInt(m[4], 10) - 1 : r1; c2 = m[3] ? colIndex(m[3]) : c1;
+          if (r1 < 0 || c1 < 0 || r2 >= MAXR || c2 >= MAXC) { toast('地址超出表格范围'); return false; }
+          msg = '已定位到 ' + refOf(r1, c1);
+        } else {
+          let found = null;
+          const scan = (cond === 'blank') ? function () {} : function (r, c) {
+            if (found) return;
+            if (cond === 'formula') { if (st.readF(r, c)) found = { r: r, c: c }; }
+            else if (cond === 'note') { if (st.readCmt(r, c)) found = { r: r, c: c }; }
+            else if (cond === 'last') { if (!found || r > found.r || (r === found.r && c > found.c)) found = { r: r, c: c }; }
+          };
+          if (cond === 'formula') st.eachFormula(scan); else st.each(scan);
+          if (!found && cond === 'blank') {
+            /* 找到首个未占用位置：从活动格向后线性扫描（稀疏表不会全表物化） */
+            let k = s.active.r * st.maxc + s.active.c + 1;
+            const limit = MAXR * st.maxc;
+            while (k < limit) { const r = Math.floor(k / st.maxc), c = k % st.maxc; if (!st.existsRC(r, c)) { found = { r: r, c: c }; break; } k++; }
+          }
+          if (!found) { toast('没有找到符合条件的单元格'); return false; }
+          r1 = r2 = found.r; c1 = c2 = found.c;
+          msg = '已定位' + ({ last: '数据区域末尾', blank: '下一个空单元格', formula: '公式单元格', note: '含批注的单元格' })[cond] + '：' + refOf(r1, c1);
+        }
         s.sel = { r1: r1, c1: c1, r2: r2, c2: c2 }; s.active = { r: r1, c: c1 };
         ensureVisible(r1, c1); renderGrid();
-        toast('已定位到 ' + refOf(r1, c1));
+        toast(msg);
       }
     }]
   },

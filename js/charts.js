@@ -89,7 +89,9 @@ function sortWriteCell(st, r, c, cell) {
   st.putBulkOverride(r, c, { v: cell.v, f: cell.f, s: cell.s, cmt: cell.cmt });
 }
 function doSort(colIdx, desc, hasHeader, ns) {
-  const s = CS(), st = s._store;
+  const s = CS();
+  if (ns.r2 >= MAXR && typeof ensureGridRows === 'function') ensureGridRows(ns.r2 + 1, ns.c2 + 1);
+  const st = s._store;
   const start = hasHeader ? ns.r1 + 1 : ns.r1;
   /* 键取扁平形态（数值或字符串），整行快照后一次排序：比较器不再逐次做 String() 转换，
      文本通道复用进程内唯一 Collator，纯数值列完全不进文本比较。 */
@@ -131,13 +133,53 @@ function doSortAsync(colIdx, desc, hasHeader, ns, opts) {
     return doSortWork(colIdx, desc, hasHeader, ns, merged);
   });
 }
+/* S6.63：按行排序——把选区每行转置为一条「列」，复用列排序的键扁平化与比较口径，
+   再转置写回。异步分片让出、rsRunWrite 串行化均由 doSortAsync 统一提供。 */
+async function doSortByRowWork(keyCol, desc, hasHeader, ns, opts) {
+  const o = opts || {};
+  const yieldTo = typeof o.yieldTo === 'function' ? o.yieldTo : defaultYieldToMain;
+  const signal = o.signal || null;
+  const s = CS(), st = s._store;
+  const start = hasHeader ? ns.r1 + 1 : ns.r1;
+  const items = [];
+  for (let r = start; r <= ns.r2; r++) {
+    const row = [];
+    for (let c = ns.c1; c <= ns.c2; c++) { const g = getCell(r, c); row.push(g ? Object.assign({}, g) : null); }
+    const key = sortValOf(cellSortValue(keyCol, r));
+    items.push({ key: key, row: row });
+    if (signal && signal.aborted) throw new Error('排序已取消');
+    if ((r - start) % 2000 === 0) await yieldTo();
+  }
+  const idx = items.map(function (_, i) { return i; });
+  idx.sort(function (a, b) { const r = sortValCmp(items[a].key, items[b].key, desc); return r !== 0 ? r : a - b; });
+  const order = idx.map(function (i) { return items[i].row; });
+  items.length = 0;
+  if (typeof pushUndoAsync === 'function') await pushUndoAsync({ yieldTo: yieldTo, signal: signal });
+  else pushUndo();
+  for (let i = 0; i < order.length; i++) {
+    const r = start + i, row = order[i];
+    for (let j = 0; j < row.length; j++) {
+      const c = ns.c1 + j, cell = row[j];
+      if (cell) sortWriteCell(st, r, c, cell);
+      else sortWriteCell(st, r, c, { v: '', f: '', s: null, cmt: st.readCmt(r, c) });
+      markDirtyKey(s.name, r + '_' + c);
+    }
+    if (signal && signal.aborted) throw new Error('排序已取消');
+    if (i % 2000 === 0) await yieldTo();
+  }
+  if (typeof recalcAllAsync === 'function') await recalcAllAsync({ yieldTo: yieldTo, signal: signal });
+  else recalcAll();
+  renderGrid();
+}
 async function doSortWork(colIdx, desc, hasHeader, ns, opts) {
   const o = opts || {};
   const rowChunk = o.rowChunk > 0 ? o.rowChunk : 2000;
   const onProgress = typeof o.onProgress === 'function' ? o.onProgress : null;
   const yieldTo = typeof o.yieldTo === 'function' ? o.yieldTo : defaultYieldToMain;
   const signal = o.signal || null;
-  const s = CS(), st = s._store;
+  const s = CS();
+  if (ns.r2 >= MAXR && typeof ensureGridRows === 'function') ensureGridRows(ns.r2 + 1, ns.c2 + 1);
+  const st = s._store;
   const start = hasHeader ? ns.r1 + 1 : ns.r1;
   const total = ns.r2 - start + 1;
   const rows = [], keys = [];

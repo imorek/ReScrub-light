@@ -85,7 +85,7 @@ ReScrub-light/
 │   ├── security.assert.js         安全断言（转义 / 口令不进快照与分享码）
 │   ├── guard.assert.js            加载期防护断言（缺文件必须可见报错）
 │   ├── server.assert.py           可选后端接口断言（版本 / 跨站拦截 / 413 上限）
-│   ├── *.assert.js                共 98 个断言文件，全部接入 ci.sh（逐条独立判失败）
+│   ├── *.assert.js                共 102 个断言文件，全部接入 ci.sh（逐条独立判失败）
 │   ├── harness.js                 共享 vm 装载器（createHarness：DOM 桩 / toast 记录器）
 │   └── bench.js                   30 万行性能基准（3 轮中位数，可 --save/--baseline 判劣化）
 └── LICENSE                        本项目许可（MIT；第三方库许可见 vendors/README.md）
@@ -129,7 +129,7 @@ ReScrub-light/
 | 26 | fill.js | 序列识别、拖拽/双击填充、智能填充、异步分片（覆盖 commands 优化实现） | 21、25 |
 | 27 | conditional.js | 规则匹配 `cfMatch`、渲染钩子 `condPaint`、规则管理 | 04、10、15 |
 | 28 | flows.js | 流程库、流程包打包/解析、`flowLoadToRecorder`（pre 统一 v2） | 15、22 |
-| 29 | nodecanvas.js | 节点工作区（无限画布 + 拖拽连线 + Excel 操作节点） | 18 |
+| 29 | nodecanvas.js | 节点工作区（无限画布 + 拖拽连线 + 50 个 Excel 操作节点） | 18 |
 | 30 | tabletools.js | 表格拆分与合并工具 | 15、18 |
 | 31 | bootstrap.js | 初始化、快捷键、`boot()` 逐阶段兜底、导入主流程 | 全部 |
 | 32 | errorlog.js | 全局错误捕获、`RSLog` 日志中心、日志面板与后端日志视图 | 02、18 |
@@ -436,7 +436,7 @@ fmt:{ col, bg, bd }, priority }`，存放在工作表的 `conds` 数组，随撤
 - **节点编辑画布**：其余高度，支持缩放、平移（无限画布）与节点连线。
 - 两段之间是**可拖动的分隔条**（`#ncSplit`），拖动后比例会记住，不限于 60%。
 
-节点类型表 `NC_TYPES` 把 Excel 的每一类操作都封装成一个可拼接的节点，共 **42 个节点、分 12 类**；
+节点类型表 `NC_TYPES` 把 Excel 的每一类操作都封装成一个可拼接的节点，共 **50 个节点、分 12 类**（S6.64 补强查找替换/拆分行/公式列/筛除空行重复行/冻结隐藏/按行排序/条件格式规则/执行表格命令）；
 左侧节点库按分类分组展示（`NC_CATS`），顶部还有**关键字搜索框**，节点多了也不难找：
 
 | 分类 | 节点 |

@@ -82,6 +82,28 @@ try {
   }
 
   /* ---------- 2. 工作表删除：确认框 + Shift 多选 + 记录器一步 ---------- */
+  /* ---------- 1b. 自动扩容 + 自动筛选隐藏行（实机 S6.62/S6.63） ---------- */
+  console.log('\n[1b] 自动扩容与筛选隐藏行（实机）');
+  const grow = await page.evaluate(() => {
+    const before = MAXR;
+    setCellInput(520, 0, '第521行'); setCellInput(560, 0, '第561行');
+    const after = MAXR;
+    return { before, after, v521: (getCell(520, 0) || {}).v, v561: (getCell(560, 0) || {}).v };
+  });
+  ok(grow.before === 500 && grow.after > 560, '写入第 521/561 行后容量自动扩容', grow);
+  ok(grow.v521 === '第521行' && grow.v561 === '第561行', '扩容区数据可读', grow);
+  const flt = await page.evaluate(() => {
+    for (let r = 0; r < 10; r++) setCellInput(r, 0, String(r * 10));
+    CS().sel = { r1: 0, c1: 0, r2: 9, c2: 0 };
+    autoFilterApply(CS().sel, 0, '>', '30');
+    return new Promise(res => setTimeout(() => res({
+      hidden: Object.keys(CS().hideRows || {}).length, rh0: rh(0), rh9: rh(9)
+    }), 50));
+  });
+  ok(flt.hidden === 4 && flt.rh0 === 0 && flt.rh9 > 0, '自动筛选真隐藏 4 行（rh=0）', flt);
+  const clr = await page.evaluate(() => { ACTIONS.filterClear(); return { hidden: Object.keys(CS().hideRows || {}).length, rh0: rh(0) }; });
+  ok(clr.hidden === 0 && clr.rh0 > 0, '清除筛选恢复所有行', clr);
+
   console.log('\n[2] 工作表删除（实机）');
   /* 造 4 张表 */
   await page.evaluate(() => {

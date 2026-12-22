@@ -111,6 +111,7 @@ function renderGrid() {
   }
   let ht = '';
   for (let r = r0; r <= r1; r++) {
+    if (rh(r) <= 0) continue;   /* S6.63：隐藏行不绘制单元格 */
     for (let c = c0; c <= c1; c++) {
       const m = mergeAt(r, c);
       if (m && (m.r1 !== r || m.c1 !== c)) continue;
@@ -166,6 +167,7 @@ function renderHeads(c0, c1, r0, r1) {
   ch.innerHTML = h;
   let v = '';
   for (let r = r0; r <= r1; r++) {
+    if (rh(r) <= 0) continue;   /* S6.63：隐藏行不绘制行号 */
     const hot = r >= ns.r1 && r <= ns.r2;
     v += '<div class="rhead' + (hot ? ' hl' : '') + '" data-row="' + r + '" style="top:' + s._ry[r] + 'px;height:' + rh(r) + 'px">' +
       (r + 1) + '<div class="grip-y" data-grip="y" data-row="' + r + '"></div></div>';
@@ -302,6 +304,11 @@ function syncFxBar(force) {
 }
 /* 滚动同步 */
 gscroll.addEventListener('scroll', () => {
+  /* S6.62：滚动接近表格底部时提前自动扩容（默认 500 行），让超出 500 行可持续滚动/录入。
+     每次扩 256 行对齐，且受 GRID_ROW_HARD / GRID_CELL_HARD 硬顶约束。 */
+  if (typeof ensureGridRows === 'function' && g.scrollTop + g.clientHeight >= s._th - ROW_H * 20) {
+    if (ensureGridRows(MAXR + 256, MAXC)) { layout(); syncHeads(); }
+  }
   syncHeads();
   renderGrid();
 }, { passive: true });

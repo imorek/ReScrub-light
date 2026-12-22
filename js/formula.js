@@ -1183,7 +1183,9 @@ function setCellInput(r, c, text) {
     return;
   }
   if (typeof isCellLocked === 'function' && isCellLocked(r, c)) { toast('该单元格已锁定，请先解锁'); return; }
-  const s = CS(), st = s._store;
+  const s = CS();
+  if (r >= MAXR && typeof ensureGridRows === 'function') ensureGridRows(r + 1, c + 1);
+  const st = s._store;
   const ct = ensureCell(r, c);
   const idx = r * st.maxc + c, txt = String(text);
   if (txt.charAt(0) === '=') ct.f = txt;

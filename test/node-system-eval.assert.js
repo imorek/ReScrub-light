@@ -31,11 +31,11 @@ const cats = {};
     if (lines[i] === '};') break;
   }
 }
-ok(types.length === 42, 'NC_TYPES 共 42 个节点', types.length);
+ok(types.length === 50, 'NC_TYPES 共 50 个节点（原 42 + S6.64 补强 8）', types.length);
 ok(Object.keys(cats).length === 12, 'NC_CATS 共 12 个分类', Object.keys(cats).length);
 const catIds = (nc.match(/const NC_CATS = \[([\s\S]*?)\];/)[1].match(/id: '([^']+)'/g) || []).map(s => s.slice(5, -1));
 ok(catIds.length === 12 && Object.keys(cats).every(c => catIds.includes(c)), '每个分类都有节点且 NC_CATS 目录一致', catIds);
-ok(cats.src === 2 && cats.clean === 5 && cats.filter === 6 && cats.rowcol === 8 && cats.calc === 8 && cats.text === 5 && cats.lookup === 2 && cats.series === 2 && cats.format === 1 && cats.cond === 1 && cats.chart === 1 && cats.out === 1,
+ok(cats.src === 2 && cats.clean === 6 && cats.filter === 8 && cats.rowcol === 9 && cats.calc === 9 && cats.text === 5 && cats.lookup === 2 && cats.series === 2 && cats.format === 2 && cats.cond === 2 && cats.chart === 1 && cats.out === 2,
   '各类节点数量与 README 节点表一致', cats);
 
 /* 2. 节点全覆盖（无空壳节点） */
@@ -43,9 +43,10 @@ section('[2] 节点执行覆盖');
 const implBody = nc.slice(nc.indexOf('function ncApplyNode'));
 const multiBody = nc.slice(nc.indexOf('function ncApplyMulti'), nc.indexOf('function ncFilterHit'));
 const pipelineBody = nc.slice(nc.indexOf('function ncPipeline'), nc.indexOf('function ncLooseCount'));
+const specialExtra = ['conditional', 'runAction'];
 const special = ['out', 'cond', 'chart', 'src', 'db'];
-const missing = types.filter(t => !special.includes(t) && !new RegExp("t === '" + t + "'").test(implBody) && !new RegExp("nd.type === '" + t + "'").test(multiBody) && !new RegExp("NC_MULTI\[nd.type\]").test(pipelineBody));
-ok(missing.length === 0, '42 个节点全部有对应执行分支（39 单输入/多输入 + 3 特殊控制节点）', missing);
+const missing = types.filter(t => !special.includes(t) && !new RegExp("t === '" + t + "'").test(implBody) && !new RegExp("nd.type === '" + t + "'").test(multiBody) && !new RegExp("NC_MULTI\[nd.type\]").test(pipelineBody) && !(specialExtra.includes(t) && new RegExp("nd.type === '" + t + "'").test(pipelineBody)));
+ok(missing.length === 0, '50 个节点全部有对应执行分支（含 S6.64 新增 8 个）', missing);
 ok(nc.includes('const NC_MULTI = { consolidate: 1, vlookup: 1, join: 1 };'), '多输入节点登记 NC_MULTI（合并计算/查找引用/双表连接）');
 ok(nc.includes('if (NC_MULTI[nd.type]) { outMap[nd.id] = { data: ncApplyMulti(nd, inAll, head, headN) }; continue; }'), '流水线按 NC_MULTI 分发多输入');
 

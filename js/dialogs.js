@@ -1001,9 +1001,9 @@ function sysCfgBody() {
       '<span class="hint" style="margin-left:10px">（不可用时自动回退主线程，不影响结果）</span></div>') +
     sec('保存与备份',
       '<div>' + ck('cfgAutoSave', '启用自动保存', c.autoSave) +
-      '<span class="hint" style="margin-left:10px">（演示环境只在内存中保存，此项仅记录设置）</span></div>' +
+      '<span class="hint" style="margin-left:10px">（改动后立即生效；工作簿存到浏览器本地存储，关闭页面后仍可恢复）</span></div>' +
       row('保存间隔', '<span style="display:flex;gap:8px;align-items:center"><input class="inp" id="cfgMin" value="' + c.autoSaveMin + '" style="flex:0 0 80px"><span class="hint">分钟</span></span>') +
-      row('备份路径', '<input class="inp" id="cfgBackup" value="' + dlgEscAttr(c.backupPath) + '">')) +
+      row('备份位置', '<input class="inp" value="浏览器本地存储（IndexedDB / localStorage）" disabled>')) +
     '<div class="hint" style="margin-top:10px">「缩放与视图」「界面显示」中的选项点击「应用」后立即生效；<br>' +
       '其余选项写入 SYS_CFG，刷新页面后回到默认值（本工程不做本地持久化）。</div>';
 }
@@ -1019,8 +1019,9 @@ function collectSysCfg(dlg) {
   SYS_CFG.zoomMode = v('cfgZoom'); SYS_CFG.enterMove = v('cfgEnter'); SYS_CFG.warnOverwrite = on('cfgWarn');
   SYS_CFG.autoSave = on('cfgAutoSave');
   SYS_CFG.calcWorker = on('cfgCalcWorker');
-  const m = parseInt(v('cfgMin'), 10); if (!isNaN(m)) SYS_CFG.autoSaveMin = m;
-  SYS_CFG.backupPath = v('cfgBackup') || SYS_CFG.backupPath;
+  /* S6.58：间隔只在有效正数时写入（0 / 负数 / 空 → 保留原值，避免静默回退到 10 分钟） */
+  const m = parseInt(v('cfgMin'), 10); if (!isNaN(m) && m > 0) SYS_CFG.autoSaveMin = m;
+  /* 备份位置在浏览器里固定为本地存储，「备份路径」输入框已改为只读说明，不再写回配置 */
   return SYS_CFG;
 }
 
@@ -1034,6 +1035,86 @@ function resetSysCfg() {
   SYS_CFG.calcWorker = true;
   applySysCfg();
   return SYS_CFG;
+}
+
+/* =======================================================================
+   S6.58 · 自动保存开关统一
+   -----------------------------------------------------------------------
+   历史问题：同一个「自动保存」散落三处入口、各说各话——
+     · 备份中心「开启自动备份」写 SYS_CFG 并调度，但打开时不回读现值、档位只有 10/30/60；
+     · 系统设置「保存与备份」写 SYS_CFG 却**不重新调度**（改完要刷新才生效），
+       文案还停留在「演示环境只在内存中保存，此项仅记录设置」；
+     · 选项设置「自动保存」是个无 id 的死复选框，确定只弹「已保存」，什么都不做。
+   现在统一为**同一份 SYS_CFG.autoSave / autoSaveMin + 同一个应用点**：
+     任何入口改动配置后都调用 beAutoSaveSchedule()（关闭即停表、开启即按新间隔重排），
+     三处入口打开时都回读当前值，文案与真实行为一致。
+   ======================================================================= */
+const AUTO_SAVE_STEPS = [0, 10, 30, 60];   /* 备份中心快捷档位（分钟，0=关闭） */
+
+/* 当前配置的分钟数：关闭返回 0，否则返回有效值（缺省 10） */
+function autoSaveCurrentMinutes() {
+  if (typeof SYS_CFG === 'undefined' || !SYS_CFG.autoSave) return 0;
+  const m = SYS_CFG.autoSaveMin;
+  return (typeof m === 'number' && m > 0) ? m : 10;
+}
+/* 下拉档位：标准档 + 当前值（系统设置里设的自定义分钟也出现，避免下拉一开就把它改回 10） */
+function autoSaveStepList() {
+  const cur = autoSaveCurrentMinutes();
+  const list = AUTO_SAVE_STEPS.slice();
+  if (cur && list.indexOf(cur) < 0) list.push(cur);
+  return { list: list, cur: cur };
+}
+function autoSaveStepLabel(min) { return min <= 0 ? '关闭' : (min === 60 ? '每小时' : ('每 ' + min + ' 分钟')); }
+
+/* 备份中心 body：回读当前配置，下拉选中现值 */
+function backupBody() {
+  const s = autoSaveStepList();
+  const opts = s.list.map(function (m) {
+    return '<option value="' + m + '"' + (m === s.cur ? ' selected' : '') + '>' + autoSaveStepLabel(m) + '</option>';
+  }).join('');
+  return '<div class="frow"><label>开启自动备份</label><select class="sel" id="bkAuto">' + opts + '</select></div>' +
+    '<div class="frow"><label>备份位置</label><input class="inp" value="浏览器本地存储（IndexedDB / localStorage）" disabled></div>' +
+    '<div class="hint">浏览器应用无法写入任意磁盘路径；自动备份会把工作簿存到本页面的本地存储中，关闭页面后仍可从「加载工作簿」恢复。</div>' +
+    '<div class="hint">与「系统设置 → 保存与备份」「选项设置」是同一份设置，改动后立即生效。</div>';
+}
+/* 备份中心 确定：写配置 → 统一调度 → 返回如实文案 */
+function backupApply(dlg) {
+  const sel = dlg && dlg.querySelector ? dlg.querySelector('#bkAuto') : null;
+  const min = sel ? parseInt(sel.value, 10) : 0;
+  SYS_CFG.autoSave = !!(min > 0);
+  if (min > 0) SYS_CFG.autoSaveMin = min;
+  if (typeof beAutoSaveSchedule === 'function') beAutoSaveSchedule();
+  return SYS_CFG.autoSave
+    ? ('已开启自动保存：每 ' + SYS_CFG.autoSaveMin + ' 分钟一次（存到浏览器本地存储）。')
+    : '已关闭自动保存。';
+}
+
+/* 选项设置 body：把原先无 id 的死复选框接到同一份配置 */
+function optionsBody() {
+  const c = typeof SYS_CFG !== 'undefined' ? SYS_CFG : {};
+  const langOpts = ['中文（简体）', '中文（繁體）', 'English'].map(function (x) { return '<option>' + esc(x) + '</option>'; }).join('');
+  const fontOpts = (typeof SYS_FONTS !== 'undefined' ? SYS_FONTS : []).map(function (f) { return '<option>' + esc(f) + '</option>'; }).join('');
+  const sizeOpts = (typeof SYS_SIZES !== 'undefined' ? SYS_SIZES : []).map(function (s) { return '<option>' + esc(s) + '</option>'; }).join('');
+  return '<div class="frow"><label>界面语言</label><select class="sel">' + langOpts + '</select></div>' +
+    '<div class="frow"><label>默认字体</label><select class="sel">' + fontOpts + '</select></div>' +
+    '<div class="frow"><label>默认字号</label><select class="sel">' + sizeOpts + '</select></div>' +
+    '<div class="frow"><label>显示选项</label><span style="display:flex;gap:12px;flex-wrap:wrap">' +
+      '<label style="display:flex;gap:5px;align-items:center"><input type="checkbox" checked>显示网格线</label>' +
+      '<label style="display:flex;gap:5px;align-items:center"><input type="checkbox" checked>显示编辑栏</label>' +
+      '<label style="display:flex;gap:5px;align-items:center"><input type="checkbox" checked>显示行列标题</label>' +
+      '<label style="display:flex;gap:5px;align-items:center"><input type="checkbox" id="optAutoSave"' + (c.autoSave ? ' checked' : '') + '>自动保存</label>' +
+    '</span></div>' +
+    '<div class="hint">「自动保存」与「系统设置 → 保存与备份」「备份中心」是同一个开关，改动后立即生效。</div>' +
+    '<div class="frow"><label>启动时打开</label><select class="sel"><option>开始页</option><option>最近编辑的文件</option><option>空白工作簿</option></select></div>';
+}
+/* 选项设置 确定：只处理自动保存一项（其余控件保持原有「仅界面入口」行为），返回如实文案 */
+function optionsApply(dlg) {
+  const ck = dlg && dlg.querySelector ? dlg.querySelector('#optAutoSave') : null;
+  if (ck) SYS_CFG.autoSave = !!ck.checked;
+  if (typeof beAutoSaveSchedule === 'function') beAutoSaveSchedule();
+  return SYS_CFG.autoSave
+    ? ('选项设置已保存；自动保存已开启：每 ' + SYS_CFG.autoSaveMin + ' 分钟一次（存到浏览器本地存储）。')
+    : '选项设置已保存；自动保存已关闭。';
 }
 
 /* =======================================================================

@@ -84,6 +84,9 @@ function applySysCfg() {
   if (typeof CalcWorker !== 'undefined') CalcWorker.enabled = SYS_CFG.calcWorker;
   layout(); renderGrid();
   updateAdaptiveBadge();
+  /* S6.58：自动保存设置的**唯一应用点**——任何改动 SYS_CFG.autoSave / autoSaveMin 的地方，
+     都经此重新调度（幂等：关闭时停表，开启时按新间隔重排），消除「改完要刷新才生效」。 */
+  if (typeof beAutoSaveSchedule === 'function') beAutoSaveSchedule();
 }
 function applyFontSize(delta) {
   const ns = normSel(), ct = getCell(ns.r1, ns.c1);

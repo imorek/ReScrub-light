@@ -31,8 +31,11 @@ function tokenize(src) {
       t.push({ t: 'ref', v: refM[0] }); i += len; continue;
     }
     /* W13：跨表引用 Sheet2!A1 / Sheet2!A1:B2（此前词法直接不认，=SUM(Sheet2!A1:A3) 报语法错） */
-    const xM = /^([A-Za-z_][A-Za-z0-9_.]*)!(\$?[A-Za-z]{1,3}\$?[0-9]+)(:\$?[A-Za-z]{1,3}\$?[0-9]+)?/.exec(s.slice(i));
-    if (xM) { t.push({ t: 'xcell', sheet: xM[1], v: xM[2] + (xM[3] || '') }); i += xM[0].length; continue; }
+    /* 互证吸收（08323c1 W13 补强）：表名支持单引号包裹（'My Sheet'!A1，Excel 规范
+       形态）与中文/Unicode 表名（销售表!A1）——引号内允许空格等任意非引号字符。
+       保留我方 xcell token / CROSS_DEP 架构，只扩词法覆盖面。 */
+    const xM = /^('[^']+'|[A-Za-z_][A-Za-z0-9_.]*|[A-Za-z0-9_.\u4e00-\u9fff]+)!(\$?[A-Za-z]{1,3}\$?[0-9]+)(:\$?[A-Za-z]{1,3}\$?[0-9]+)?/.exec(s.slice(i));
+    if (xM) { const snm = xM[1].charAt(0) === "'" ? xM[1].slice(1, -1) : xM[1]; t.push({ t: 'xcell', sheet: snm, v: xM[2] + (xM[3] || '') }); i += xM[0].length; continue; }
     if (/[A-Za-z_]/.test(ch)) {
       let j = i, v = ''; while (j < s.length && /[A-Za-z0-9_.]/.test(s[j])) { v += s[j]; j++; }
       t.push({ t: 'name', v: v.toUpperCase() }); i = j; continue;

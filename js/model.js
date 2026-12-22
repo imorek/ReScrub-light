@@ -1018,6 +1018,12 @@ function rsRecalcThen(then, opts) {
 }
 function rsIsBusy() { return rsBusyCount > 0; }
 function CS() { return sheets[curSheet]; }
+/* 会话级逐表重算的受控切表入口（S6 会话状态写路径白名单）：
+   跨表/全量重算迭代器需要临时切换当前表并在 finally 还原，直接写 curSheet
+   会被 test/write-path-whitelist.assert.js 拦下，故把写路径收敛在本文件内。
+   读：recalcSheetIndex()；写：recalcSwitchSheet(i)。 */
+function recalcSheetIndex() { return curSheet; }
+function recalcSwitchSheet(i) { curSheet = i; }
 /* ---------------------------------------------------------------------------
    撤销差分用的脏键集合（S1）
    只在「一次操作从开始到结算」的窗口内开启：pushUndo() 开、settleTop() 关。

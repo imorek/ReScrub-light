@@ -34,6 +34,18 @@
 > 断言按我方 async 口径适配）、`test/flow-pre.bench.js`（CI 第 9 步采集：
 > 10 步 pre 10884 → 1187 ms，8.9× 提速、体积 0.21×）、`docs/flow-snapshot-v2.md`。
 > 断言文件 92 → 93。
+> **2026-12-22 增补五**（与 `ReScrub-light-工程版-08323c1` 互证——双向）：快照自带
+> `docs/远端互证核对.md`（其本地 e5c8588 vs 我方 6362059，ahead 4 / behind 9）。
+> 共享面 server/css/vendors/index 逐字节一致；5 个 js 分歧中 4 个为快照真实增量，已吸收：
+> ① **S6.58 自动保存开关统一**（applySysCfg 唯一应用点 + backupBody/backupApply/optionsBody/
+> optionsApply 三入口回读写回 + collectSysCfg 间隔钳制 + 误导文案清除；37 条断言）；
+> ② **W13 词法补强**（保留我方 xcell/CROSS_DEP 架构，表名扩为引号包裹含空格 + 中文/Unicode，
+> 断言 8 → 11 条）；③ **单文件版口径统一**（builder 输出工程版旁 + 段标记 + vendors 默认内嵌
+> 「双击即用」，singlefile-sync 从「永远跳过」修活并挂到 build 之后；6 条断言真实执行）；
+> ④ model.js recalcSheetIndex/recalcSwitchSheet 受控切表入口（写路径白名单口径）。
+> 快照的 cross-sheet-dep（_xref/_xin 架构）与我方 CROSS_DEP **互斥，不吸收**——保留我方架构，
+> 其文档随附（docs/cross-sheet-dep.md、远端互证核对-08323c1.md、backlog-order.md）供追溯。
+> harness DOM 桩补 classList.contains。断言文件 93 → 94，CI 10 步全绿。
 >
 > **2026-12-21 增补三**（S6.56 续）：对话框 foot 按钮层从未被批量执行过——
 > 新增 `test/dialog-foot.assert.js` 37 条（33 支对话框 body + 全部 foot 按钮

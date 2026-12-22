@@ -24,7 +24,7 @@ const ROOT = path.resolve(__dirname, '..');
 let EL_VALUE = '0';
 function el(extra) {
   return Object.assign({
-    style: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {} },
+    style: {}, dataset: {}, classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
     children: [], appendChild() {}, removeChild() {}, insertBefore() {},
     setAttribute() {}, getAttribute: () => null, addEventListener() {}, removeEventListener() {},
     focus() {}, click() {}, remove() {}, value: EL_VALUE, textContent: '', innerHTML: '',

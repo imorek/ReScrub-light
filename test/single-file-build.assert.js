@@ -20,7 +20,7 @@ function ok(cond, name, detail) {
   else { fail++; bad.push(name + (detail ? ' → ' + JSON.stringify(detail) : '')); console.log('  ✗ ' + name + (detail ? ' → ' + JSON.stringify(detail) : '')); }
 }
 
-const OUT = path.join(ROOT, 'ReScrub-light.html');
+const OUT = path.join(ROOT, '..', 'ReScrub-light.html');
 
 /* 1. 构建可跑通 */
 try {
@@ -48,7 +48,7 @@ if (fs.existsSync(OUT)) {
   while ((m = re2.exec(first))) outSrcs.push(m[1]);
   const inlined = idxOrder.filter(f => !first.includes('<script src="js/' + f + '">'));
   ok(inlined.length === idxOrder.length, 'index.html 的 js 全部内嵌（无残留外链）', { left: idxOrder.filter(f => first.includes('<script src="js/' + f + '">')) });
-  ok(outSrcs.every(s => /^vendors\//.test(s)), '残留外链仅 vendors（echarts 大件）', outSrcs.filter(s => !/^vendors\//.test(s)));
+  ok(outSrcs.length === 0, '零外链（vendors 默认内嵌，双击即用）', outSrcs);
 
   /* 4. 关键内容真的内嵌 */
   const markers = [

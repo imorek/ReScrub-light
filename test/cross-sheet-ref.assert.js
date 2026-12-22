@@ -21,7 +21,7 @@ function ok(ct, name, detail) {
 
 /* 1. 源码级 */
 const src = fs.readFileSync(path.join(ROOT, 'js/formula.js'), 'utf8');
-ok(src.includes("t.push({ t: 'xcell', sheet: xM[1]"), 'tokenize 支持跨表引用');
+ok(src.includes("t.push({ t: 'xcell', sheet: snm"), 'tokenize 支持跨表引用（含引号/中文表名）');
 ok(src.includes('function xcellValue('), 'xcellValue 跨表取值');
 ok(src.includes('const CROSS_DEP = new Map();'), '跨表依赖图 CROSS_DEP');
 
@@ -55,6 +55,16 @@ ok(run('getCell(0,2) && getCell(0,2).v') === 53, '跨表区间 SUM = 53', run('g
 run('ensureCell(0,3).f="=NoSuchSheet!A1";');
 run('recalcAll();');
 ok(run('getCell(0,3) && getCell(0,3).err') === '#REF!', '无效表名报 #REF!', run('getCell(0,3) && getCell(0,3).err'));
+
+/* 7. 互证吸收（08323c1）：引号表名（含空格）与中文表名 */
+run('sheets.push(mkSheet("My Data")); sheets.push(mkSheet("销售表"));');
+run('curSheet=2;ensureCell(0,0).v=7;curSheet=3;ensureCell(0,0).v=8;');
+run('curSheet=0;ensureCell(0,4).f="=\'My Data\'!A1+10";ensureCell(0,5).f="=销售表!A1*2";recalcAll();');
+ok(run('getCell(0,4) && getCell(0,4).v') === 17, '引号表名（含空格）取值 = 17', run('getCell(0,4) && getCell(0,4).v'));
+ok(run('getCell(0,5) && getCell(0,5).v') === 16, '中文表名取值 = 16', run('getCell(0,5) && getCell(0,5).v'));
+/* 增量传播同样覆盖新词法 */
+run('curSheet=3;recalcAll();CS()._store.compact();setCellInput(0,0,10);');
+ok(run('curSheet=0;getCell(0,5) && getCell(0,5).v') === 20, '中文表名增量传播 = 20', run('curSheet=0;getCell(0,5) && getCell(0,5).v'));
 
 console.log('\ncross-sheet-ref: ' + pass + ' 通过, ' + fail + ' 失败');
 if (fail) { bad.forEach(b => console.log('  ✗ ' + b)); process.exit(1); }

@@ -248,23 +248,12 @@ Object.assign(DIALOGS, {
       { label: '取消' }
     ]
   },
-  /* S6.42：原先的「备份路径 C:\\Users\\WPS\\Backup」是**假字段**（浏览器不能写任意磁盘路径），
-     「确定」也只是弹提示什么也没做。现在接上真的自动保存设置，路径说明改为如实描述。 */
+  /* S6.58：自动保存设置与系统设置、选项设置共用同一份配置；
+     body/确定 统一走 dialogs.js 的 backupBody() / backupApply()（打开时回读现值、确定后立即重新调度）。 */
   backupDlg: {
     title: '备份中心', width: 500,
-    body: function () {
-      return '<div class="frow"><label>开启自动备份</label><select class="sel" id="bkAuto"><option value="0">关闭</option><option value="10">每 10 分钟</option><option value="30">每 30 分钟</option><option value="60">每小时</option></select></div>' +
-        '<div class="frow"><label>备份位置</label><input class="inp" value="浏览器本地存储（IndexedDB / localStorage）" disabled></div>' +
-        '<div class="hint">浏览器应用无法写入任意磁盘路径；自动备份会把工作簿存到本页面的本地存储中，关闭页面后仍可从「加载工作簿」恢复。</div>';
-    },
-    foot: [{ label: '取消' }, { label: '确定', cls: 'pri', fn: function (dlg) {
-      const sel = dlg.querySelector('#bkAuto');
-      const min = sel ? parseInt(sel.value, 10) : 0;
-      SYS_CFG.autoSave = !!(min > 0);
-      if (min > 0) SYS_CFG.autoSaveMin = min;
-      if (typeof beAutoSaveSchedule === 'function') beAutoSaveSchedule();
-      toast(SYS_CFG.autoSave ? ('已开启自动保存：每 ' + SYS_CFG.autoSaveMin + ' 分钟一次（存到浏览器本地存储）。') : '已关闭自动保存。');
-    } }]
+    body: function () { return backupBody(); },
+    foot: [{ label: '取消' }, { label: '确定', cls: 'pri', fn: function (dlg) { toast(backupApply(dlg)); } }]
   },
   settingsDlg: {
     title: '系统设置', width: 580,
@@ -281,7 +270,9 @@ Object.assign(DIALOGS, {
       { label: '确定', cls: 'pri', fn: function (dlg) { collectSysCfg(dlg); applySysCfg(); toast('系统设置已保存'); } }
     ]
   },
-  optionsDlg: { title: '选项设置', width: 560, body: () => '<div class="frow"><label>界面语言</label><select class="sel"><option>中文（简体）</option><option>中文（繁体）</option><option>English</option></select></div><div class="frow"><label>默认字体</label><select class="sel">' + SYS_FONTS.map(f => '<option>' + f + '</option>').join('') + '</select></div><div class="frow"><label>默认字号</label><select class="sel">' + SYS_SIZES.map(s => '<option>' + s + '</option>').join('') + '</select></div><div class="frow"><label>显示选项</label><span style="display:flex;gap:12px;flex-wrap:wrap"><label style="display:flex;gap:5px;align-items:center"><input type="checkbox" checked>显示网格线</label><label style="display:flex;gap:5px;align-items:center"><input type="checkbox" checked>显示编辑栏</label><label style="display:flex;gap:5px;align-items:center"><input type="checkbox" checked>显示行列标题</label><label style="display:flex;gap:5px;align-items:center"><input type="checkbox">自动保存</label></span></div><div class="frow"><label>启动时打开</label><select class="sel"><option>开始页</option><option>最近编辑的文件</option><option>空白工作簿</option></select></div>', foot: [{ label: '取消' }, { label: '确定', cls: 'pri', fn: function () { toast('选项设置已保存'); } }] },
+  /* S6.58：原先的「自动保存」复选框无 id、确定只弹「选项设置已保存」，是第三套死开关；
+     现接到同一份配置（optionsBody() / optionsApply()），与系统设置、备份中心联动。 */
+  optionsDlg: { title: '选项设置', width: 560, body: function () { return optionsBody(); }, foot: [{ label: '取消' }, { label: '确定', cls: 'pri', fn: function (dlg) { toast(optionsApply(dlg)); } }] },
   feedbackDlg: { title: '意见反馈', width: 460, body: () => '<div class="frow"><label>问题类型</label><select class="sel"><option>功能建议</option><option>问题反馈</option><option>体验优化</option><option>其他</option></select></div><div class="frow" style="align-items:flex-start"><label style="padding-top:6px">详细描述</label><textarea class="inp" style="height:110px;padding:8px;resize:vertical" placeholder="请描述您遇到的问题或建议"></textarea></div><div class="frow"><label>联系方式</label><input class="inp" placeholder="手机号或邮箱（选填）"></div>', foot: [{ label: '取消' }, { label: '提交', cls: 'pri', fn: function () { toast('反馈已提交，感谢您的支持'); } }] },
   noSupport: { title: '功能说明', width: 440, body: () => '<div class="hint">该命令在演示构建版中提供了界面入口，实际可由 WPS 表格正式版完成。</div>' }
 });

@@ -8,7 +8,7 @@
  * 一旦某段落后、缺失或顺序错乱，单文件版就会少掉整块功能，而加载冒烟测试未必
  * 抓得到（符号表只覆盖部分模块）。本断言专门盯这件事：
  *   1. 段集合 == js/ 目录文件集合（多一段少一段都失败）；
- *   2. 每段内容与 js/ 下同名文件逐字节一致；
+ *   2. 每段内容与 js/ 下同名文件一致（仅忽略段尾多余空行）；
  *   3. 段顺序 == index.html 的加载顺序（依赖方向不能靠猜）；
  *   4. 单文件版不引用任何本地相对资源或外部地址（必须完全自包含）。
  * 运行：node test/singlefile-sync.assert.js
@@ -57,10 +57,10 @@ const drifted = [];
 for (const s of segs) {
   const p = path.join(ROOT, 'js', s.name);
   if (!fs.existsSync(p)) { drifted.push(s.name + '(缺文件)'); continue; }
-  if (fs.readFileSync(p, 'utf8').replace(/\n+$/, '') !== s.text) drifted.push(s.name);
+  if (fs.readFileSync(p, 'utf8').replace(/\n+$/, '') !== s.text.replace(/\n+$/, '')) drifted.push(s.name);
 }
 ok(drifted.length === 0, '每段与工程版同名文件逐字节一致', drifted.join(', ') || undefined);
-ok(segs.length === 26, '段数 = 26', segs.length);
+ok(segs.length === disk.length, '段数 = js/ 目录文件数（' + disk.length + '）', segs.length);
 
 console.log('\n[B] 段顺序与自包含');
 const loaded = (fs.readFileSync(INDEX, 'utf8').match(/<script src="js\/([A-Za-z0-9_.\-]+)"/g) || [])

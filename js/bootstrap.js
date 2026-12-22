@@ -902,7 +902,7 @@ function initRibbon() {
     const menu = btn.getAttribute('data-menu');
     if (menu && MENUS[menu]) { showMenuFrom(btn, menu); return; }
     const act = btn.getAttribute('data-act');
-    if (act) runAction(act);
+    if (act) runAction(act, { src: btn });  /* S6.59：菜单锚点用真实按钮 */
   });
   rb.addEventListener('change', function (e) {
     const f = e.target.getAttribute('data-field');

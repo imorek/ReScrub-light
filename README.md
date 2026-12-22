@@ -85,7 +85,7 @@ ReScrub-light/
 │   ├── security.assert.js         安全断言（转义 / 口令不进快照与分享码）
 │   ├── guard.assert.js            加载期防护断言（缺文件必须可见报错）
 │   ├── server.assert.py           可选后端接口断言（版本 / 跨站拦截 / 413 上限）
-│   ├── *.assert.js                共 94 个断言文件，全部接入 ci.sh 第 6 步（逐条独立判失败）
+│   ├── *.assert.js                共 98 个断言文件，全部接入 ci.sh（逐条独立判失败）
 │   ├── harness.js                 共享 vm 装载器（createHarness：DOM 桩 / toast 记录器）
 │   └── bench.js                   30 万行性能基准（3 轮中位数，可 --save/--baseline 判劣化）
 └── LICENSE                        本项目许可（MIT；第三方库许可见 vendors/README.md）

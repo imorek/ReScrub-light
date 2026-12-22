@@ -123,6 +123,7 @@
 .stab{height:23px;padding:0 13px;border-radius:5px;font-size:11.5px;color:#4a5462;display:inline-flex;align-items:center;gap:4px;border:1px solid transparent;white-space:nowrap;transition:background .12s,border-color .12s;flex:0 0 auto}
 .stab:hover{background:var(--hover);border-color:#dae8fb}
 .stab.on{background:#fff;border-color:var(--line-3);color:#17212e;font-weight:700;box-shadow:0 1px 3px rgba(20,40,70,.08)}
+.stab.sel{background:#e3f0ff;border-color:#9cc3f0;color:#17417e}
 .stab .cl{opacity:.5;font-size:13px}
 .stab.on .cl{opacity:.85}
 .addsheet{width:23px;height:23px;display:inline-flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:5px;color:var(--brand);background:transparent;flex:0 0 auto}

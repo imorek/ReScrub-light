@@ -168,6 +168,10 @@ if node test/replace-local-recalc.assert.js 2>&1 | tail -5; then :; else mark_fa
 if node test/heap-evict-trigger.assert.js 2>&1 | tail -5; then :; else mark_fail "test/heap-evict-trigger.assert.js"; S6_FAIL=1; fi
 if node test/flow-replay-async.assert.js 2>&1 | tail -5; then :; else mark_fail "test/flow-replay-async.assert.js"; S6_FAIL=1; fi
 if node test/range-dep.assert.js 2>&1 | tail -5; then :; else mark_fail "test/range-dep.assert.js"; S6_FAIL=1; fi
+if node test/sheet-delete.assert.js 2>&1 | tail -5; then :; else mark_fail "test/sheet-delete.assert.js"; S6_FAIL=1; fi
+if node test/menu-anchor.assert.js 2>&1 | tail -5; then :; else mark_fail "test/menu-anchor.assert.js"; S6_FAIL=1; fi
+if node test/dialog-anchor.assert.js 2>&1 | tail -5; then :; else mark_fail "test/dialog-anchor.assert.js"; S6_FAIL=1; fi
+if node test/node-system-eval.assert.js 2>&1 | tail -5; then :; else mark_fail "test/node-system-eval.assert.js"; S6_FAIL=1; fi
 if [ "$S6_FAIL" = 1 ]; then mark_fail "history-calc-incremental-scale-stylepool-snapshot-recalc"; fi
 
 # ---- 7. 后端语法 ----------------------------------------------------------
@@ -265,6 +269,7 @@ for cand in "${RS_CHROME_BIN:-}" /opt/google/chrome/chrome /usr/bin/google-chrom
 done
 if [ -n "$CHROME_BIN" ] && [ -d node_modules/playwright ]; then
   if RS_CHROME_BIN="$CHROME_BIN" node test/browser-verify-chrome.mjs 2>&1 | tail -20; then :; else mark_fail "browser-chrome"; fi
+  if RS_CHROME_BIN="$CHROME_BIN" node test/browser-ui-verify.mjs 2>&1 | tail -20; then :; else mark_fail "browser-ui-verify"; fi
 else
   echo "  - 本机无 Chrome 或未装 playwright，跳过（环境依赖项）"
 fi

@@ -29,13 +29,20 @@ function menuHTML(items) {
       (it.sub ? ico('caret', 10) : '') + '</div>';
   }).join('');
 }
+/* S6.59：自适应缩放下菜单随 UI 同比例缩放。
+   .wps 被 transform: scale(s) 时，按钮的视口坐标已含 s，而 menuLayer 在 .wps 外
+   （fixed，无变换）——菜单若不缩放就会「按钮小、菜单大」且右缘钳制错位。
+   给菜单自身施加同样的 scale（origin top left），锚点/尺寸全部落在视口坐标系，
+   钳制直接用 window.innerWidth/Height。uiScale 由 actions.js applyAdaptiveScale 维护。 */
 function showMenu(x, y, items) {
   closeMenu();
   const m = el('div', 'menu');
   m.innerHTML = menuHTML(items);
   menuLayer.appendChild(m);
-  m.style.left = Math.max(4, Math.min(x, window.innerWidth - m.offsetWidth - 8)) + 'px';
-  m.style.top = Math.max(4, Math.min(y, window.innerHeight - m.offsetHeight - 8)) + 'px';
+  const sc = (typeof uiScale === 'number' && uiScale > 0) ? uiScale : 1;
+  if (sc !== 1) { m.style.transformOrigin = 'top left'; m.style.transform = 'scale(' + sc + ')'; }
+  m.style.left = Math.max(4, Math.min(x, window.innerWidth - m.offsetWidth * sc - 8)) + 'px';
+  m.style.top = Math.max(4, Math.min(y, window.innerHeight - m.offsetHeight * sc - 8)) + 'px';
   m.addEventListener('mousedown', e => e.stopPropagation());
   m.addEventListener('click', function (e) {
     const mi = e.target.closest ? e.target.closest('.mi,.mtile') : null;
@@ -49,14 +56,49 @@ function showMenu(x, y, items) {
       return;
     }
     closeMenu();
-    if (act) runAction(act, { from: 'menu' });
+    if (act) runAction(act, { from: 'menu', src: m });
   });
   curMenu = m;
   return m;
 }
 function showMenuFrom(anchor, name) {
   const r = anchor.getBoundingClientRect();
+  /* S6.59：锚点必须真实可见——横向滚动区（.ribbon overflow-x:auto）里滚出视口的
+     按钮 rect 仍在（甚至超出视口），直接锚定会把菜单甩到屏外。不可见则回退 .rb。 */
+  const vw = window.innerWidth || 1440, vh = window.innerHeight || 900;
+  const visible = r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < vw && r.top < vh;
+  if (!visible) {
+    const rb = document.querySelector('.rb');
+    if (rb && rb.getBoundingClientRect) {
+      const rr = rb.getBoundingClientRect();
+      showMenu(Math.max(4, rr.left), rr.bottom + 2, resolveMenu(name));
+      return;
+    }
+  }
   showMenu(r.left, r.bottom + 2, resolveMenu(name));
+}
+/* S6.59：命名菜单的锚点解析——修复「弹窗位置不正确」。
+   原实现 commands.js 里写死 document.querySelector('[data-menu="mXxx"]')，但这些按钮在
+   index.html 里并不存在（ribbon 按钮只有 data-act），于是回退锚定整个 .rb 功能区，
+   菜单甩到功能区左下角。解析顺序：
+     ① ctx.src —— 调用方传入的真实元素（ribbon 按钮 / 上级菜单）
+     ② .rb 内同名 data-menu 按钮（隐藏标签页里的按钮矩形为 0×0，跳过）
+     ③ .rb 功能区（最后兜底）
+   隐藏元素（width/height 为 0）一律跳过，避免菜单出现在左上角。 */
+function menuAnchorVisible(a) {
+  if (!a || !a.getBoundingClientRect) return false;
+  const r = a.getBoundingClientRect();
+  return r.width > 0 && r.height > 0;
+}
+function showMenuFor(name, ctx) {
+  ctx = ctx || {};
+  let anchor = menuAnchorVisible(ctx.src) ? ctx.src : null;
+  if (!anchor) {
+    const btn = document.querySelector('.rb [data-menu="' + name + '"]');
+    anchor = menuAnchorVisible(btn) ? btn : null;
+  }
+  if (!anchor) anchor = document.querySelector('.rb') || document.body;
+  showMenuFrom(anchor, name);
 }
 document.addEventListener('mousedown', function (e) {
   if (curMenu && !curMenu.contains(e.target)) closeMenu();

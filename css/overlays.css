@@ -37,6 +37,9 @@
 .btn:hover{filter:brightness(.98);box-shadow:0 1px 4px rgba(24,42,70,.12)}
 .btn.pri{background:linear-gradient(180deg,#22b57e,#0ca76d);border-color:#09885a;color:#fff;font-weight:600}
 .btn.pri:hover{filter:brightness(1.06)}
+.btn.danger{background:linear-gradient(180deg,#e5484d,#c93a3f);border-color:#b52d33;color:#fff;font-weight:600}
+.btn.danger:hover{filter:brightness(1.05)}
+.confirm-body{padding:16px 18px;font-size:13px;line-height:1.7;color:#33404f;white-space:pre-wrap;overflow:auto}
 .btn.dgr{background:linear-gradient(180deg,#e4554a,#d63a2f);border-color:#c03328;color:#fff}
 .frow{display:flex;align-items:center;gap:10px;margin-bottom:11px}
 .frow>label{width:104px;flex:0 0 auto;text-align:right;color:#4d5764}

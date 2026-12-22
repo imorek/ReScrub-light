@@ -447,32 +447,72 @@ function setFontFromBar() {
   applyFormat(patch);
 }
 /* 工作表 */
+/* S6.60：工作表多选（按住 Shift 连选）与删除二次确认。
+   sheetSel = { a: 锚点下标, b: 末点下标 }；单选（普通点击）清除多选态。 */
+let sheetSel = null;
+function sheetSelRange() {
+  if (!sheetSel) return null;
+  const a = Math.min(sheetSel.a, sheetSel.b), b = Math.max(sheetSel.a, sheetSel.b);
+  return (a === b) ? null : { a: a, b: b };
+}
+function sheetSelHas(i) { const rg = sheetSelRange(); return !!rg && i >= rg.a && i <= rg.b; }
+function sheetIndicesRange(a, b) { const out = []; for (let i = a; i <= b; i++) out.push(i); return out; }
 function renderSheetTabs() {
   const wrap = document.getElementById('stabsList');
   wrap.innerHTML = sheets.map((sh, i) =>
-    '<button class="stab' + (i === curSheet ? ' on' : '') + '" data-si="' + i + '">' + esc(sh.name) +
+    '<button class="stab' + (i === curSheet ? ' on' : '') + (sheetSelHas(i) ? ' sel' : '') + '" data-si="' + i + '">' + esc(sh.name) +
     (sheets.length > 1 ? '<span class="cl" data-del="' + i + '">×</span>' : '') + '</button>').join('');
+}
+/* S6.60：删除工作表核心（无确认——调用方负责二次确认；重放路径也走这里）。
+   保留至少一张；删除后活动表落在被删位置之前最近的幸存表。 */
+function deleteSheetsNow(indices) {
+  if (!indices || !indices.length) return;
+  if (sheets.length - indices.length < 1) { toast('工作簿中至少需要保留一张工作表'); return; }
+  pushUndo();
+  const set = {};
+  indices.forEach(function (i) { set[i] = 1; });
+  const keep = [];
+  for (let i = 0; i < sheets.length; i++) if (!set[i]) keep.push(sheets[i]);
+  sheets.length = 0; Array.prototype.push.apply(sheets, keep);
+  let nc = curSheet; while (nc > 0 && set[nc]) nc--;
+  curSheet = Math.min(nc, sheets.length - 1);
+  sheetSel = null;
+  layout(); renderSheetTabs(); renderGrid();
+  toast('已删除 ' + indices.length + ' 个工作表');
+}
+/* S6.60：删除二次确认（× 点击与 delSheet 动作共用）。
+   确认后经 runAction('delSheet', { sheets }) 执行——记录器把它记为一步。 */
+function confirmDeleteSheets(indices) {
+  const names = indices.map(function (i) { return '「' + sheets[i].name + '」'; }).join('、');
+  confirmDialog('删除工作表', '确定删除 ' + indices.length + ' 个工作表' +
+    (indices.length > 1 ? '（' + names + '）' : names) + '？删除后可通过 Ctrl+Z 撤销。',
+    function () { runAction('delSheet', { sheets: indices, via: 'stab' }); }, { danger: true });
 }
 document.getElementById('stabsList').addEventListener('click', function (e) {
   if (e.target.hasAttribute('data-del')) {
     const i = +e.target.getAttribute('data-del');
-    if (sheets.length <= 1) { toast('工作簿中至少需要保留一张工作表'); return; }
-    pushUndo(); sheets.splice(i, 1); if (curSheet >= sheets.length) curSheet = sheets.length - 1;
-    layout(); renderSheetTabs(); renderGrid(); toast('已删除工作表');
+    const rg = sheetSelRange();
+    const targets = (rg && i >= rg.a && i <= rg.b) ? sheetIndicesRange(rg.a, rg.b) : [i];
+    confirmDeleteSheets(targets);
     return;
   }
   const t = e.target.closest ? e.target.closest('.stab') : null;
   if (!t) return;
-  const i = +t.getAttribute('data-si');
-  if (i === curSheet) return;
-  curSheet = i; layout(); renderSheetTabs(); renderGrid();
+  sheetTabClick(+t.getAttribute('data-si'), !!e.shiftKey);
 });
-document.getElementById('stabsList').addEventListener('dblclick', function (e) {
-  const t = e.target.closest ? e.target.closest('.stab') : null;
-  if (!t) return;
-  const i = +t.getAttribute('data-si');
-  openRenameDialog(i);
-});
+/* S6.60：标签点击语义（Shift 连选 / 普通切换）——从 DOM 处理器抽出便于断言 */
+function sheetTabClick(i, shiftKey) {
+  if (shiftKey) {
+    /* Shift 连选：锚点为既有区间起点；无区间时以「当前活动表」为锚（Excel 语义），扩展到 i */
+    sheetSel = { a: sheetSel ? sheetSel.a : curSheet, b: i };
+    curSheet = i;
+  } else {
+    sheetSel = null;
+    if (i === curSheet) return;
+    curSheet = i;
+  }
+  layout(); renderSheetTabs(); renderGrid();
+}
 document.getElementById('addSheet').addEventListener('click', function () {
   pushUndo();
   let n = sheets.length + 1;

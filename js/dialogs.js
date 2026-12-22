@@ -117,7 +117,7 @@ function openDialog(name, ctx) {
     catch (e) { if (window.RSLog) window.RSLog.warn('对话框', name + ' onOpen() 抛错', e && e.stack ? e.stack : ''); }
   }
 
-  /* Esc 关闭最上层对话框 */
+/* Esc 关闭最上层对话框 */
   const onKey = function (e) {
     if (e.key !== 'Escape') return;
     e.stopPropagation();
@@ -131,6 +131,44 @@ function openDialog(name, ctx) {
   if (first && first.focus) { try { first.focus(); } catch (e) { } }
   return dlg;
 }
+
+/* =======================================================================
+ confirmDialog —— 通用确认对话框（S6.60：破坏性操作统一二次确认）
+ confirmDialog(title, msg, onYes, opts)
+   opts.yes / opts.no  按钮文案（默认 确认 / 取消）
+   opts.danger         确认按钮红色警示样式（删除类操作）
+ onYes 返回 false 可阻止关闭（调用方还想追问时）。
+ ======================================================================= */
+function confirmDialog(title, msg, onYes, opts) {
+opts = opts || {};
+const mask = el('div', 'mask'), dlg = el('div', 'dlg');
+dlg.style.width = 'min(360px, 88vw)';
+dlg.innerHTML = dlgShell({ title: title || '确认' },
+  '<div class="dlg-b confirm-body">' + esc(msg) + '</div>',
+  [{ label: opts.no || '取消', cls: '' },
+   { label: opts.yes || '确认', cls: opts.danger ? 'danger' : 'pri', fn: function () { return onYes(dlg); } }]);
+mask.appendChild(dlg);
+document.body.appendChild(mask);
+const x = dlg.querySelector('.dlg-h .x');
+if (x) x.onclick = function () { closeDialog(mask); };
+mask.addEventListener('mousedown', function (e) { if (e.target === mask) closeDialog(mask); });
+const foot = dlg.querySelector('.dlg-f');
+if (foot) Array.prototype.forEach.call(foot.children, function (btn, i) {
+  btn.onclick = function () {
+    const isYes = i === 1;
+    let keep = false;
+    try { if (isYes) keep = (onYes(dlg) === false); }
+    catch (e) {
+      if (window.RSLog) window.RSLog.error('确认框', title + ' 执行出错：' + (e && e.message ? e.message : e), e && e.stack ? e.stack : '');
+      toast('操作未完成：' + (e && e.message ? e.message : e));
+      keep = true;
+    }
+    if (!keep) closeDialog(mask);
+  };
+});
+return mask;
+}
+
 
 /* 快速信息框：标题 + 一段 HTML + 关闭 */
 function infoDlg(title, html, ctx) {

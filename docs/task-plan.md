@@ -872,3 +872,19 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 **保留的当前分支独有能力**：`pivotDlg` 与 `dlgEscAttr()`；`test/bench.js` 的目标值与 `--baseline` 劣化检出；`test/dialog-probe.js` 对话框体检探针；`docs/task-plan.md` 与 `docs/naming-convention.md`。
 
 ---
+
+### 增补七：S6.59/S6.60/S6.61——弹窗锚点、工作表删除、节点系统评估（本次三项）
+
+1. **S6.60 工作表删除确认 + Shift 连选批量删除**：
+   - `js/dialogs.js` 新增通用 `confirmDialog(title, msg, onYes, opts)`（含红色警示按钮 `.btn.danger` / `.confirm-body` 样式于 `css/overlays.css`）。
+   - `js/structure.js` 抽出 `sheetTabClick(i, shiftKey)`（Shift 以当前活动表为锚点连选，`sheetSel` 区间态 + `.stab.sel` 高亮）、`deleteSheetsNow(indices)`（至少保留一张、活动表落点、撤销）、`confirmDeleteSheets(indices)`（经 `runAction('delSheet', { sheets, via:'stab' })` 路由 → 记录器记为一步，重放无二次确认）。
+   - `js/commands.js` `delSheet` 不再直接 `splice`，委托确认；`ctx.sheets` 已确认/重放路径直达删除（避免确认环）。
+   - `css/layout.css` 补 `.stab.sel` 选中态样式。
+2. **S6.59 菜单/弹窗位置修复**：
+   - 根因：`commands.js` 31 个 ACTIONS 写死 `document.querySelector('[data-menu="mXxx"]') || document.querySelector('.rb')`，从下拉菜单项触发时锚点回退到整个功能区。
+   - 修法：`menu.js` 菜单项点击传 `{ src: m }`、`bootstrap.js` 功能区点击传 `{ src: btn }`、`commands.js` 全部改走 `showMenuFor(name, ctx)`（ctx.src → 可见同名 data-menu → .rb 三级解析，跳过 0×0 隐藏按钮）；`showMenuFrom` 另加视口可见性检查与自适应缩放 `uiScale` 同步。
+   - `js/ribbon.js` 为 PDF 工具/表格工具/加载项等补齐 `data-menu` 绑定，移除意见反馈误挂箭头的 AR。
+3. **S6.61 节点系统功能完备性评估**（报告见 `docs/node-system-eval.md`）：
+   - 42 节点 / 12 分类全部有真实执行分支，无空壳；拓扑执行、多输入、环检测、画布编辑、撤销重做、流程库互通、敏感字段剥离均完备。
+   - 修复 1 处真实缺陷：`ncSetView('chart')` 切图表视图前补 `ncRun()`，新增图表节点后无需先点运行即可出图。
+4. **验证**：新增 `test/sheet-delete.assert.js`(31)、`test/menu-anchor.assert.js`(44)、`test/dialog-anchor.assert.js`(14)、`test/node-system-eval.assert.js`(27)、`test/browser-ui-verify.mjs`(28 实机 Chrome)，全部接入 CI；断言文件 94→98；CI 10 步全绿。

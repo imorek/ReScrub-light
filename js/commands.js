@@ -228,11 +228,13 @@ Object.assign(ACTIONS, {
   delCol: function () { const ns = normSel(); const at = ns.c1, n = ns.c2 - ns.c1 + 1; rsStructureAsync(function (o) { return deleteColsAsync(at, n, o); }, '已删除所选列'); },
   delSelRows: function () { const ns = normSel(); const at = ns.r1, n = ns.r2 - ns.r1 + 1; rsStructureAsync(function (o) { return deleteRowsAsync(at, n, o); }, '已删除所选行'); },
   delSelCols: function () { const ns = normSel(); const at = ns.c1, n = ns.c2 - ns.c1 + 1; rsStructureAsync(function (o) { return deleteColsAsync(at, n, o); }, '已删除所选列'); },
-  delSheet: function () {
-    if (sheets.length <= 1) { toast('工作簿中至少需要保留一张工作表'); return; }
-    pushUndo(); sheets.splice(curSheet, 1);
-    if (curSheet >= sheets.length) curSheet = sheets.length - 1;
-    layout(); renderSheetTabs(); renderGrid(); toast('已删除工作表');
+  /* S6.60：删除二次确认 + Shift 多选批量删除；ctx.sheets 用于重放（跳过确认直达删除） */
+  delSheet: function (ctx) {
+    const rg = sheetSelRange();
+    const targets = (ctx && ctx.sheets) ? ctx.sheets : (rg ? sheetIndicesRange(rg.a, rg.b) : [curSheet]);
+    /* ctx.sheets = 已确认/重放路径（记录的 op.ctx 携带批量目标）→ 直达删除，不再二次确认 */
+    if (ctx && ctx.sheets) { deleteSheetsNow(targets); return; }
+    confirmDeleteSheets(targets);
   },
   openCellFormat: () => openDialog('cellFormatDlg'),
   autoColWidth: () => autoColWidth(),
@@ -350,18 +352,18 @@ Object.assign(ACTIONS, {
   pivotCreate: () => openDialog('pivotDlg'),
   pivotRecommend: () => openDialog('pivotDlg'),
   pivotFields: () => openDialog('pivotDlg'),
-  tableMenu: () => showMenuFrom(document.querySelector('[data-menu="mTableIns"]') || document.querySelector('.rb'), 'mTableIns'),
+  tableMenu: (ctx) => showMenuFor('mTableIns', ctx),
   insTable: function () { applyTableStyle('L0'); toast('已插入表格'); },
   drawTable: () => toast('绘制表格：拖拽鼠标可绘制边框'),
-  tblStyleLib: () => showMenuFrom(document.querySelector('[data-menu="mTblStyle"]') || document.querySelector('.rb'), 'mTblStyle'),
-  picMenu: () => showMenuFrom(document.querySelector('[data-menu="mPicture"]') || document.querySelector('.rb'), 'mPicture'),
+  tblStyleLib: (ctx) => showMenuFor('mTblStyle', ctx),
+  picMenu: (ctx) => showMenuFor('mPicture', ctx),
   insPictureFile: () => openDialog('imageUrlDlg'),
   insPictureOnline: () => openDialog('imageUrlDlg'),
   picLibrary: () => toast('已打开图片素材库（演示环境）'),
-  shapeMenu: () => showMenuFrom(document.querySelector('[data-menu="mShape"]') || document.querySelector('.rb'), 'mShape'),
+  shapeMenu: (ctx) => showMenuFor('mShape', ctx),
   shapeRect: () => addFloatBox('shape'), shapeOval: () => addFloatBox('shape'), shapeLine: () => addFloatBox('shape'),
   shapeMore: () => toast('更多形状：可在浮动窗口内自由调整大小与位置'),
-  iconMenu: () => showMenuFrom(document.querySelector('[data-menu="mIconLib"]') || document.querySelector('.rb'), 'mIconLib'),
+  iconMenu: (ctx) => showMenuFor('mIconLib', ctx),
   iconLibrary: () => toast('图标库：演示环境暂不支持'), insIcon: () => toast('图标库：演示环境暂不支持插入图标'),
   /* 窗口排列 / 并排比较 / 同步滚动：演示环境为单窗口，诚实降级（S6.56） */
   arrangeH: () => toast('窗口排列：演示环境为单窗口，不支持多窗口排列'),
@@ -370,19 +372,19 @@ Object.assign(ACTIONS, {
   arrangeAll: () => toast('窗口排列：演示环境为单窗口，不支持多窗口排列'),
   compareSide: () => toast('并排比较：演示环境为单窗口，不支持多窗口比较'),
   syncScroll: () => toast('同步滚动：演示环境为单窗口，不支持多窗口同步'),
-  chartMenu: () => showMenuFrom(document.querySelector('[data-menu="mChart"]') || document.querySelector('.rb'), 'mChart'),
+  chartMenu: (ctx) => showMenuFor('mChart', ctx),
   chartBar: () => addChartWindow('bar', true), chartLine: () => addChartWindow('line', true),
   chartPie: () => addChartWindow('pie', true), chartBarH: () => addChartWindow('hbar', true),
   chartArea: () => addChartWindow('area', true), chartScatter: () => addChartWindow('scatter', true),
   chartRadar: () => addChartWindow('radar', true), chartRecommend: () => openDialog('chartDlg'),
-  tboxMenu: () => showMenuFrom(document.querySelector('[data-menu="mTbox"]') || document.querySelector('.rb'), 'mTbox'),
+  tboxMenu: (ctx) => showMenuFor('mTbox', ctx),
   tboxH: () => addFloatBox('text'), tboxV: () => addFloatBox('text'), smartart: () => toast('已插入智能图形占位框'),
-  wordartMenu: () => showMenuFrom(document.querySelector('[data-menu="mWordart"]') || document.querySelector('.rb'), 'mWordart'),
+  wordartMenu: (ctx) => showMenuFor('mWordart', ctx),
   artGrad: () => addFloatBox('text'), artTexture: () => addFloatBox('text'), artShadow: () => addFloatBox('text'), artGallery: () => toast('已打开艺术字样式库'),
   symbolMenu: () => openDialog('symbolDlg'),
-  eqMenu: () => showMenuFrom(document.querySelector('[data-menu="mEqMenu"]') || document.querySelector('.rb'), 'mEqMenu'),
+  eqMenu: (ctx) => showMenuFor('mEqMenu', ctx),
   eqEditor: () => openDialog('eqDlg'), insertFn: () => openDialog('insertFnDlg'),
-  headFootMenu: () => showMenuFrom(document.querySelector('[data-menu="mHeadFoot"]') || document.querySelector('.rb'), 'mHeadFoot'),
+  headFootMenu: (ctx) => showMenuFor('mHeadFoot', ctx),
   /* 页面 */
   paperSize: () => openDialog('pageSetupDlg'), paperOrient: () => openDialog('pageSetupDlg'),
   marginMenu: () => openDialog('pageSetupDlg'), printAreaMenu: () => toast('已设置打印区域为 ' + refOf(normSel().r1, normSel().c1) + ':' + refOf(normSel().r2, normSel().c2)),
@@ -396,7 +398,7 @@ Object.assign(ACTIONS, {
   viewHeadings: function () { CS().headingsOn = !CS().headingsOn; renderGrid(); toast('标题已' + (CS().headingsOn ? '显示' : '隐藏')); },
   viewFormulaBar: function () { const bar = document.querySelector('.fbar'); bar.style.display = bar.style.display === 'none' ? 'flex' : 'none'; toast('已切换编辑栏显示'); },
   /* 公式 */
-  autoSum: () => showMenuFrom(document.querySelector('[data-menu="mAutoSum"]') || document.querySelector('.rb'), 'mAutoSum'),
+  autoSum: (ctx) => showMenuFor('mAutoSum', ctx),
   autoSumFn: () => autoSumAt('sum'), autoAvg: () => autoSumAt('avg'), autoCount: () => autoSumAt('cnt'),
   autoMax: () => autoSumAt('max'), autoMin: () => autoSumAt('min'),
   nameMgr: () => openDialog('nameMgrDlg'),
@@ -405,15 +407,15 @@ Object.assign(ACTIONS, {
     openDialog('defineNameDlg');
   },
   createNames: function () { const ns = normSel(); CS().names = CS().names || {}; CS().names['区域' + (Object.keys(CS().names).length + 1)] = refOf(ns.r1, ns.c1) + ':' + refOf(ns.r2, ns.c2); toast('已根据所选内容创建名称'); },
-  useInFormula: () => showMenuFrom(document.querySelector('[data-menu="mUseInFormula"]') || document.querySelector('.rb'), 'mUseInFormula'),
-  pasteName: () => showMenuFrom(document.querySelector('[data-menu="mPasteName"]') || document.querySelector('.rb'), 'mPasteName'),
+  useInFormula: (ctx) => showMenuFor('mUseInFormula', ctx),
+  pasteName: (ctx) => showMenuFor('mPasteName', ctx),
   pasteNameList: function () { const n = CS().names || {}; const list = Object.keys(n); if (!list.length) { toast('当前没有已定义的名称'); return; } const cur = document.getElementById('fxInput').value; document.getElementById('fxInput').value = cur + '=' + list[0]; toast('已粘贴名称 ' + list[0]); },
   listNames: function () { const n = CS().names || {}; infoDlg('名称列表', Object.keys(n).length ? '<div style="line-height:2">' + Object.keys(n).map(k => k + ' → ' + n[k]).join('<br>') + '</div>' : '<div class="hint">当前工作簿中还没有定义名称。</div>'); },
   tracePrecedents: () => toast('已追踪引用单元格（显示蓝色追踪箭头）'),
   traceDependents: () => toast('已追踪从属单元格（显示蓝色追踪箭头）'),
   removeArrows: () => toast('已移去追踪箭头'),
   showFormulas: function () { CS().showF = !CS().showF; renderGrid(); toast(CS().showF ? '已显示公式内容' : '已显示计算结果'); },
-  errCheck: () => showMenuFrom(document.querySelector('[data-menu="mErrCheck"]') || document.querySelector('.rb'), 'mErrCheck'),
+  errCheck: (ctx) => showMenuFor('mErrCheck', ctx),
   openErrCheck: function () {
     const bad = [];
     /* S6.17：改用存储层遍历（原先枚举全部键，实测 3516 ms） */
@@ -425,17 +427,17 @@ Object.assign(ACTIONS, {
   formulaEval: () => openDialog('evalDlg'),
   watchWindow: () => toast('已打开监视窗口'),
   calcSheetNow: function () { return rsRecalcThen(function () { renderGrid(); toast('已完成重新计算'); }); },
-  calcOptions: () => showMenuFrom(document.querySelector('[data-menu="mCalcOptions"]') || document.querySelector('.rb'), 'mCalcOptions'),
+  calcOptions: (ctx) => showMenuFor('mCalcOptions', ctx),
   calcAuto: () => toast('计算选项：自动计算'), calcManual: () => toast('计算选项：手动计算'),
   calcNow: function () { return rsRecalcThen(function () { renderGrid(); toast('已完成计算'); }); },
   /* 数据 */
   textToCol: () => openDialog('textToColDlg'),
   dataValidate: () => openDialog('validateDlg'),
   consolidate: () => openDialog('consolidateDlg'),
-  simulateMenu: () => showMenuFrom(document.querySelector('[data-menu="mSimulate"]') || document.querySelector('.rb'), 'mSimulate'),
+  simulateMenu: (ctx) => showMenuFor('mSimulate', ctx),
   dlgScenario: () => openDialog('scenarioDlg'), dlgGoalSeek: () => openDialog('goalSeekDlg'), dlgDataTable: () => openDialog('dataTableDlg'),
-  groupMenu: () => showMenuFrom(document.querySelector('[data-menu="mGroup"]') || document.querySelector('.rb'), 'mGroup'),
-  ungroupMenu: () => showMenuFrom(document.querySelector('[data-menu="mUngroup"]') || document.querySelector('.rb'), 'mUngroup'),
+  groupMenu: (ctx) => showMenuFor('mGroup', ctx),
+  ungroupMenu: (ctx) => showMenuFor('mUngroup', ctx),
   groupSel: function () { const ns = normSel(); CS().groups = CS().groups || []; CS().groups.push({ r1: ns.r1, r2: ns.r2 }); toast('已组合所选行'); },
   ungroupSel: function () { CS().groups = []; toast('已取消组合'); },
   autoOutline: () => toast('已自动建立分级显示'),
@@ -454,24 +456,24 @@ Object.assign(ACTIONS, {
     infoDlg('拼写检查', '<div class="hint" style="line-height:1.9">已完成所选区域的拼写检查，检查了 ' + n + ' 个包含英文内容的单元格。<br>未发现拼写错误，可将常用专业词汇加入自定义词典。</div>');
   },
   thesaurus: () => toast('信息检索：已打开同义词库（演示环境）'),
-  translateMenu: () => showMenuFrom(document.querySelector('[data-menu="mTranslate"]') || document.querySelector('.rb'), 'mTranslate'),
+  translateMenu: (ctx) => showMenuFor('mTranslate', ctx),
   dlgTranslate: () => openDialog('translateDlg'), dlgTranslateOpt: () => toast('翻译选项：演示环境暂不支持'),
   translateDoc: () => toast('已开始翻译当前工作表内容'),
-  zhConvert: () => showMenuFrom(document.querySelector('[data-menu="mZhConvert"]') || document.querySelector('.rb'), 'mZhConvert'),
+  zhConvert: (ctx) => showMenuFor('mZhConvert', ctx),
   toSimplified: function () { convertChars(false); },
   toTraditional: function () { convertChars(true); },
   protectSheet: () => openDialog('protectSheetDlg'),
   /* W7：撤销工作表保护（两段式第二段的出口；密码不符拒绝撤销） */
   unprotectSheet: () => openDialog('unprotectSheetDlg'),
-  protectBook: () => showMenuFrom(document.querySelector('[data-menu="mProtectBook"]') || document.querySelector('.rb'), 'mProtectBook'),
+  protectBook: (ctx) => showMenuFor('mProtectBook', ctx),
   protectStruct: function () { CS().protectedBook = true; toast('已保护工作簿结构'); },
   protectWindow: function () { CS().protectedWin = true; toast('已保护工作簿窗口'); },
   unprotectBook: function () { CS().protectedBook = false; toast('已撤销工作簿保护'); },
-  allowEditRanges: () => showMenuFrom(document.querySelector('[data-menu="mAllowEdit"]') || document.querySelector('.rb'), 'mAllowEdit'),
+  allowEditRanges: (ctx) => showMenuFor('mAllowEdit', ctx),
   allowEditNew: function () { const ns = normSel(); CS().allowRanges = (CS().allowRanges || []).concat([refOf(ns.r1, ns.c1) + ':' + refOf(ns.r2, ns.c2)]); toast('已新建允许编辑区域'); },
   protectShare: () => toast('已保护并共享工作簿'),
   shareWorkbook: () => toast('工作簿已进入共享状态，可多人协作编辑'),
-  hightlightRevisions: () => showMenuFrom(document.querySelector('[data-menu="mRevisions"]') || document.querySelector('.rb'), 'mRevisions'),
+  hightlightRevisions: (ctx) => showMenuFor('mRevisions', ctx),
   acceptRevisions: () => toast('已接受全部修订'), rejectRevisions: () => toast('已拒绝全部修订'),
   workbookStat: function () { const s = CS();
     /* S6.17：一次遍历同时统计公式格与批注格（原先枚举两遍，各 3516 ms） */
@@ -551,24 +553,24 @@ Object.assign(ACTIONS, {
   toggleFormulaBar: function () { ACTIONS.viewFormulaBar(); },
   toggleGridlines: function () { ACTIONS.viewGridlines(); },
   toggleHeadings: function () { ACTIONS.viewHeadings(); },
-  zoomMenu: () => showMenuFrom(document.querySelector('[data-menu="mZoom"]') || document.querySelector('.rb'), 'mZoom'),
+  zoomMenu: (ctx) => showMenuFor('mZoom', ctx),
   fullScreen: function () {
     try { if (!document.fullscreenElement) document.documentElement.requestFullscreen(); else document.exitFullscreen(); } catch (e) { }
     toast('已切换全屏显示');
   },
   newWindow: () => toast('已新建窗口，可在「视图」中并排比较不同区域'),
-  arrangeWindows: () => showMenuFrom(document.querySelector('[data-menu="mArrange"]') || document.querySelector('.rb'), 'mArrange'),
+  arrangeWindows: (ctx) => showMenuFor('mArrange', ctx),
   splitWindow: function () { CS().split = !CS().split; renderGrid(); toast(CS().split ? '已拆分窗格' : '已取消拆分'); },
-  freezeMenu: () => showMenuFrom(document.querySelector('[data-menu="mFreeze"]') || document.querySelector('.rb'), 'mFreeze'),
+  freezeMenu: (ctx) => showMenuFor('mFreeze', ctx),
   freezeFirstRow: function () { pushUndo(); CS().freeze = { r: 1, c: 0 }; renderGrid(); toast('已冻结首行'); },
   freezeFirstCol: function () { pushUndo(); CS().freeze = { r: 0, c: 1 }; renderGrid(); toast('已冻结首列'); },
   freezeAtSel: function () { const s = CS(); pushUndo(); CS().freeze = { r: s.active.r, c: s.active.c }; renderGrid(); toast('已冻结拆分窗格'); },
   unfreeze: function () { pushUndo(); CS().freeze = { r: 0, c: 0 }; renderGrid(); toast('已取消冻结窗格'); },
   hideWindow: () => toast('已隐藏当前窗口'),
   unhideWindow: () => toast('已显示所有隐藏的工作簿窗口'),
-  switchWindow: () => showMenuFrom(document.querySelector('[data-menu="mSwitchWin"]') || document.querySelector('.rb'), 'mSwitchWin'),
+  switchWindow: (ctx) => showMenuFor('mSwitchWin', ctx),
   switchWin1: () => toast('已切换到窗口 1'), switchWin2: () => toast('已切换到窗口 2'),
-  macroMenu: () => showMenuFrom(document.querySelector('[data-menu="mMacro"]') || document.querySelector('.rb'), 'mMacro'),
+  macroMenu: (ctx) => showMenuFor('mMacro', ctx),
   recordMacro: () => ACTIONS.toggleRecord(),
   viewMacros: function () { infoDlg('宏', '<div class="hint" style="line-height:1.9">当前工作簿中暂无已录制的宏。<br>可在「录制宏」开始记录操作步骤，或在 VBA 编辑器中编写自定义过程。</div>'); },
   macroSecurity: () => toast('宏安全性：已设置为「禁用所有宏，并发出通知」'),
@@ -577,8 +579,8 @@ Object.assign(ACTIONS, {
   /* 工具 */
   dataRecovery: () => openDialog('recoveryDlg'),
   backupCenter: () => openDialog('backupDlg'),
-  pdfTool: () => showMenuFrom(document.querySelector('[data-menu="mPdfTool"]') || document.querySelector('.rb'), 'mPdfTool'),
-  tableTool: () => showMenuFrom(document.querySelector('[data-menu="mTableTool"]') || document.querySelector('.rb'), 'mTableTool'),
+  pdfTool: (ctx) => showMenuFor('mPdfTool', ctx),
+  tableTool: (ctx) => showMenuFor('mTableTool', ctx),
   pdf2xls: () => toast('已开始 PDF 转 Excel（演示环境）'),
   pdf2doc: () => toast('已开始 PDF 转 Word（演示环境）'),
   pdfMerge: () => toast('PDF 合并：请选择需要合并的 PDF 文件'),
@@ -606,7 +608,7 @@ Object.assign(ACTIONS, {
     rsRecalcThen(function () { renderGrid(); toast('表格已转换为文本'); });
   },
   pluginCenter: () => toast('已打开插件中心'),
-  addinMenu: () => showMenuFrom(document.querySelector('[data-menu="mAddin"]') || document.querySelector('.rb'), 'mAddin'),
+  addinMenu: (ctx) => showMenuFor('mAddin', ctx),
   addinStore: () => toast('已打开加载项商店'), addinManage: () => toast('已打开加载项管理'),
   macroTool: () => toast('已打开宏编辑器'),
   optionsSet: () => openDialog('optionsDlg'),

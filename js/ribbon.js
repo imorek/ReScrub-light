@@ -85,26 +85,26 @@ const RIBBON = {
   ],
   insert: [
     { name: '插入对象', items: [
-      B('pivotMenu', 'pivot', '数据透视表', AR), B('tableMenu', 'grid', '表格', AR),
-      B('picMenu', 'picture', '图片', AR), B('shapeMenu', 'shapes', '形状', AR),
-      B('iconMenu', 'iconlib', '图标'), B('chartMenu', 'chart', '图表', AR),
-      B('tboxMenu', 'tbox', '文本框', AR), B('wordartMenu', 'wordart', '艺术字', AR),
-      B('symbolMenu', 'symbol', '符号', AR), B('eqMenu', 'equation', '公式', AR)
+      B('pivotMenu', 'pivot', '数据透视表'), B('tableMenu', 'grid', '表格', { menu: 'mTableIns', arrow: true }),
+      B('picMenu', 'picture', '图片', { menu: 'mPicture', arrow: true }), B('shapeMenu', 'shapes', '形状', { menu: 'mShape', arrow: true }),
+      B('iconMenu', 'iconlib', '图标'), B('chartMenu', 'chart', '图表', { menu: 'mChart', arrow: true }),
+      B('tboxMenu', 'tbox', '文本框', { menu: 'mTbox', arrow: true }), B('wordartMenu', 'wordart', '艺术字', { menu: 'mWordart', arrow: true }),
+      B('symbolMenu', 'symbol', '符号', { menu: 'mSymbol', arrow: true }), B('eqMenu', 'equation', '公式', { menu: 'mEqMenu', arrow: true })
     ] },
     { name: '页眉页脚', items: [
-      B('headFootMenu', 'headFoot', '页眉页脚', AR),
+      B('headFootMenu', 'headFoot', '页眉页脚', { menu: 'mHeadFoot', arrow: true }),
       { k: 'col', rows: [[S('headAdd', 'heading', '页眉')], [S('footAdd', 'heading', '页脚')], [S('pageNum', 'numFmt', '页码')]] }
     ] },
     { name: '链接与对象', items: [
-      B('hyperlink', 'link', '超链接'), B('newComment', 'comment', '批注', AR),
+      B('hyperlink', 'link', '超链接'), B('newComment', 'comment', '批注'),
       { k: 'col', rows: [[S('objectIns', 'object', '对象')], [S('screenshot', 'screenshot', '屏幕截图')], [S('sparkline', 'spark', '迷你图')]] }
     ] }
   ],
   page: [
     { name: '页面设置', items: [
-      B('paperSize', 'pageSize', '纸张大小', AR), B('paperOrient', 'orient', '纸张方向', AR),
-      B('marginMenu', 'margin', '页边距', AR), B('printAreaMenu', 'printArea', '打印区域', AR),
-      B('printTitleMenu', 'printTitle', '打印标题', AR), B('bgMenu', 'bg', '背景', AR)
+      B('paperSize', 'pageSize', '纸张大小'), B('paperOrient', 'orient', '纸张方向'),
+      B('marginMenu', 'margin', '页边距'), B('printAreaMenu', 'printArea', '打印区域'),
+      B('printTitleMenu', 'printTitle', '打印标题'), B('bgMenu', 'bg', '背景')
     ] },
     { name: '打印与视图', items: [
       B('printPreview', 'eye', '打印预览'), B('doPrint', 'doc2', '打印'), B('pageBreakView', 'breakView', '分页预览'),
@@ -117,24 +117,24 @@ const RIBBON = {
   ],
   formula: [
     { name: '函数库', items: [
-      B('insertFn', 'fx', '插入函数'), B('autoSum', 'sum', '自动求和', AR),
+      B('insertFn', 'fx', '插入函数'), B('autoSum', 'sum', '自动求和', { menu: 'mAutoSum', arrow: true }),
       { k: 'col', rows: [
         [S('fnRecent', 'history', '最近使用'), S('fnFin', 'currency', '财务'), S('fnLogic', 'equation', '逻辑')],
         [S('fnText', 'text', '文本'), S('fnDate', 'date', '日期与时间'), S('fnLookup', 'find', '查找与引用')],
-        [S('fnMath', 'sum', '数学与三角函数'), S('fnStat', 'chart', '统计'), S('fnMore', 'dots', '其他函数', AR)]
+        [S('fnMath', 'sum', '数学与三角函数'), S('fnStat', 'chart', '统计'), S('fnMore', 'dots', '其他函数', { menu: 'mFnMore', arrow: true })]
       ] }
     ] },
     { name: '定义的名称', items: [
       B('nameMgr', 'nameMgr', '名称管理器'), B('defineName', 'defineName', '定义名称'),
-      { k: 'col', rows: [[S('useInFormula', 'arrow_r', '用于公式', AR)], [S('pasteName', 'paste', '粘贴名称', AR)], [S('createNames', 'plus', '根据所选内容创建')]] }
+      { k: 'col', rows: [[S('useInFormula', 'arrow_r', '用于公式', { menu: 'mUseInFormula', arrow: true })], [S('pasteName', 'paste', '粘贴名称', { menu: 'mPasteName', arrow: true })], [S('createNames', 'plus', '根据所选内容创建')]] }
     ] },
     { name: '公式审核', items: [
       B('tracePrecedents', 'trace', '追踪引用单元格'), B('traceDependents', 'trace', '追踪从属单元格'),
-      { k: 'col', rows: [[S('removeArrows', 'minus', '移去箭头')], [S('showFormulas', 'showFormula', '显示公式')], [S('errCheck', 'errCheck', '错误检查', AR)]] },
+      { k: 'col', rows: [[S('removeArrows', 'minus', '移去箭头')], [S('showFormulas', 'showFormula', '显示公式')], [S('errCheck', 'errCheck', '错误检查', { menu: 'mErrCheck', arrow: true })]] },
       { k: 'col', rows: [[S('formulaEval', 'calcOpt', '公式求值')], [S('watchWindow', 'eye', '监视窗口')], [S('calcSheetNow', 'refresh', '重新计算')]] }
     ] },
     { name: '计算', items: [
-      B('calcOptions', 'calcOpt', '计算选项', AR), B('calcNow', 'refresh', '开始计算')
+      B('calcOptions', 'calcOpt', '计算选项', { menu: 'mCalcOptions', arrow: true }), B('calcNow', 'refresh', '开始计算')
     ] }
   ],
   data: [
@@ -142,7 +142,7 @@ const RIBBON = {
       B('dataImport', 'openFile', '导入数据'), B('fileExportCsv2', 'tableTool', '导出 CSV'), B('memDiag', 'gear', '内存诊断')
     ] },
     { name: '排序与筛选', items: [
-      B('sortCustom', 'sort', '排序', AR), B('filterAuto', 'filter', '筛选', AR),
+      B('sortCustom', 'sort', '排序'), B('filterAuto', 'filter', '筛选'),
       { k: 'col', rows: [
         [S('sortAscBtn', 'sortUp', '升序'), S('sortDescBtn', 'sortDown', '降序')],
         [S('filterClear', 'filter', '清除'), S('filterReapply', 'refresh', '重新应用')],
@@ -150,27 +150,27 @@ const RIBBON = {
       ] }
     ] },
     { name: '数据工具', items: [
-      B('textToCol', 'grid', '分列'), B('flashFill', 'spark', '智能填充', AR), B('dataValidate', 'validate', '数据验证', AR),
-      B('consolidate', 'consolidate', '合并计算'), B('simulateMenu', 'simulate', '模拟分析', AR),
-      B('pivotCreate', 'pivot', '数据透视表', AR), B('dataBoost', 'cloud', '数据增强'), B('dbConnect', 'db', '数据库')
+      B('textToCol', 'grid', '分列'), B('flashFill', 'spark', '智能填充'), B('dataValidate', 'validate', '数据验证'),
+      B('consolidate', 'consolidate', '合并计算'), B('simulateMenu', 'simulate', '模拟分析', { menu: 'mSimulate', arrow: true }),
+      B('pivotCreate', 'pivot', '数据透视表'), B('dataBoost', 'cloud', '数据增强'), B('dbConnect', 'db', '数据库')
     ] },
     { name: '分级显示', items: [
-      B('groupMenu', 'group', '组合', AR), B('ungroupMenu', 'ungroup', '取消组合', AR),
+      B('groupMenu', 'group', '组合', { menu: 'mGroup', arrow: true }), B('ungroupMenu', 'ungroup', '取消组合', { menu: 'mUngroup', arrow: true }),
       { k: 'col', rows: [[S('subtotalMenu', 'subtotal', '分类汇总')], [S('showDetail', 'plus', '显示明细数据')], [S('hideDetail', 'minus', '隐藏明细数据')]] }
     ] }
   ],
   review: [
     { name: '校对', items: [
       B('spellCheck', 'spell', '拼写检查'), B('thesaurus', 'find', '信息检索'),
-      B('translateMenu', 'translate', '翻译', AR), B('zhConvert', 'translate', '中文简繁转换', AR)
+      B('translateMenu', 'translate', '翻译', { menu: 'mTranslate', arrow: true }), B('zhConvert', 'translate', '中文简繁转换', { menu: 'mZhConvert', arrow: true })
     ] },
     { name: '批注', items: [
       B('newComment2', 'comment', '新建批注'), B('delComment', 'clear', '删除批注'),
       { k: 'col', rows: [[S('prevComment', 'arrow_l', '上一条')], [S('nextComment', 'arrow_r', '下一条')], [S('showAllComments', 'eye', '显示所有批注')]] }
     ] },
     { name: '保护', items: [
-      B('protectSheet', 'lock', '保护工作表'), B('protectBook', 'lockBook', '保护工作簿', AR),
-      B('allowEditRanges', 'unlock', '允许编辑区域', AR), B('protectShare', 'shareBook', '保护并共享工作簿')
+      B('protectSheet', 'lock', '保护工作表'), B('protectBook', 'lockBook', '保护工作簿', { menu: 'mProtectBook', arrow: true }),
+      B('allowEditRanges', 'unlock', '允许编辑区域', { menu: 'mAllowEdit', arrow: true }), B('protectShare', 'shareBook', '保护并共享工作簿')
     ] },
     { name: '更改', items: [
       B('shareWorkbook', 'share', '共享工作簿'), B('hightlightRevisions', 'showFormula', '突出显示修订'),
@@ -184,17 +184,17 @@ const RIBBON = {
     ] },
     { name: '显示', items: [
       B('toggleFormulaBar', 'formulaBar', '编辑栏'), B('toggleGridlines', 'gridline', '网格线'),
-      B('toggleHeadings', 'heading', '标题'), B('zoomMenu', 'zoomIcon', '显示比例', AR),
+      B('toggleHeadings', 'heading', '标题'), B('zoomMenu', 'zoomIcon', '显示比例', { menu: 'mZoom', arrow: true }),
       B('toggleSidePane', 'split', '任务窗格'), B('fullScreen', 'fullScreen', '全屏显示')
     ] },
     { name: '窗口', items: [
-      B('newWindow', 'newWin', '新建窗口'), B('arrangeWindows', 'arrange', '全部重排', AR),
+      B('newWindow', 'newWin', '新建窗口'), B('arrangeWindows', 'arrange', '全部重排', { menu: 'mArrange', arrow: true }),
       B('compareSide', 'split', '并排比较'), B('syncScroll', 'refresh', '同步滚动'),
-      B('splitWindow', 'split', '拆分'), B('freezeMenu', 'freeze', '冻结窗格', AR),
-      { k: 'col', rows: [[S('hideWindow', 'hideWin', '隐藏')], [S('unhideWindow', 'eye', '取消隐藏')], [S('switchWindow', 'dots', '切换窗口', AR)]] }
+      B('splitWindow', 'split', '拆分'), B('freezeMenu', 'freeze', '冻结窗格', { menu: 'mFreeze', arrow: true }),
+      { k: 'col', rows: [[S('hideWindow', 'hideWin', '隐藏')], [S('unhideWindow', 'eye', '取消隐藏')], [S('switchWindow', 'dots', '切换窗口', { menu: 'mSwitchWin', arrow: true })]] }
     ] },
     { name: '宏', items: [
-      B('macroMenu', 'plugin', '宏', AR), B('recordMacro', 'mic', '录制宏'), B('viewMacros', 'eye', '查看宏'), B('macroSecurity', 'lock', '宏安全性')
+      B('macroMenu', 'plugin', '宏', { menu: 'mMacro', arrow: true }), B('recordMacro', 'mic', '录制宏'), B('viewMacros', 'eye', '查看宏'), B('macroSecurity', 'lock', '宏安全性')
     ] },
     { name: '诊断', items: [
       B('runLog', 'log', '运行日志'), B('clearLog', 'clear', '清空日志'), B('uploadLog', 'cloud', '导出日志')
@@ -207,10 +207,10 @@ const RIBBON = {
     ] },
     { name: '效率工具', items: [
       B('dataRecovery', 'recovery', '数据恢复'), B('backupCenter', 'backup', '备份中心'),
-      B('pdfTool', 'pdfTool', 'PDF 工具', AR), B('tableTool', 'tableTool', '表格工具', AR)
+      B('pdfTool', 'pdfTool', 'PDF 工具', { menu: 'mPdfTool', arrow: true }), B('tableTool', 'tableTool', '表格工具', { menu: 'mTableTool', arrow: true })
     ] },
     { name: '扩展', items: [
-      B('pluginCenter', 'plugin', '插件中心'), B('addinMenu', 'plus', '加载项', AR), B('macroTool', 'mic', '宏编辑器')
+      B('pluginCenter', 'plugin', '插件中心'), B('addinMenu', 'plus', '加载项', { menu: 'mAddin', arrow: true }), B('macroTool', 'mic', '宏编辑器')
     ] },
     { name: '设置', items: [
       B('optionsSet', 'gear', '选项设置'), B('sysSettings', 'gear', '系统设置'), B('checkUpdate', 'refresh', '检查更新'),
@@ -220,7 +220,7 @@ const RIBBON = {
   help: [
     { name: '帮助与支持', items: [
       B('helpCenter', 'help', '帮助中心'), B('shortcutGuide', 'keyboard', '快捷键指南'),
-      B('onlineService', 'comment', '在线客服'), B('feedback', 'comment', '意见反馈', AR),
+      B('onlineService', 'comment', '在线客服'), B('feedback', 'comment', '意见反馈'),
       B('about', 'question', '关于')
     ] }
   ],

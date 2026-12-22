@@ -1503,7 +1503,9 @@ function ncSetView(mode) {
   var t = ncNodeEl('ncViewTable'), c = ncNodeEl('ncViewChart');
   if (t) t.classList.toggle('on', mode === 'table');
   if (c) c.classList.toggle('on', mode === 'chart');
-  ncRenderPreview();
+  /* 切到图表视图前须确认最新流水线包含 chart 节点（新增图表节点后可能尚未运行） */
+  if (mode === 'chart') ncRun();
+  else ncRenderPreview();
   setTimeout(ncResizeChart, 30);
 }
 

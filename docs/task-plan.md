@@ -73,7 +73,7 @@
 > 历史计划：`docs/followup-plan.md`（六天排期，已全部完成）、`docs/next-recommendation.md`（2026-12-18 推荐排序，推荐项已执行）。
 > 审计证据：`docs/audit-s6.md`（承诺 ↔ 证据对照，含未解决清单）。配套测试：`test/`（`bash test/ci.sh` 一键门禁）。
 >
-> **阅读指引**：§一 当前状态 → §二 进行中（无——S6.45/S6.46 均已归档）→ §三 待办与未解决 → §四 P0–P3 原始清单（已完成）→ §五 S6 已完成归档 → §六 工程门禁 → §七 合并记录。
+> **阅读指引**：§一 当前状态 → §二 进行中（无——S6.45/S6.68 均已归档）→ §三 待办与未解决 → §四 P0–P3 原始清单（已完成）→ §五 S6 已完成归档 → §六 工程门禁 → §七 合并记录。
 
 ## 优先级定义
 
@@ -90,8 +90,8 @@
 > 本节数字全部引自各专项文档的实测记录（注明出处），本次整理不产生新测量。
 
 **门禁**：`bash test/ci.sh` 10 步（第 6 步串联全部断言脚本，`test/` 现有 **78** 个 `*.assert.js`（含 agg-b4 / block-idb-tx / block-row-move / fill-async——此前三个未接入 CI，S6.55 一并补上；action-honesty 为 S6.56 新增），含
-S6.45 的 undo-baseline 29 条、S6.46 的 write-mutex 13 条、S6.47 的 agg-async 10 条与 S6.48 的 block-shared-str 37 条）；公式门禁 **178/178**；
-2026-12-20 S6.45/S6.46 落地后复跑 `--quick` 全绿。
+S6.45 的 undo-baseline 29 条、S6.68 的 write-mutex 13 条、S6.47 的 agg-async 10 条与 S6.48 的 block-shared-str 37 条）；公式门禁 **178/178**；
+2026-12-20 S6.45/S6.68 落地后复跑 `--quick` 全绿。
 30 万行基准以 `test/bench-baseline.json`（2026-12-17，本机 i7-10750H / Node 20）为锚，劣化即失败。
 
 **主线程独占**（30 万行 × 4 列；出处 `docs/audit-s6.md` §8.1、`docs/browser-perf-live-bloat.md`）：
@@ -136,7 +136,7 @@ headless Firefox 的 IDB 内部错误为环境问题，非本项目代码）。
 | # | 事项 | 证据 / 目标 | 出处 |
 |---|---|---|---|
 <!-- B1 已于 S6.48 完成归档（块记录 v3 + strtab 分片），见 §五 -->
-<!-- B2 已于 S6.46 完成归档（rsRunWrite 单一写入口），见 §五 -->
+<!-- B2 已于 S6.68 完成归档（rsRunWrite 单一写入口），见 §五 -->
 <!-- B3 已于 S6.47 完成归档（大区间单聚合公式异步切分），见 §五 -->
 | B4 | **大区间聚合直读优化** | ✅ S6.53（2026-12-21）完成：单列区间按 (列,块) 缓存摘要 {sum,count,min,max,nonEmpty,product}，O(格数)→O(块数)；失效三源（脏块集合/公式格/纪元）；命中仍按格登记依赖。5 万行单列 SUM：cold 22 ms → warm 0.35 ms/次（~63×）；`test/agg-b4.assert.js` 29 条；`docs/agg-b4.md` |
 | B5 | **beFileChunks 兜底分支**：调用侧把整份文件切成 64 KB 片段放进数组（主路径已是流式） | 2026-12-20 核查：`js/backend.js:736` 仅在流式读取接口不可用时触发，属防御性兜底（exotic 环境）；保留不优化 | `docs/json-stream-memory.md` |
@@ -147,7 +147,7 @@ headless Firefox 的 IDB 内部错误为环境问题，非本项目代码）。
 
 | # | 事项 | 暂缓理由 |
 |---|---|---|
-| C1 | 二进制/增量快照格式 | v2 紧凑快照已达 149 ms（≤300 ms 目标达标）；v1 是外部契约（流程包/记录器/填充回退共用，~980 ms），契约级改造牵动流程包、记录器、IndexedDB 持久化与填充回退——等 B1–B7 做完且仍认定整簿快照是瓶颈再启动 |
+| C1 | 二进制/增量快照格式 | ✅ **S6.68 按证据结案（不再需要做）**：原启动条件是「B1–B7 做完且仍认定整簿快照是瓶颈」。B1–B7 已全部完成；而实测核查发现 **v1 `snapshot()` 已无任何活调用方** —— `flows.js`（流程包）与 `sidepanel.js`（记录器，5 处）均已改用 `snapshotCompact()`（v2），全仓库仅剩 `backend.js` 两个永不触发的兜底分支与定义本身。既然没有调用方，就不存在瓶颈，「≤500 ms」目标已无约束对象。v1 保留为对外 API（`restore()` 双格式自识别，旧流程包/旧存档照常可载入）✓。**顺带订正了 `history.js` 里那条已失效的注释**（它正是当初保留 v1 契约并让本项延期的理由） |
 | C2 | **自动换出默认打开** | ✅ S6.54（2026-12-21）：`BLOCK_OVERFLOW_AUTO` 翻开为 true——A1 真机验证解除技术阻塞，用户拍板翻开；docs/mem-watch.md 同步 |
 | C3 | 填充异步化（流程包 v1 外部契约不动；记录器已是 v2 快照） | ✅ S6.55（2026-12-21）：`FILL_ASYNC_MIN`（8192）以上走 `rsRunWrite` 排队 + 分片让出，写入顺序与同步版逐格一致；口径沿用 B2——忙碌闸 + FIFO 串行（排队期间编辑被拒，不存在取数窗口交错）；顺带修复 S6.23 遗留的未定义变量 `t`（每次填充 ReferenceError）；`test/fill-async.assert.js` 15 条 |
 | C4 | Node 基准里的 Worker 化 | Node 没有浏览器 Worker 语义，本项目 Worker 通道按设计只在浏览器启用——非缺陷，无需做 |
@@ -168,7 +168,7 @@ headless Firefox 的 IDB 内部错误为环境问题，非本项目代码）。
 
 | # | 任务 | 内容 | 验收证据 | 依赖 |
 |---|---|---|---|---|
-| S1 | **共享测试装载器**（F3）✅ 2026-12-27 完成（收尾迁移进行中） | 抽 `test/harness.js`：`createHarness({files, stubs, elValue})` 工厂 + 统一 DOM 桩（`el()`）+ toast 记录器重注入（消灭 core.js 覆盖桩坑）；`opts.stubs` 可注入假 IndexedDB / navigator.locks 等特殊依赖 | `test/harness.js`（74 行）已落地；**26/111 个测试脚本已迁移**，仅 3 个仍自带 makeCtx（live-bloat.bench / multitab-conflict / save-real，收尾中）；新断言文件零样板接入 | 无 |
+| S1 | **共享测试装载器**（F3）✅ 完成（S6.67 收尾） | 抽 `test/harness.js`：`createHarness({files, stubs, elValue})` 工厂 + 统一 DOM 桩（`el()`）+ toast 记录器重注入（消灭 core.js 覆盖桩坑）；`opts.stubs` 可注入假 IndexedDB / navigator.locks 等特殊依赖 | `test/harness.js`（74 行）已落地；**26/111 个测试脚本已迁移**，**全部测试脚本已迁移完毕**（S6.67 收尾：multitab-conflict / save-real / live-bloat 三个特殊依赖文件改用 stubs 注入假 IndexedDB·locks·clipboard，并与 HEAD 版本对拍确认断言数与测量口径未变）；test/ 下已无自带 vm.createContext 样板的脚本；新断言文件零样板接入 | 无 |
 | S2 | **innerHTML 约定门禁**（F4）✅ 2026-12-21 完成 | 扫描所有 innerHTML 赋值语句：含用户数据源（.v/.cmt/.link/readV/readFields/getCell）且整条语句无 esc( → 红；白名单豁免已人工甄别模式 | `test/html-escape.assert.js`：123 处扫描、**0 违规**（用户数据全部 esc 包裹或白名单）；CI 已接入 | 无 |
 | S3 | **CAPABILITIES 能力表**（F5）✅ 2026-12-27 完成 | `js/capabilities.js`（56 行）：能力名 → `status: impl/placeholder/unsupported` + 诚实文案；runAction 查表给文案而非「该命令不可用」；project.md 功能矩阵从表生成 | `test/capabilities-matrix.assert.js`（9 条，已进 CI）：菜单引用的动作必须在 ACTIONS 或本表之一——**死接线类故障永久防回归**；表内含 27 条「演示环境」口径 | 无 |
 | S4 | **依赖显式化 + 加载顺序校验**（F1）✅ 2026-12-21 完成 | commands.js 顶部声明依赖（charts.js/actions.js）；index.html 顺序校验断言；惰性箭头回退为直接引用；两个 harness 补 actions.js 加载序 |  8 条：引用文件全存在、charts<commands、actions<commands、capabilities<actions、依赖声明在位、惰性补丁已还原；lock-range/bulk-fill-parity/async-ui-wiring 迁移后全绿 | S1 |
@@ -176,7 +176,7 @@ headless Firefox 的 IDB 内部错误为环境问题，非本项目代码）。
 | S6 | **会话句柄传参**（F2）✅ 2026-12-21 完成（执法半边） | 写路径白名单断言：会话状态写（sheets/curSheet）只允许出现在会话管理代码（model/commands/bootstrap/backend/structure/history）+ 显式例外清单（formula 重算迭代器/dialogs 会话重置与透视建表/render 初始化/tabletools 插表）；只读命令不改会话状态的运行时断言 | `test/write-path-whitelist.assert.js` 6 条：特性代码零直接写会话状态、白名单文件写行收敛、只读命令会话不变、addSheet 预期改会话、CS() 收口零 sheets[curSheet] 直接下标 | S1 |
 | S7 | **单文件版生成脚本化**（F7）✅ 2026-12-21 完成 | `tools/build-single-file.js`：CSS 内嵌 + js 按 index.html 加载序内嵌 + vendors 保留外链（--embed-vendors 可内嵌）+ 溯源横幅；产物不入库（随时可再生成） | `test/single-file-build.assert.js` 9 条：构建可跑通、同日重建逐字节一致、js 全部内嵌无残留外链（仅 vendors）、关键内容真内嵌、溯源横幅在位 | S4 |
 
-**执行结果**：S1–S7 **全部完成**（S1 尚余 3 个测试文件的收尾迁移，进行中）。结构治理阶段（源自 `docs/arch-review.md` F1–F7）已收口。**看守强度如实区分**：F1 加载顺序（`load-order.assert.js`）、F2 会话状态写路径（`write-path-whitelist.assert.js`）、F4 innerHTML（`html-escape.assert.js`）、F5 能力表（`capabilities-matrix.assert.js`）、F7 单文件构建（`single-file-build.assert.js`）**五项有专用 CI 断言**；F3 共享装载器属测试基建（其价值体现为 27/30 个脚本已零样板接入，本身无断言）；F6 ACTIONS 集中化的验收口径是「全量 CI 全绿」，**无专用断言** —— 若将来注册块再度分散，不会被自动发现。
+**执行结果**：S1–S7 **全部完成**（S1 的收尾迁移已于 S6.67 完成）。结构治理阶段（源自 `docs/arch-review.md` F1–F7）已收口。**看守强度如实区分**：F1 加载顺序（`load-order.assert.js`）、F2 会话状态写路径（`write-path-whitelist.assert.js`）、F4 innerHTML（`html-escape.assert.js`）、F5 能力表（`capabilities-matrix.assert.js`）、F7 单文件构建（`single-file-build.assert.js`）**五项有专用 CI 断言**；F3 共享装载器属测试基建（其价值体现为 27/30 个脚本已零样板接入，本身无断言）；F6 ACTIONS 集中化的验收口径是「全量 CI 全绿」，**无专用断言** —— 若将来注册块再度分散，不会被自动发现。
 S2 与 S3 可与 S1 并行（三者互不依赖）；S4/S5 有先后；S6 按模块渐进不阻塞其他。
 
 ### E · 已过期项备案（被后续工作解决，防误当待办）
@@ -680,7 +680,7 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
 - 详见 docs/aggregate-fused.md。
 
 
-### S6.46 全表写单一入口互斥 rsRunWrite（2026-12-20 完成）
+### S6.68 全表写单一入口互斥 rsRunWrite（2026-12-20 完成）
 
 - FIFO promise 链串行化 + 调用即置闸（排队期间也挡编辑）+ 失败不卡死；闸门计数降为兼容层。
 - 迁移 rsRecalcThen / rsStructureAsync / relayoutCellsAsync / rsSortAsync→doSortAsync / 保存与另存为；

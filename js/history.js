@@ -43,7 +43,11 @@ function snapshotAsync(opts) {
 }
 /* 整簿字符串恢复（外部低频调用）。注意：恢复后差分基线作废，下一次 pushUndo 会自动重建。 */
 /* 紧凑快照（v2）：列式值 + 稀疏字段覆盖层。体积约为 v1 的 1/5，JSON.parse 也快一个量级。
-   仅供内部显式使用；对外的 snapshot() 仍是 v1 字符串契约（流程包 / 记录器依赖它）。 */
+   S6.68 订正：这里原写「对外的 snapshot() 仍是 v1 字符串契约（流程包 / 记录器依赖它）」——
+   **该说法已失效**：flows.js 与 sidepanel.js（记录器）现在全部改用 snapshotCompact()（v2），
+   全仓库 v1 snapshot() 已**没有任何活调用方**（仅 backend.js 两个永不触发的兜底分支 + 定义本身）。
+   v1 仍保留为**对外 API**（restore() 双格式自识别，旧流程包/旧存档照常可载入），
+   但它不再是任何热路径的瓶颈 —— 因此「整簿快照 v1 ≤500 ms」这个旧目标已无实际约束对象。 */
 function snapshotCompact() {
   return snapshotCompactJSON(sheets, curSheet);
 }

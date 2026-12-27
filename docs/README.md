@@ -3,9 +3,9 @@
 > **本文件由 `node tools/gen-docs-index.js` 生成，请勿手改**（手改会在下次生成时被覆盖）。
 > 标题取自各文档的首个 H1；新增文档后重跑生成器即可，CI 会校验索引是否最新。
 
-共 96 个文档，15 个分类。
+共 97 个文档，15 个分类。
 
-## 总览与规划（13）
+## 总览与规划（14）
 
 - [`arch-review.md`](arch-review.md) —— 架构评审报告（2026-12-21）
 - [`audit-s6.md`](audit-s6.md) —— S6.13 收尾审计：承诺 ↔ 证据对照（2026-12-18）
@@ -16,6 +16,7 @@
 - [`next-recommendation.md`](next-recommendation.md) —— 下一步推荐（2026-12-18，基于 S6.6 实测证据）
 - [`optimization-plan.md`](optimization-plan.md) —— ReScrub-light · 30 万行规模优化方案
 - [`p3-s4-3-io-plan.md`](p3-s4-3-io-plan.md) —— P3-S4.3 流式导入、超限下沉与 IndexedDB 溢出
+- [`project-review.md`](project-review.md) —— 项目评审与下一步推荐（2026-12-27）
 - [`project.md`](project.md) —— ReScrub-light · 项目文档
 - [`scale-s1-plan.md`](scale-s1-plan.md) —— 30 万行 S1 止血 · 详细修改方案（P3 第一阶段）
 - [`task-plan.md`](task-plan.md) —— ReScrub-light · 任务清单与改进计划

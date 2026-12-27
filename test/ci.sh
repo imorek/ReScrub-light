@@ -54,7 +54,7 @@ pick_python() {
 pick_python || true
 
 # ---- 1. 语法检查 ----------------------------------------------------------
-step "1/10 node --check 前端脚本"
+step "1/6 node --check 前端脚本"
 N=0
 for f in js/*.js test/*.js; do
   [ -f "$f" ] || continue
@@ -73,7 +73,7 @@ run_node "2/10 加载冒烟"        test/smoke.js
 run_node "3/10 公式引擎断言"     test/formula.assert.js
 run_node "4/10 安全断言"        test/security.assert.js
 run_node "5/10 加载期防护断言"   test/guard.assert.js
-step "6/10 撤销、增量、样式、快照、导入、Block、容量扩容、表格工具、记录器与基准基线自检断言"
+step "2/6 撤销、增量、样式、快照、导入、Block、容量扩容、表格工具、记录器与基准基线自检断言"
 # 互证报告 §5.1：原为一条 && 长链——任一断言偶发失败即整步失败且后续不再执行。
 # 改为逐条独立执行、独立记失败：一处失败不拖垮其余断言的回归防护。
 S6_FAIL=0
@@ -179,13 +179,13 @@ if node test/system-optimize.assert.js 2>&1 | tail -5; then :; else mark_fail "t
 if [ "$S6_FAIL" = 1 ]; then mark_fail "history-calc-incremental-scale-stylepool-snapshot-recalc"; fi
 
 # ---- 7. 后端语法 ----------------------------------------------------------
-step "7/10 python -m py_compile server/server.py"
+step "3/6 python -m py_compile server/server.py"
 if [ -n "$PY" ]; then
   if $PY -m py_compile server/server.py; then echo "  server/server.py 编译通过"; else mark_fail "py_compile"; fi
 else echo "  - 未找到可用的 python3，跳过"; fi
 
 # ---- 7. 后端接口 ----------------------------------------------------------
-step "8/10 后端接口断言"
+step "4/6 后端接口断言"
 if [ -f test/server.assert.py ] && [ -n "$PY" ]; then
   if $PY test/server.assert.py 2>&1 | tail -18; then :; else mark_fail "server.assert"; fi
 else echo "  - 环境不足，跳过"; fi
@@ -263,7 +263,7 @@ else
   fi
 fi
 
-step "10/10 真实浏览器验证（Chrome 可用时）"
+step "5/6 真实浏览器验证（Chrome 可用时）"
 # A1/A2 的真机口径：本机 headless Firefox 的 IndexedDB 内部错误（长期阻塞根因），
 # 2026-12-21 起改用系统 Chrome（Playwright executablePath 直连，不下载自带浏览器）。
 # 无 Chrome 的环境跳过——环境依赖项不判失败（与 jsdom 缺失同口径）。
@@ -277,6 +277,12 @@ if [ -n "$CHROME_BIN" ] && [ -d node_modules/playwright ]; then
 else
   echo "  - 本机无 Chrome 或未装 playwright，跳过（环境依赖项）"
 fi
+
+
+step "6/6 文档索引与命名规范（docs/README.md 由脚本生成，漂移即失败）"
+if node tools/gen-docs-index.js --check 2>&1 | tail -3; then :; else mark_fail "docs-index"; fi
+# 命名规范：docs/ js/ test/ 下不得有中文或空格文件名（项目规范：小写、连字符、无空格）
+if node -e 'const fs=require("fs"),p=require("path");let bad=[];for(const d of ["docs","js","test"]){for(const f of fs.readdirSync(d)){const fp=p.join(d,f);if(!fs.statSync(fp).isFile())continue;if(/[^\x20-\x7e]/.test(f)||/ /.test(f))bad.push(fp);}}if(bad.length){console.log("  ✗ 违反命名规范（中文/空格文件名）：");bad.forEach(b=>console.log("      "+b));process.exit(1);}console.log("  ✓ docs/ js/ test/ 无中文或空格文件名（"+"规范：小写、连字符）");'; then :; else mark_fail "naming"; fi
 
 # ---- 汇总 -----------------------------------------------------------------
 printf '\n========== CI 汇总 ==========\n'

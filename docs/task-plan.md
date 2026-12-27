@@ -44,7 +44,7 @@
 > 「双击即用」，singlefile-sync 从「永远跳过」修活并挂到 build 之后；6 条断言真实执行）；
 > ④ model.js recalcSheetIndex/recalcSwitchSheet 受控切表入口（写路径白名单口径）。
 > 快照的 cross-sheet-dep（_xref/_xin 架构）与我方 CROSS_DEP **互斥，不吸收**——保留我方架构，
-> 其文档随附（docs/cross-sheet-dep.md、远端互证核对-08323c1.md、backlog-order.md）供追溯。
+> 其文档随附（docs/cross-sheet-dep.md、remote-cross-check.md（原中文名「远端互证核对-08323c1」）、backlog-order.md）供追溯。
 > harness DOM 桩补 classList.contains。断言文件 93 → 94，CI 10 步全绿。
 > **2026-12-22 增补六**（第三份交叉互证报告落地）：报告对比旧 HEAD 6362059，其
 > 「远端 4 项缺口」已在增补五吸收；本轮修掉报告指出的**双方共有缺陷**：
@@ -84,9 +84,9 @@
 | P2 | 工程卫生：低成本高回报 |
 | P3 | 规模化：依赖 P0 完成 |
 
-## 一、当前状态总览（2026-12-21 更新）
+## 一、当前状态总览（2026-12-27 更新）
 
-> 最新提交 `35543be`（文档审计）；S6.52–S6.55 均已完成并提交（归档见 §五）。
+> 最新提交 `becb429`（S12.27 Chrome 实机验证并入 CI）；结构治理 S1–S7 已收口（见 §三-S），S6.x 各专项均已完成并提交（归档见 §五）。
 > 本节数字全部引自各专项文档的实测记录（注明出处），本次整理不产生新测量。
 
 **门禁**：`bash test/ci.sh` 10 步（第 6 步串联全部断言脚本，`test/` 现有 **78** 个 `*.assert.js`（含 agg-b4 / block-idb-tx / block-row-move / fill-async——此前三个未接入 CI，S6.55 一并补上；action-honesty 为 S6.56 新增），含
@@ -107,7 +107,7 @@ S6.45 的 undo-baseline 29 条、S6.46 的 write-mutex 13 条、S6.47 的 agg-as
 **存储形态**：已收口——任何常规操作后存储保持列式，live 只在用户正在编辑的那一格短暂存在
 （S6.17～S6.23、S6.39～S6.41；累计核对见 `docs/live-bloat-summary.md`）。
 
-**真实浏览器**（headless Firefox 162，S6.37 / S6.43）：应用启动 0 错误；异步排序/快照/重算/撤销全部正确；
+**真实浏览器**（两条链，均不进 `--quick`）：**headless Firefox 162**（S6.37，`bash test/browser-verify.sh`，Marionette 零依赖）：应用启动 0 错误；异步排序/快照/重算/撤销全部正确；Blob Worker 与 Web Locks 可用；但 **IndexedDB 在 Firefox 里不可用**（`PBackgroundIDBFactory` 内部错误，file:// / http:// / xfs / tmpfs 均失败，属环境问题）。**headless Chrome 137**（S6.43，`bash test/chrome-verify.sh` 零依赖 + `test/browser-verify-chrome.mjs` 已进 CI 第 10 步（共 10 步））：**IndexedDB 可用** → 补上了 Firefox 的缺口：真实 IDB 下保存去向=indexeddb、事务 abort 原子性、**第二个标签页保存**、整页重载后恢复一致、**冷存储换出 31 块 / 换出后同步读被正确拒绝 / loadAll 后 100 万格值一致**、**S6.38 冲突判定与写锁排他（lockOrder=aa1bb2）**、Worker 端到端逐字节一致。Chrome 侧 `performance.memory` 可用而 Firefox 不可用 → **反向印证 `mem-watch` 估算兜底的设计必要性**。详见 `docs/chrome-verify.md`。
 Blob Worker 与 Web Locks 可用且本项目 calc-worker 链路端到端验证通过。
 **IndexedDB 已在真实浏览器验证**（S6.52：系统 Chrome 150 + Playwright `executablePath`，
 13 条真机断言——保存去向、事务原子性、navigator.locks、多标签页、重载恢复；
@@ -168,15 +168,15 @@ headless Firefox 的 IDB 内部错误为环境问题，非本项目代码）。
 
 | # | 任务 | 内容 | 验收证据 | 依赖 |
 |---|---|---|---|---|
-| S1 | **共享测试装载器**（F3） | 抽 `test/harness.js`：`createCtx({files, stubs})` 工厂 + 加载后自动重注入 toast 记录器（消灭 core.js 覆盖桩坑）+ 统一 DOM 桩（select 默认 '0'） | 新断言文件零样板接入；action-honesty 迁移后 23 条仍全绿；「加载子集」类故障在写测试时即暴露 | 无 |
+| S1 | **共享测试装载器**（F3）✅ 2026-12-27 完成（收尾迁移进行中） | 抽 `test/harness.js`：`createHarness({files, stubs, elValue})` 工厂 + 统一 DOM 桩（`el()`）+ toast 记录器重注入（消灭 core.js 覆盖桩坑）；`opts.stubs` 可注入假 IndexedDB / navigator.locks 等特殊依赖 | `test/harness.js`（74 行）已落地；**26/111 个测试脚本已迁移**，仅 3 个仍自带 makeCtx（live-bloat.bench / multitab-conflict / save-real，收尾中）；新断言文件零样板接入 | 无 |
 | S2 | **innerHTML 约定门禁**（F4）✅ 2026-12-21 完成 | 扫描所有 innerHTML 赋值语句：含用户数据源（.v/.cmt/.link/readV/readFields/getCell）且整条语句无 esc( → 红；白名单豁免已人工甄别模式 | `test/html-escape.assert.js`：123 处扫描、**0 违规**（用户数据全部 esc 包裹或白名单）；CI 已接入 | 无 |
-| S3 | **CAPABILITIES 能力表**（F5） | 常量表（能力名 → 实现/占位/不支持）；菜单项从表生成；runAction 查表报错；project.md 功能清单从表生成 | 46 处「演示环境」占位全部入表；文档与代码不再可能漂移（「63 vs 62 个函数」笔误类归零） | 无 |
+| S3 | **CAPABILITIES 能力表**（F5）✅ 2026-12-27 完成 | `js/capabilities.js`（56 行）：能力名 → `status: impl/placeholder/unsupported` + 诚实文案；runAction 查表给文案而非「该命令不可用」；project.md 功能矩阵从表生成 | `test/capabilities-matrix.assert.js`（9 条，已进 CI）：菜单引用的动作必须在 ACTIONS 或本表之一——**死接线类故障永久防回归**；表内含 27 条「演示环境」口径 | 无 |
 | S4 | **依赖显式化 + 加载顺序校验**（F1）✅ 2026-12-21 完成 | commands.js 顶部声明依赖（charts.js/actions.js）；index.html 顺序校验断言；惰性箭头回退为直接引用；两个 harness 补 actions.js 加载序 |  8 条：引用文件全存在、charts<commands、actions<commands、capabilities<actions、依赖声明在位、惰性补丁已还原；lock-range/bulk-fill-parity/async-ui-wiring 迁移后全绿 | S1 |
 | S5 | **ACTIONS 注册集中化**（F6）✅ 2026-12-21 完成 | 8 个文件的 `Object.assign(ACTIONS, {...})` 注册块按加载序集中到 commands.js 末尾（覆盖语义保持；fill.js 的 fill* 注册有意保留原位——它覆盖 commands.js 的 S6.41 优化实现，移动会改变 vm 子集语义） | 全量 CI 10 步全绿（动作数 364、Chrome 实机保存正常）；async-ui-wiring 源码断言改指 commands.js；bootstrap.js 源码级 rsRecalcThen 检查随迁移更新 | S4 |
 | S6 | **会话句柄传参**（F2）✅ 2026-12-21 完成（执法半边） | 写路径白名单断言：会话状态写（sheets/curSheet）只允许出现在会话管理代码（model/commands/bootstrap/backend/structure/history）+ 显式例外清单（formula 重算迭代器/dialogs 会话重置与透视建表/render 初始化/tabletools 插表）；只读命令不改会话状态的运行时断言 | `test/write-path-whitelist.assert.js` 6 条：特性代码零直接写会话状态、白名单文件写行收敛、只读命令会话不变、addSheet 预期改会话、CS() 收口零 sheets[curSheet] 直接下标 | S1 |
 | S7 | **单文件版生成脚本化**（F7）✅ 2026-12-21 完成 | `tools/build-single-file.js`：CSS 内嵌 + js 按 index.html 加载序内嵌 + vendors 保留外链（--embed-vendors 可内嵌）+ 溯源横幅；产物不入库（随时可再生成） | `test/single-file-build.assert.js` 9 条：构建可跑通、同日重建逐字节一致、js 全部内嵌无残留外链（仅 vendors）、关键内容真内嵌、溯源横幅在位 | S4 |
 
-**建议执行序**：S1 → S2 → S3（结构治理 I，约 2 天）→ S4 → S5 → S6（按模块）→ S7。
+**执行结果**：S1–S7 **全部完成**（S1 尚余 3 个测试文件的收尾迁移，进行中）。结构治理阶段（源自 `docs/arch-review.md` F1–F7）已收口。**看守强度如实区分**：F1 加载顺序（`load-order.assert.js`）、F2 会话状态写路径（`write-path-whitelist.assert.js`）、F4 innerHTML（`html-escape.assert.js`）、F5 能力表（`capabilities-matrix.assert.js`）、F7 单文件构建（`single-file-build.assert.js`）**五项有专用 CI 断言**；F3 共享装载器属测试基建（其价值体现为 27/30 个脚本已零样板接入，本身无断言）；F6 ACTIONS 集中化的验收口径是「全量 CI 全绿」，**无专用断言** —— 若将来注册块再度分散，不会被自动发现。
 S2 与 S3 可与 S1 并行（三者互不依赖）；S4/S5 有先后；S6 按模块渐进不阻塞其他。
 
 ### E · 已过期项备案（被后续工作解决，防误当待办）

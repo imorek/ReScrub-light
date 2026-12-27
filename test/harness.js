@@ -47,6 +47,7 @@ function createHarness(opts) {
   const ctx = vm.createContext(Object.assign({
     console, Math, Number, String, Boolean, Date, JSON, Object, Array, Map, Set, RegExp,
     Error, TypeError, isNaN, parseInt, parseFloat, setTimeout, clearTimeout,
+    setInterval, clearInterval,   /* S6.67：部分测试（保存/自动保存）需要定时器 */
     toast: m => { toasts.push(String(m)); },     /* 初始桩；core.js 加载后会被覆盖 */
     esc: s => s,
     RSLog: { write() {}, warn() {}, error() {} },

@@ -14,6 +14,7 @@
  * =========================================================================== */
 const fs = require('fs'), vm = require('vm'), path = require('path'), assert = require('assert');
 const ROOT = path.resolve(__dirname, '..');
+const { createHarness } = require('./harness');
 
 /* ---- 假的 IndexedDB：实现 open / transaction / get / put / getAll ---- */
 function makeFakeIDB(store) {
@@ -51,35 +52,25 @@ function makeFakeIDB(store) {
   };
 }
 
+/* S6.67：改用共享装载器 test/harness.js（结构治理 S1 收尾）；保留 makeCtx(opts) 签名，断言代码零改动。 */
 function makeCtx(opts) {
-  const toasts = [];
   const ls = {};
-  const ctx = vm.createContext({
-    console, Math, Number, String, Boolean, Date, JSON, Object, Array, Map, Set, RegExp,
-    Error, TypeError, isNaN, parseInt, parseFloat, setTimeout, clearTimeout, setInterval, clearInterval,
-    Promise,
-    toast(m) { toasts.push(String(m)); },
-    esc(s) { return String(s == null ? '' : s); },
-    indexedDB: makeFakeIDB(opts.store),
-    localStorage: {
-      getItem(k) { return Object.prototype.hasOwnProperty.call(ls, k) ? ls[k] : null; },
-      setItem(k, v) { ls[k] = String(v); },
-      removeItem(k) { delete ls[k]; }
-    },
-    navigator: opts.locks ? { locks: { request: (name, o, fn) => Promise.resolve(fn()) } } : {},
-    document: {
-      addEventListener() { },
-      getElementById() { return { addEventListener() { }, classList: { toggle() { } }, style: {}, value: '', innerHTML: '' }; },
-      querySelectorAll() { return []; }, querySelector() { return null; }
-    },
-    ACTIONS: {}, BE: { on: false },
-    renderGrid() { }, renderSheetTabs() { }, updateUndoBtns() { }, layout() { }, invalidateGraph() { }, syncFxBar() { }
+  const h = createHarness({
+    files: ['model.js', 'formula.js', 'history.js', 'block-overflow.js', 'mem-watch.js', 'snapshot-v2.js', 'backend.js'],
+    stubs: {
+      esc: function (v) { return String(v == null ? '' : v); },
+      indexedDB: makeFakeIDB(opts.store),
+      localStorage: {
+        getItem: function (k) { return Object.prototype.hasOwnProperty.call(ls, k) ? ls[k] : null; },
+        setItem: function (k, v) { ls[k] = String(v); },
+        removeItem: function (k) { delete ls[k]; }
+      },
+      navigator: opts.locks ? { userAgent: 'node', locks: { request: function (n, o, fn) { return Promise.resolve(fn()); } } } : { userAgent: 'node' },
+      BE: { on: false }
+    }
   });
-  for (const f of ['model.js', 'formula.js', 'history.js', 'block-overflow.js', 'mem-watch.js', 'snapshot-v2.js', 'backend.js']) {
-    vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), ctx, { filename: f });
-  }
-  ctx.__toasts = toasts;
-  return ctx;
+  h.ctx.__toasts = h.toasts;
+  return h.ctx;
 }
 
 let pass = 0, fail = 0;

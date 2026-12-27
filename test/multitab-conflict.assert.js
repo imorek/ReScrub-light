@@ -14,6 +14,7 @@
  * =========================================================================== */
 const fs = require('fs'), vm = require('vm'), path = require('path'), assert = require('assert');
 const ROOT = path.resolve(__dirname, '..');
+const { createHarness } = require('./harness');
 
 /* ---- 假的 IndexedDB：只实现本项目用到的三个操作 ---- */
 function makeFakeIDB(store) {
@@ -37,31 +38,32 @@ function makeFakeIDB(store) {
   };
 }
 
+/* S6.67：改用共享装载器 test/harness.js（结构治理 S1 收尾）。
+   本地仍保留 makeCtx(opts) 这个**签名**，其余断言代码零改动；
+   DOM/toast/渲染桩由 harness 统一提供，本文件只注入它特有的假存储。 */
 function makeCtx(opts) {
   const store = opts.store;
-  const toasts = [];
-  const ctx = vm.createContext({
-    console, Math, Number, String, Boolean, Date, JSON, Object, Array, Map, Set, RegExp,
-    Error, TypeError, isNaN, parseInt, parseFloat, setTimeout, clearTimeout,
-    toast(m) { toasts.push(String(m)); },
-    esc(s) { return String(s == null ? '' : s); },
-    indexedDB: makeFakeIDB(store),
-    localStorage: (function () { var m = opts.localStorage || {}; return { getItem: function (k) { return Object.prototype.hasOwnProperty.call(m, k) ? m[k] : null; }, setItem: function (k, v) { m[k] = String(v); }, removeItem: function (k) { delete m[k]; } }; })(),
-    navigator: opts.locks ? { locks: { request: (name, o, fn) => Promise.resolve(fn()) } } : {},
-    document: {
-      addEventListener() {}, getElementById() { return { addEventListener() {}, classList: { toggle() {} }, style: {}, value: '', innerHTML: '' }; },
-      querySelectorAll() { return []; }, querySelector() { return null; }
-    },
-    ACTIONS: {}, BE: { on: false },
-    renderGrid() {}, renderSheetTabs() {}, updateUndoBtns() {}, layout() {}, invalidateGraph() {}, syncFxBar() {}
+  const h = createHarness({
+    files: ['model.js', 'formula.js', 'history.js', 'block-overflow.js', 'mem-watch.js', 'snapshot-v2.js', 'backend.js'],
+    stubs: {
+      esc: function (v) { return String(v == null ? '' : v); },
+      indexedDB: makeFakeIDB(store),
+      /* 必须实现 getItem：缺了它 beLocalSnapshotRecord 会抛异常 →
+         bePersistedMeta 的 catch 把错误吞成 null → 冲突判定失效（测试会假失败）。 */
+      localStorage: (function () {
+        const m = opts.localStorage || {};
+        return {
+          getItem: function (k) { return Object.prototype.hasOwnProperty.call(m, k) ? m[k] : null; },
+          setItem: function (k, v) { m[k] = String(v); },
+          removeItem: function (k) { delete m[k]; }
+        };
+      })(),
+      navigator: opts.locks ? { userAgent: 'node', locks: { request: function (n, o, fn) { return Promise.resolve(fn()); } } } : { userAgent: 'node' },
+      BE: { on: false }
+    }
   });
-  for (const f of ['model.js', 'formula.js', 'history.js', 'block-overflow.js', 'mem-watch.js', 'snapshot-v2.js']) {
-    vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), ctx, { filename: f });
-  }
-  /* backend.js 依赖不少全局；只取需要的那几个函数太脆弱 → 整体加载并补齐缺口 */
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', 'backend.js'), 'utf8'), ctx, { filename: 'backend.js' });
-  ctx.__toasts = toasts;
-  return ctx;
+  h.ctx.__toasts = h.toasts;
+  return h.ctx;
 }
 
 let pass = 0, fail = 0;

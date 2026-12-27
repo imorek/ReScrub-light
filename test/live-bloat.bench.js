@@ -15,22 +15,18 @@
  * =========================================================================== */
 const fs = require('fs'), vm = require('vm'), path = require('path');
 const ROOT = path.resolve(__dirname, '..');
+const { createHarness } = require('./harness');
 
+/* S6.67：改用共享装载器 test/harness.js（结构治理 S1 收尾）。 */
 function makeCtx() {
-  const ctx = vm.createContext({
-    console, Math, Number, String, Boolean, Date, JSON, Object, Array, Map, Set, RegExp,
-    Error, TypeError, isNaN, parseInt, parseFloat, setTimeout, clearTimeout, setInterval, clearInterval,
-    toast() {}, esc(s) { return String(s == null ? '' : s); }, navigator: { clipboard: null },
-    document: {
-      addEventListener() {}, getElementById() { return { addEventListener() {}, classList: { toggle() {} }, style: {}, value: '', innerHTML: '' }; },
-      querySelectorAll() { return []; }, querySelector() { return null; }
-    },
-    renderGrid() {}, renderSheetTabs() {}, updateUndoBtns() {}, layout() {}, invalidateGraph() {}, syncFxBar() {}
-  });
-  for (const f of ['model.js', 'formula.js', 'history.js']) {
-    vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), ctx, { filename: f });
-  }
-  return ctx;
+  return createHarness({
+    files: ['model.js', 'formula.js', 'history.js'],
+    stubs: {
+      esc: function (v) { return String(v == null ? '' : v); },
+      /* 本基准不关心剪贴板，但被测代码会读它 —— 保持原样以免改变测量口径 */
+      navigator: { userAgent: 'node', clipboard: null }
+    }
+  }).ctx;
 }
 const ROWS = Number(process.env.RS_BENCH_ROWS || 30000);
 const COLS = Number(process.env.RS_BENCH_COLS || 4);

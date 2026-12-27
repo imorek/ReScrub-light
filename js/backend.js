@@ -162,6 +162,7 @@ function beSnapshotTx(db, mode) { return db.transaction(BE_SNAPSHOT_STORE, mode)
    没有 navigator.locks 时（老浏览器 / 非安全上下文）退化为直接执行：
    失去互斥，但功能不坏 —— 属于「宁可少保护，不可不可用」。 */
 let beTabSnapshotId = '';
+let beLastConflictKind = '';   /* S6.66：最近一次冲突的类型（other-tab / fresh-session），供 UI 措辞 */
 function beWithWriteLock(fn) {
   try {
     if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
@@ -327,7 +328,18 @@ function saveWorkbookIDB(opts) {
       return beWithWriteLock(function () {
         return bePersistedMeta().then(function (meta) {
           const diskId = (meta && meta.snapshotId) || '';
-          if (!force && beTabSnapshotId && diskId && diskId !== beTabSnapshotId) return 'conflict';
+          /* S6.66 修正：原先多了一个 `beTabSnapshotId &&` 守卫，理由是「基线未知＝新建工作簿，
+             属正常情形」。这个推理是**错的**：应用启动时并不自动恢复磁盘快照，因此新开的标签页
+             基线恒为空 —— 于是「开两个标签页各自编辑各自保存」这个最典型的场景**完全不受保护**，
+             后保存的一方会静默覆盖前者（已用真实双标签页实测复现）。
+             「首次运行、磁盘为空」的正常情形由 `diskId &&` 挡住，不需要那个守卫。 */
+          if (!force && diskId && diskId !== beTabSnapshotId) {
+            /* 记录冲突类型，供 UI 给出诚实文案（两种情形的措辞不同）：
+               other-tab    —— 本页从磁盘加载过，之后别的标签页又保存了；
+               fresh-session—— 本页从未加载磁盘快照（新开标签页 / 新建工作簿），但磁盘上已有数据。 */
+            beLastConflictKind = beTabSnapshotId ? 'other-tab' : 'fresh-session';
+            return 'conflict';
+          }
           return write(json);
         });
       });
@@ -461,7 +473,11 @@ function beAutoSaveSchedule() {
 function beShowSaveConflict(dlg) {
   const out = dlg.querySelector('.be-out');
   const html = [];
-  html.push('<div class="empty">检测到<strong>另一个标签页</strong>已经保存过这个工作簿。直接保存会丢弃对方的改动。</div>');
+  /* S6.66：两种冲突的成因不同，措辞必须分别诚实 —— 把「新会话覆盖已存工作簿」
+     说成「另一个标签页保存过」会误导用户去找一个并不存在的标签页。 */
+  html.push(beLastConflictKind === 'fresh-session'
+    ? '<div class="empty">磁盘上<strong>已有一个保存过的工作簿</strong>，而本页数据不是从它加载的（新开标签页或新建工作簿）。直接保存会<strong>丢弃已存的那份</strong>。</div>'
+    : '<div class="empty">检测到<strong>另一个标签页</strong>已经保存过这个工作簿。直接保存会丢弃对方的改动。</div>');
   html.push('<div class="be-actions" style="margin-top:10px">');
   html.push('<button data-be-cf="overwrite">仍然覆盖保存</button>');
   html.push('<button data-be-cf="reload">放弃改动并加载已存版本</button>');

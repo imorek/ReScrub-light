@@ -129,13 +129,43 @@ function ok(cond, name, detail) {
       store.current && store.current.snapshotId);
   }
 
-  /* ---- 6. 基线未知（新建工作簿）→ 不判冲突 ---- */
+  /* ---- 6. S6.66 修正：基线未知但磁盘已有数据 → **必须**判冲突 ----
+     旧断言在这里写的是「不判冲突」，把缺陷当成了正确行为：
+     应用启动时并不自动恢复磁盘快照，所以新开标签页的基线恒为空 ——
+     若放行，「开两个标签页各自编辑各自保存」这个最典型的场景就完全不受保护，
+     后保存的一方会静默覆盖前者（已用真实双标签页在 Chrome 里实测复现）。 */
   {
     const store = { current: { id: 'current', json: '{}', at: 1000, snapshotId: '磁盘上的' } };
     const ctx = makeCtx({ store: store, localStorage: {}, locks: true });
     vm.runInContext("beTabSnapshotId = '';", ctx);
     const where = await ctx.saveWorkbookIDB();
-    ok(where === 'indexeddb', '本页不是从已存快照加载的（新建工作簿）→ 不判冲突', where);
+    ok(where === 'conflict', 'S6.66：基线未知但磁盘已有数据 → 判冲突（不再静默覆盖）', where);
+    ok(store.current.snapshotId === '磁盘上的', 'S6.66：该情形下磁盘数据未被覆盖',
+      store.current && store.current.snapshotId);
+    ok(vm.runInContext('beLastConflictKind', ctx) === 'fresh-session',
+      'S6.66：冲突类型标记为 fresh-session（UI 据此给出诚实文案，不误称「另一个标签页」）',
+      vm.runInContext('beLastConflictKind', ctx));
+  }
+
+  /* ---- 7. 首次运行（磁盘为空）→ 不判冲突，正常保存 ---- */
+  {
+    const store = {};
+    const ctx = makeCtx({ store: store, localStorage: {}, locks: true });
+    vm.runInContext("beTabSnapshotId = '';", ctx);
+    const where = await ctx.saveWorkbookIDB();
+    ok(where === 'indexeddb', '首次运行（磁盘上没有任何快照）→ 不判冲突，正常保存', where);
+    ok(!!store.current, '首次运行确实写入了磁盘');
+  }
+
+  /* ---- 8. other-tab 类型的冲突标记 ---- */
+  {
+    const store = { current: { id: 'current', json: '{}', at: 1000, snapshotId: '别人写的' } };
+    const ctx = makeCtx({ store: store, localStorage: {}, locks: true });
+    vm.runInContext("beTabSnapshotId = '我加载的';", ctx);
+    await ctx.saveWorkbookIDB();
+    ok(vm.runInContext('beLastConflictKind', ctx) === 'other-tab',
+      '本页加载过、之后别的标签页又保存 → 冲突类型标记为 other-tab',
+      vm.runInContext('beLastConflictKind', ctx));
   }
 
   console.log('\n=== 多标签页写入协调断言汇总 ===');

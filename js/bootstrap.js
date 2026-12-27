@@ -247,7 +247,9 @@ Object.assign(DIALOGS, {
   },
   saveConflictDlg: {
     title: '保存冲突', width: 460,
-    body: function () { return '<div class="hint" style="line-height:2">检测到<strong>另一个标签页</strong>已经保存过这个工作簿。<br>直接保存会丢弃对方的改动，请选择处理方式：</div>'; },
+    body: function () { return (typeof beLastConflictKind !== 'undefined' && beLastConflictKind === 'fresh-session')
+        ? '<div class="hint" style="line-height:1.7">磁盘上<strong>已有一个保存过的工作簿</strong>，而本页数据不是从它加载的（新开标签页或新建工作簿）。<br>直接保存会<strong>丢弃已存的那份</strong>，请选择处理方式：</div>'
+        : '<div class="hint" style="line-height:1.7">检测到<strong>另一个标签页</strong>已经保存过这个工作簿。<br>直接保存会丢弃对方的改动，请选择处理方式：</div>'; },
     foot: [
       { label: '仍然覆盖保存', cls: 'pri', fn: function () { if (typeof saveWorkbookIDB === 'function') saveWorkbookIDB({ force: true }).then(function (w) { toast(w === 'indexeddb' ? '已覆盖保存到 IndexedDB。' : '已覆盖保存（回退到 localStorage）。'); if (typeof beAutoSaveClearDirty === 'function') beAutoSaveClearDirty(); }); } },
       { label: '放弃改动并加载已存版本', fn: function () { if (typeof loadWorkbookIDB === 'function') loadWorkbookIDB().then(function (w) { toast(w === 'empty' ? '没有可恢复的工作簿快照。' : '已从 ' + w + ' 恢复工作簿。'); }); } },

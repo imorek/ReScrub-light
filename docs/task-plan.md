@@ -909,3 +909,13 @@ bootstrap.js:125   Object.assign(DIALOGS, …) → ReferenceError
    - 修复单文件版构建时内联 `<script>` 导致 HTML 提前闭合的问题（拆分字面量 `'</scr'+'ipt>'`）。
    - 断言 `test/system-optimize.assert.js`（17/0）、`test/smoke.js` 15/0、实机 `browser-ui-verify.mjs` 32/0。
 5. **验证**：断言文件 98→102 全部接入 CI；CI 10 步全绿。
+
+### S6.66 多标签页保护的**真实缺陷**修复 + 真双标签页验证（已完成）
+
+- **缺陷**：S6.38 的冲突判定多了一个 `beTabSnapshotId &&` 守卫（理由写的是「基线未知＝新建工作簿，属正常情形」）。但应用启动**不自动恢复**磁盘快照，而基线只在 `loadWorkbookIDB()` 里设置 → 新开标签页基线恒为空 → 守卫把它一律放行。后果：**「开两个标签页各自编辑各自保存」这个最典型的场景完全不受保护**，后保存者静默覆盖前者。
+- **实测复现**（真实 Chrome 双标签页）：修复前 `B_save=indexeddb, B_overwrote_A=true`；修复后 `B_save=conflict, B_overwrote_A=false`。
+- **修复**：去掉多余守卫（「首次运行磁盘为空」本就由 `diskId &&` 挡住）；新增 `beLastConflictKind` 区分 `other-tab` / `fresh-session`；两处 UI 文案分开（`fresh-session` 若说「另一个标签页」会误导用户去找不存在的标签页）。
+- **顺带修掉一个名不副实的测试**：「第二个标签页保存成功」其实是在同一个 `page.evaluate` 内赋值的（只有一个页面）→ 文案改为如实描述。
+- **测试方法陷阱（重要）**：Playwright `browser.newPage()` 会**隐式创建独立 context**，两页面 IndexedDB 互不可见 —— 那不是双标签页而是两个隔离会话；必须用同一个 `browser.newContext()` 开两个 page。
+- **覆盖**：`multitab-conflict.assert.js` 11 → 16 条（第 6 条预期被反转——旧断言把缺陷当成正确行为）；`browser-verify-chrome.mjs` 新增 §4 真双标签页并发 9 条（真 IndexedDB）；完整 CI 全绿。
+- 详见 `docs/multitab-conflict.md` §6。

@@ -163,6 +163,24 @@ try {
   const ws = JSON.parse(workerSmoke);
   ok(ws.error === undefined, '真实 Worker 端到端对拍无异常', ws.error);
   ok(ws.identical === true, 'Worker 结果与主线程逐字节一致', JSON.stringify(ws).slice(0, 160));
+
+  /* ---- S6.43：冷存储与多标签页协调在**真实 IndexedDB** 下的验证 ----
+     这一批断言原本只在 test/chrome-verify.sh（零依赖、POST 回传）里跑，不在 CI 里；
+     并入此处后它们才真正被门禁拦住。
+     注意：探针会临时改动 sheet 名并在末尾还原，不污染后续步骤。 */
+  const probe = JSON.parse(await page.evaluate(wrapEval(readJs('idb-probe.js'))));
+  ok(probe.error === undefined, 'IDB/冷存储探针无异常（step=' + probe.step + '）', probe.error);
+  ok(probe.rawIDB === 'ok', '原始 IndexedDB 可用', probe.rawIDB);
+  ok(probe.adapterIsMemory === false, '存储层选中 IDB 适配器（非内存兜底）', probe.adapterIsMemory);
+  ok(probe.evict && probe.evict.cold > 0 && (!probe.evict.errors || probe.evict.errors.length === 0),
+    '冷存储换出成功且无错误', JSON.stringify(probe.evict));
+  ok(probe.coldReadRejected === true, '换出后同步读被拒绝（coldBlock 保护）', probe.coldReadRejected);
+  ok(probe.roundTripValuesOk === true, 'loadAll 换入后格值与换出前一致',
+    { afterLoadCells: probe.afterLoadCells, ok: probe.roundTripValuesOk });
+  ok(probe.conflictDetected === true, 'S6.38：磁盘快照与本页基线不同 → 判为冲突', probe.conflictDetected);
+  ok(probe.conflictDidNotOverwrite === true, 'S6.38：冲突时没有覆盖磁盘上的快照', probe.conflictDidNotOverwrite);
+  ok(probe.forceDidOverwrite === true, 'S6.38：force=true 时允许覆盖保存', probe.forceDidOverwrite);
+  ok(probe.lockIsExclusive === true, '写锁真的排他（两次 request 串行）', probe.lockOrder);
 } catch (e) {
   ok(false, '脚本异常：' + (e && e.message ? e.message.split('\n')[0] : e));
 } finally {

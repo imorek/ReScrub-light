@@ -66,7 +66,7 @@ WebDriver:NewSession → WebDriver:Navigate → WebDriver:ExecuteScript
 | structuredClone | ✅ PASS | |
 | SharedArrayBuffer | ⚠️ 可见但**不可跨源隔离使用**（`file://` 无 COOP/COEP 响应头） | 与设计一致：`js/calc-worker.js` 用**结构化克隆**而非 SharedArrayBuffer ✓ |
 | `performance.memory` | ❌ **不可用**（Firefox 没有，Chrome 专有） | **验证了 `js/mem-watch.js` 的设计正确**：必须以「估算 + `process` 兜底」为主，不能只依赖 `performance.memory` ✓ |
-| IndexedDB | ❌ **失败**（`UnknownError`） | Firefox 内部报 `PBackgroundIDBFactory: message was deserialized, but contained an illegal value`；**file:// 与 http:// 都失败**，换到普通文件系统（xfs 而非 tmpfs）仍失败 → **Firefox/环境问题，不是本项目代码问题**。冷存储的 IndexedDB 路径目前只有 fake-IDB 断言覆盖 |
+| IndexedDB | ❌ **失败**（`UnknownError`） | Firefox 内部报 `PBackgroundIDBFactory: message was deserialized, but contained an illegal value`；**file:// 与 http:// 都失败**，换到普通文件系统（xfs 而非 tmpfs）仍失败 → **Firefox/环境问题，不是本项目代码问题**。**缺口已由 S{AMOUNT} 用 Chrome 关闭**（见 `docs/chrome-verify.md`）：真实 IDB 下保存/加载/冷存储换出换入/多标签页冲突判定全部实测通过 ✓ |
 
 ### 4.2 应用实机冒烟（整个应用在真实浏览器里）
 
@@ -89,14 +89,16 @@ WebDriver:NewSession → WebDriver:Navigate → WebDriver:ExecuteScript
 - **多标签页写入协调的前提成立**（Web Locks 可用）→ 这条一直挂着的最高优先级项
   （防数据丢失）现在**可以开工** ✓
 - **mem-watch 的「真实内存优先」在 Firefox 上不成立** → 现有设计（估算 + 兜底）是对的 ✓
-- **IndexedDB 在本机 headless Firefox 里不可用**（Firefox 内部错误，非本项目代码）→
-  冷存储的 IndexedDB 路径仍只有 fake-IDB 覆盖，**这一项保持「未在真实浏览器验证」**。
+- ~~**IndexedDB 在本机 headless Firefox 里不可用**~~ → **已于 S{AMOUNT} 用 Chrome 补上**：
+  `bash test/chrome-verify.sh` 在真实 IndexedDB 下验证了保存/加载、冷存储换出换入（{AMOUNT} 万格值一致）、
+  S{AMOUNT} 冲突判定与写锁排他。详见 `docs/chrome-verify.md` ✓。
 
 ## 6. 仍未验证 / 下一步
 
 | 项 | 状态 |
 | --- | --- |
-| 冷存储的 IndexedDB 真实读写 | **仍未验证**（本机 Firefox 的 IDB 后台进程报错；Chrome 未安装）。可用 fake-IDB 断言兜底，但真实环境仍缺证据 |
+| 冷存储的 IndexedDB 真实读写 | **已验证**（S{AMOUNT}，Chrome 137 实机）：`adapterIsMemory=false`、换出 {AMOUNT} 个冷块、换出后同步读被正确拒绝、`loadAll` 后 {AMOUNT} 万格值一致 ✓。见 `docs/chrome-verify.md` |
+| 真正的**双标签页并发**（两个页面同时抢写锁） | 未实测 ⚠️：本次是在同一页面里人为改写磁盘 `snapshotId` 模拟「别的标签页保存过」，判定逻辑成立 ✓ |
 | 多标签页并发写入的实际行为 | **前提已验证**（Web Locks 可用），**实现尚未做** → 现在可以开工 |
 | Worker 通道在真实浏览器里的**端到端**（`CalcWorker.run` 走我们的代码，而非探针里的最小 Worker） | 前提已验证；我们的 `js/calc-worker.js` 尚未在真实浏览器里跑过一次完整往返 → 可在下一轮补 |
 

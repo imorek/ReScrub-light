@@ -54,7 +54,7 @@
 
 ### 关于第 5、6 项为何不能在本机做
 
-- 第 5 项依赖 `navigator.locks`（Web Locks API），jsdom/Node 均无；
+- 第 5 项依赖 `navigator.locks`（Web Locks API），**S6.37 在真实 Chrome150 验证可用**（此前 jsdom/Node 环境无）；
 - 第 6 项需要真实浏览器 IndexedDB：本机有 Firefox 162，但**无 geckodriver / selenium / puppeteer**，
   且直接启动 Firefox 被沙箱审批拦截（连续 2 次 `approval timed out`）。
   在没有浏览器的情况下**不宣称**这两项已完成。

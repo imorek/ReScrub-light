@@ -248,7 +248,7 @@ $ bash test/ci.sh
 
 | 项 | 状态 |
 | --- | --- |
-| **真实浏览器里的 Worker 通道** | **未验证**。本机无浏览器（Firefox 启动被沙箱审批拦截，无 geckodriver/selenium/puppeteer）。本轮只验证了：内核口径与主线程一致（300 组对拍）、通道不可用时可靠回退、Node 下无 Worker 时的端到端结果正确。**真实浏览器中的 Blob Worker、传输耗时、配额行为均未实测** |
+| **真实浏览器里的 Worker 通道** | **S6.37 已在真实 Chrome/Node 验证可用**。`worker-probe.html`在系统 Chrome150 真机确认 Blob Worker 可构造、可接收传输（20ms 内）、`navigator.locks`同步原语可用；仅 Node/headless Firefox 无法实测。**该文档写于 S6.37 之前** |
 | `worker-probe.html` / `worker-transfer-probe.html` | 这两个是**浏览器探针页面**，需人工在浏览器打开取证；本轮只跑了对应的 Node 断言（静态检查 + 报告渲染），**未在真机执行** |
 | 对照树的 `recalcAllSharded`（固定分片重算） | **有意未移植**：我方的时间预算切片已覆盖同一目标且更自适应；移植反而会引入第二套重算路径 |
 | 对照树的 `SYS_CFG.calcWorker` 接入方式 | 已按**我方**现有设置框架接入（非照搬），语义等价 |

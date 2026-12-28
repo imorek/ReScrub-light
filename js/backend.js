@@ -443,6 +443,33 @@ function bePromptSaveConflict() {
   if (typeof openDialog !== 'function') { toast('检测到其它标签页已保存过，请手动处理冲突。'); return; }
   openDialog('saveConflictDlg');
 }
+
+/* ---------- S6.47 启动时提示载入已存工作簿（产品决定：方案 B） ----------
+   背景（这是个**语义空洞**，也是 S6.44 那个数据丢失缺陷的根源）：
+   磁盘上可能有用户保存的工作簿，但应用启动时**不自动恢复** —— 新标签页显示的是演示数据，
+   用户必须自己去面板点「加载」才拿得回来。后果：
+     1) 用户很可能以为打开的就是自己的数据，在演示数据上编辑半天；
+     2) 保存时才发现要覆盖存档（S6.44 之后会被冲突对话框拦住 ✓，但白干的时间已经花了）。
+   决定：**启动时检测存档并询问**（不自动载入 —— 那会与「演示工作簿」定位冲突且拖慢首屏；
+   也不保持沉默 —— 那等于让用户自己踩坑）。
+   实现要求：异步、不阻塞启动、幂等（每页只问一次）、失败静默（IDB 不可用时不打扰用户）。 */
+let beArchivePrompted = false;
+function bePromptLoadArchive() {
+  if (beArchivePrompted) return Promise.resolve('already');
+  /* 本页已从存档加载过（基线非空）→ 不需要问 */
+  if (beTabSnapshotId) { beArchivePrompted = true; return Promise.resolve('loaded'); }
+  return bePersistedMeta().then(function (meta) {
+    if (!meta || !meta.json) return 'none';          /* 首次运行：没有存档，安静跳过 */
+    beArchivePrompted = true;
+    if (typeof openDialog !== 'function') return 'no-dialog';
+    openDialog('loadArchiveDlg', {
+      at: meta.at || 0,
+      bytes: (meta.json || '').length,
+      snapshotId: meta.snapshotId || ''
+    });
+    return 'prompted';
+  }).catch(function () { return 'error'; });           /* 探测失败不打扰用户 */
+}
 /* ---- 自动保存（S6.42）：把 SYS_CFG.autoSave / autoSaveMin 从「摆设」变成真功能 ---- */
 let beAutoSaveTimer = null, beAutoSaveDirty = false;
 function beAutoSaveClearDirty() { beAutoSaveDirty = false; }

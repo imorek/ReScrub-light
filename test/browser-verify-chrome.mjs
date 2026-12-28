@@ -241,6 +241,54 @@ try {
   });
   ok(diskFinal.a1 === 'B 的改动', 'force 覆盖后磁盘上是 B 的数据', diskFinal.a1);
   await tabA.close(); await tabB.close();
+
+  /* ---- S6.47：启动时提示载入存档（真实浏览器端到端） ----
+     假 IDB 的单元测试证明不了对话框真能渲染、按钮真能点，必须实机验证。 */
+  console.log('-- 5/5 S6.47 启动提示载入存档 --');
+  const tabC = await sharedCtx.newPage();
+  await tabC.goto(BASE + '/index.html', { waitUntil: 'load' });
+  await tabC.waitForFunction(() => typeof sheets !== 'undefined' && sheets.length > 0, null, { timeout: 30000 });
+  /* 前面 A/B 已经存过盘 → 这里应当弹出询问框（异步，给一点等待时间） */
+  let dlgVisible = false, dlgTitle = '';
+  try {
+    await tabC.waitForFunction(() => {
+      const ms = Array.from(document.querySelectorAll('.dlg'));
+      return ms.some(m => /发现已保存的工作簿/.test(m.innerText || ''));
+    }, null, { timeout: 8000 });
+    dlgVisible = true;
+    dlgTitle = await tabC.evaluate(() => {
+      const m = Array.from(document.querySelectorAll('.dlg')).find(x => /发现已保存的工作簿/.test(x.innerText || ''));
+      return m ? (m.innerText || '').split('\n')[0] : '';
+    });
+  } catch (e) { dlgVisible = false; }
+  ok(dlgVisible === true, 'S6.47：有存档时启动后弹出「发现已保存的工作簿」询问框', dlgTitle);
+  const dlgText = dlgVisible ? await tabC.evaluate(() => {
+    const m = Array.from(document.querySelectorAll('.dlg')).find(x => /发现已保存的工作簿/.test(x.innerText || ''));
+    return m ? (m.innerText || '') : '';
+  }) : '';
+  ok(/保存时间/.test(dlgText) && /存档大小/.test(dlgText),
+    'S6.47：对话框显示了保存时间与存档大小（不是空壳）', dlgText.slice(0, 120));
+  ok(/演示数据/.test(dlgText), 'S6.47：明确告知当前是演示数据（避免用户误以为已载入）');
+
+  /* 点「载入已存工作簿」→ 真的把 B 的数据载进来 */
+  if (dlgVisible) {
+    await tabC.evaluate(() => {
+      const m = Array.from(document.querySelectorAll('.dlg')).find(x => /发现已保存的工作簿/.test(x.innerText || ''));
+      const btn = m && Array.from(m.querySelectorAll('button')).find(b => /载入已存工作簿/.test(b.textContent || ''));
+      if (btn) btn.click();
+    });
+    await tabC.waitForTimeout(1500);
+    const loaded = await tabC.evaluate(() => {
+      const c = typeof getCell === 'function' ? getCell(0, 0) : null;
+      return { a1: c ? c.v : null, baseline: typeof beTabSnapshotId !== 'undefined' ? beTabSnapshotId : '?' };
+    });
+    ok(loaded.a1 === 'B 的改动', 'S6.47：点「载入」后真的恢复了存档内容', loaded.a1);
+    ok(!!loaded.baseline, 'S6.47：载入后本页基线已设置（后续保存不会误判冲突）', loaded.baseline);
+    /* 基线已就位 → 此时保存应当成功而非冲突 */
+    const saveC = await tabC.evaluate(() => saveWorkbookIDB());
+    ok(saveC === 'indexeddb', 'S6.47：载入后保存成功（基线一致 → 不判冲突）', saveC);
+  }
+  await tabC.close();
 } catch (e) {
   ok(false, '脚本异常：' + (e && e.message ? e.message.split('\n')[0] : e));
 } finally {

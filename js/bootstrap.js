@@ -256,6 +256,32 @@ Object.assign(DIALOGS, {
       { label: '取消' }
     ]
   },
+  /* S6.47：启动时检测到已存工作簿 → 询问是否载入（产品决定：方案 B）。
+     不自动载入（与「演示工作簿」定位冲突，且大工作簿恢复会拖慢首屏）；
+     也不保持沉默（那等于让用户在演示数据上白干，直到保存时才发现要覆盖存档）。 */
+  loadArchiveDlg: {
+    title: '发现已保存的工作簿', width: 460,
+    body: function (ctx) {
+      ctx = ctx || {};
+      const when = ctx.at ? new Date(Number(ctx.at)).toLocaleString() : '时间未知';
+      const kb = ctx.bytes ? (Number(ctx.bytes) / 1024).toFixed(1) + ' KB' : '大小未知';
+      return '<div class="hint" style="line-height:1.7">本地存有<strong>上次保存的工作簿</strong>：<br>' +
+        '　保存时间：' + esc(when) + '<br>' +
+        '　存档大小：' + esc(kb) + '<br><br>' +
+        '当前界面显示的是<strong>演示数据</strong>，不是你的存档。' +
+        '若不载入就直接编辑并保存，会覆盖那份存档（保存时会再次提醒你）。</div>';
+    },
+    foot: [
+      { label: '载入已存工作簿', cls: 'pri', fn: function () {
+        if (typeof loadWorkbookIDB === 'function') {
+          loadWorkbookIDB().then(function (w) {
+            toast(w === 'empty' ? '存档已不存在，未能载入' : '已从 ' + w + ' 载入工作簿');
+          });
+        }
+      } },
+      { label: '继续用演示数据' }
+    ]
+  },
   /* S6.58：自动保存设置与系统设置、选项设置共用同一份配置；
      body/确定 统一走 dialogs.js 的 backupBody() / backupApply()（打开时回读现值、确定后立即重新调度）。 */
   backupDlg: {
@@ -1098,6 +1124,15 @@ function boot() {
   /* 各阶段结果先暂存：boot() 早于日志模块执行，由日志模块就绪后补记一条汇总 */
   window.__bootFail = failed;
   window.__bootTotal = stages.length;
+  /* S6.47：启动完成后再异步检测存档并询问 —— 放在 stages 之后，
+     既不阻塞首屏，也保证对话框基础设施已就绪。任何异常都不得影响启动。 */
+  try {
+    if (typeof bePromptLoadArchive === 'function') {
+      Promise.resolve(bePromptLoadArchive()).catch(function () {});
+    }
+  } catch (e) {
+    if (window.RSLog) window.RSLog.warn('启动', '存档检测提示失败：' + (e && e.message ? e.message : e));
+  }
 }
 boot();
 window.addEventListener('load', function () { setTimeout(function () { refreshAdaptive(); }, 120); });

@@ -167,6 +167,67 @@ function ok(cond, name, detail) {
     ok(where !== 'indexeddb', '不会谎报「已保存到 IndexedDB」', where);
   }
 
+  /* ---- S6.47：启动时检测存档并询问（产品决定：方案 B） ---- */
+  {
+    /* 1) 没有存档（首次运行）→ 安静跳过，不弹窗 */
+    const store = {};
+    const ctx = makeCtx({ store: store, locks: true });
+    const calls = [];
+    ctx.openDialog = function (name, c) { calls.push({ name: name, ctx: c }); };
+    const r1 = await ctx.bePromptLoadArchive();
+    ok(r1 === 'none', 'S6.47：没有存档时返回 none（首次运行不打扰用户）', r1);
+    ok(calls.length === 0, 'S6.47：没有存档时不弹对话框', calls.length);
+  }
+  {
+    /* 2) 有存档且本页未加载 → 弹询问框，并带上时间/大小 */
+    const store = { current: { id: 'current', json: '{' + '"v":1}', at: 1700000000000, snapshotId: '存' } };
+    const ctx = makeCtx({ store: store, locks: true });
+    const calls = [];
+    ctx.openDialog = function (name, c) { calls.push({ name: name, ctx: c }); };
+    const r2 = await ctx.bePromptLoadArchive();
+    ok(r2 === 'prompted', 'S6.47：检测到存档 → 返回 prompted', r2);
+    ok(calls.length === 1 && calls[0].name === 'loadArchiveDlg',
+      'S6.47：弹出的是 loadArchiveDlg', calls.map(c => c.name));
+    ok(calls[0].ctx && calls[0].ctx.at === 1700000000000 && calls[0].ctx.bytes > 0,
+      'S6.47：对话框上下文带保存时间与存档大小（供 body 显示）', calls[0].ctx);
+
+    /* 3) 幂等：同一页只问一次 */
+    const r3 = await ctx.bePromptLoadArchive();
+    ok(r3 === 'already' && calls.length === 1, 'S6.47：重复调用不再弹第二次（幂等）', { r3: r3, calls: calls.length });
+  }
+  {
+    /* 4) 本页已从存档加载过（基线非空）→ 不需要问 */
+    const store = { current: { id: 'current', json: '{}', at: 1700000000000, snapshotId: '存' } };
+    const ctx = makeCtx({ store: store, locks: true });
+    const calls = [];
+    ctx.openDialog = function (name, c) { calls.push(name); };
+    vm.runInContext('beTabSnapshotId = \x27存\x27;', ctx);
+    const r4 = await ctx.bePromptLoadArchive();
+    ok(r4 === 'loaded' && calls.length === 0, 'S6.47：本页已加载过存档 → 不再询问', { r4: r4, calls: calls.length });
+  }
+  {
+    /* 5) 存档探测失败（IDB 打不开）→ 静默返回 error，不抛异常、不打扰用户 */
+    const ctx = makeCtx({ store: {}, locks: true });
+    ctx.indexedDB = { open() { const req = {}; setTimeout(() => { req.onerror && req.onerror(); }, 0); return req; } };
+    const calls = [];
+    ctx.openDialog = function (name) { calls.push(name); };
+    let r5, threw = null;
+    try { r5 = await ctx.bePromptLoadArchive(); } catch (e) { threw = e.message; }
+    ok(threw === null, 'S6.47：探测失败不抛异常（启动流程不受影响）', threw);
+    ok(r5 === 'error' || r5 === 'none', 'S6.47：探测失败时静默跳过', r5);
+    ok(calls.length === 0, 'S6.47：探测失败时不弹对话框', calls.length);
+  }
+
+  /* ---- S6.47：对话框已注册（否则 openDialog 会 toast「对话框不存在」） ---- */
+  {
+    const boot = fs.readFileSync(path.join(ROOT, 'js', 'bootstrap.js'), 'utf8');
+    ok(/loadArchiveDlg:\s*{/.test(boot), 'S6.47：loadArchiveDlg 已注册进 DIALOGS');
+    ok(/bePromptLoadArchive/.test(boot), 'S6.47：boot() 末尾挂载了存档检测（异步、不阻塞首屏）');
+    const at = boot.indexOf('bePromptLoadArchive()');
+    const stages = boot.indexOf('window.__bootTotal = stages.length;');
+    ok(at > stages && stages > 0, 'S6.47：检测挂在 stages 之后（保证对话框基础设施已就绪）', { at: at, stages: stages });
+  }
+
   console.log('\n=== 保存真功能断言汇总 ===');
   console.log('PASS ' + pass + ' / FAIL ' + fail);
   if (fail) console.log('失败项：\n  - ' + bad.join('\n  - '));

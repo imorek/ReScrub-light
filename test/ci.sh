@@ -296,6 +296,7 @@ done
 if [ -n "$CHROME_BIN" ] && [ -d node_modules/playwright ]; then
   if RS_CHROME_BIN="$CHROME_BIN" node test/browser-verify-chrome.mjs 2>&1 | tail -20; then :; else mark_fail "browser-chrome"; fi
   if RS_CHROME_BIN="$CHROME_BIN" node test/browser-ui-verify.mjs 2>&1 | tail -20; then :; else mark_fail "browser-ui-verify"; fi
+  if RS_CHROME_BIN="$CHROME_BIN" node test/a11y-focus-probe.mjs 2>&1 | tail -6; then :; else mark_fail "a11y-focus"; fi
 else
   echo "  - 本机无 Chrome 或未装 playwright，跳过（环境依赖项）"
 fi

@@ -117,12 +117,33 @@ function openDialog(name, ctx) {
     catch (e) { if (window.RSLog) window.RSLog.warn('对话框', name + ' onOpen() 抛错', e && e.stack ? e.stack : ''); }
   }
 
-/* Esc 关闭最上层对话框 */
+/* Esc 关闭最上层对话框；Tab 在对话框内环绕（焦点陷阱） */
+  const FOCUS_SEL = 'a[href],button:not([disabled]),input:not([disabled]),' +
+    'select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
   const onKey = function (e) {
-    if (e.key !== 'Escape') return;
-    e.stopPropagation();
-    document.removeEventListener('keydown', onKey, true);
-    closeDialog(mask);
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      document.removeEventListener('keydown', onKey, true);
+      closeDialog(mask);
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    /* 焦点陷阱（2026-12-22）：对话框有遮罩，鼠标点不到背景，但**键盘 Tab 能**。
+       真实 Chrome 实测：打开设置对话框后穷尽按 Tab，焦点会跑到工具栏按钮
+       （btnFlows / btnNode 等 .tb-btn）—— 键盘用户会「丢失位置」，甚至误触发背景命令。
+       源码里既无 tabindex 也无 Tab 处理，所以这不是「已有实现被我漏看」。
+       多层对话框时**只让最上层生效**（否则外层会把焦点从内层抢走）。 */
+    const masks = document.querySelectorAll('.mask');
+    if (masks.length && masks[masks.length - 1] !== mask) return;
+    const list = Array.prototype.filter.call(dlg.querySelectorAll(FOCUS_SEL), function (node) {
+      return node.offsetParent !== null || node === document.activeElement;
+    });
+    if (!list.length) return;
+    const first = list[0], last = list[list.length - 1], cur = document.activeElement;
+    /* 焦点已在背景 → 拉回对话框第一个控件 */
+    if (!cur || !dlg.contains(cur)) { e.preventDefault(); e.stopPropagation(); first.focus(); return; }
+    if (e.shiftKey && cur === first) { e.preventDefault(); e.stopPropagation(); last.focus(); }
+    else if (!e.shiftKey && cur === last) { e.preventDefault(); e.stopPropagation(); first.focus(); }
   };
   document.addEventListener('keydown', onKey, true);
 

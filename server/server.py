@@ -243,6 +243,40 @@ _SQL_WRITE_RE = re.compile(
     r"rename|attach|detach|vacuum|reindex|copy|call|exec|execute)\b",
     re.IGNORECASE)
 _SQL_LITERAL_RE = re.compile(r"'(?:[^']|'')*'" + r'|"(?:[^"]|"")*"' + r"|`[^`]*`|\[[^\]]*\]")
+# SQL 注释（2026-12-22 红队测试补）：`SELECT 1 /**/ INTO /**/ OUTFILE '/tmp/x'`
+# 实测能绕过 —— 注释插在词之间就打穿了 `\binto\s+outfile\b` 里的 `\s+`。
+# 因此扫描前必须先把注释换成一个空格（换成空串会把两侧的词粘成新标识符）。
+# MySQL 的条件注释 /*!...*/ 里的内容**会被执行**，所以只脱掉标记、保留内容。
+_SQL_COND_COMMENT_RE = re.compile(r"/\*![0-9]*\s*")
+_SQL_BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
+_SQL_LINE_COMMENT_RE = re.compile(r"--[^\n]*|#[^\n]*")
+
+# 危险函数 / 语法黑名单：这些都以白名单首词（select 等）开头，靠首词检查拦不住。
+# 红队实测放行的 10 条几乎全在这一类：
+#   load_extension            SQLite 加载 .so -> 任意代码执行
+#   lo_import / lo_export     PostgreSQL 大对象读写 -> 任意文件读 / 写
+#   pg_read_file / pg_read_binary_file / pg_write_file / pg_ls_dir   PG 文件读写与目录枚举
+#   xp_cmdshell / OPENROWSET / OPENQUERY / xp_dirtree   MSSQL 命令执行与文件读
+#   sys_exec / sys_eval / lib_mysqludf   MySQL UDF 命令执行
+#   dblink / dblink_exec      PG 外连（数据外泄 / SSRF）
+#   writefile / readfile      SQLite fileio 扩展
+#   load_file                 MySQL 读文件
+# 说明：黑名单**永远不可能完备**（各方言、扩展、UDF 层出不穷），所以它只是第一层；
+#       真正的兜底是只读连接（见 _db_apply_readonly）。
+_SQL_DANGER_RE = re.compile(
+    r"\b(load_extension|lo_import|lo_export|pg_read_file|pg_read_binary_file|pg_write_file|"
+    r"pg_ls_dir|xp_cmdshell|xp_dirtree|xp_regread|openrowset|openquery|opendatasource|"
+    r"sys_exec|sys_eval|lib_mysqludf|dblink|dblink_exec|dblink_connect|writefile|readfile|"
+    r"load_file|utl_file|utl_http|utl_tcp|dbms_java|sp_oacreate|sp_execute_external_script)\b",
+    re.IGNORECASE)
+
+
+def _db_strip_comments(sql):
+    """把注释替换成空格；MySQL 条件注释 /*!...*/ 的内容保留（它会被执行）。"""
+    t = _SQL_COND_COMMENT_RE.sub(" ", str(sql or ""))
+    t = _SQL_BLOCK_COMMENT_RE.sub(" ", t)
+    t = _SQL_LINE_COMMENT_RE.sub(" ", t)
+    return t
 # PRAGMA 里确有只读用法（如 table_info），单独放行这批
 _PRAGMA_RO = {"table_info", "table_list", "database_list", "index_list", "index_info",
               "foreign_key_list", "page_count", "page_size", "schema_version", "encoding"}
@@ -255,11 +289,18 @@ def _db_assert_readonly(sql):
     或字面量里出现的单词会被误判为写操作（假阳性的主要来源）。
     """
     t = str(sql or "")
+    # 0) 先剥注释：否则 `/**/` 插在词之间能打穿下面所有基于 \s+ / \b 的检查；
+    #    而 `-- 尾注释` 又会让堆叠检查误伤合法查询（两种情形都实测过）。
+    core = _db_strip_comments(t).strip().rstrip(";").strip()
     # 1) 语句堆叠：去掉末尾分号后，中间仍有分号且后面还有内容 -> 拒绝
-    core = t.strip().rstrip(";")
     if ";" in core and core.split(";", 1)[1].strip():
         raise ValueError("仅允许单条只读查询：检测到语句堆叠（分号后还有内容）")
     scan = _SQL_LITERAL_RE.sub(" ", core)
+    # 1b) 危险函数 / 语法（都以白名单首词开头，首词检查拦不住）
+    md = _SQL_DANGER_RE.search(scan)
+    if md:
+        raise ValueError("仅允许只读查询：检测到高危函数/语法 " + md.group(1).lower()
+                         + "（可读写服务器文件或执行命令）")
     # 2) MySQL 的文件写出
     if re.search(r"\binto\s+(outfile|dumpfile)\b", scan, re.IGNORECASE):
         raise ValueError("仅允许只读查询：INTO OUTFILE/DUMPFILE 会写服务器文件，已拒绝")
@@ -304,6 +345,65 @@ def _db_ch_exec(name, mod, host, port, user, pwd, db, sql, limit):
     return {"headers": headers, "rows": [[jval(c) for c in r] for r in rows[:limit]]}
 
 
+def _db_connect_local(kind, mod, db):
+    """sqlite / duckdb 以**只读模式**打开（2026-12-22 安全加固，第二层防线）。
+
+    为什么不能只靠关键字守卫：黑名单永远不可能完备（各方言、扩展、UDF 层出不穷）。
+    连接层只读是**驱动强制**的，绕过 SQL 文本检查也没用 —— 实测 sqlite 下
+    即使守卫被绕过，写操作仍会被驱动以 "attempt to write a readonly database" 拒绝。
+
+    `:memory:` 没有落盘数据可保护，且不支持 mode=ro 的 URI 形式，故保持原样。
+    """
+    path = db or ":memory:"
+    if path == ":memory:":
+        return mod.connect(path)
+    if kind == "duckdb":
+        try:
+            return mod.connect(path, read_only=True)
+        except TypeError:
+            return mod.connect(path)          # 老版本 duckdb 无 read_only 参数
+    # sqlite3：URI 形式的 mode=ro。路径里的 ? 和 # 必须转义，否则会被当成参数分隔符
+    from urllib.request import pathname2url
+    uri = "file:" + pathname2url(os.path.abspath(path)) + "?mode=ro"
+    return mod.connect(uri, uri=True)
+
+
+def _db_apply_readonly(kind, name, conn):
+    """对客户端/服务器型数据库尽力设置**会话级只读**（第二层防线，best-effort）。
+
+    各家方言语法不同，且并非所有驱动都支持；失败时记 WARNING 并继续 ——
+    此时仍有关键字守卫作为第一层。返回 True 表示已成功置为只读。
+
+    ⚠️ 实测边界：本机只装了 sqlite3（标准库），因此**只有 sqlite 的只读路径经过真库验证**；
+       其余方言的语句取自各数据库文档，未在真实实例上验证（见 docs/security-review-backend.md §6）。
+    """
+    stmts = {
+        "mysql": ["SET SESSION TRANSACTION READ ONLY"],
+        "postgresql": (["SET default_transaction_read_only = on"] if name != "psycopg2" else None),
+        "sqlserver": ["SET TRANSACTION ISOLATION LEVEL READ COMMITTED"],
+        "oracle": ["SET TRANSACTION READ ONLY"],
+        "dameng": ["SET TRANSACTION READ ONLY"],
+    }
+    try:
+        if kind == "postgresql" and name == "psycopg2" and hasattr(conn, "set_session"):
+            conn.set_session(readonly=True)
+            return True
+        for st in (stmts.get(kind) or []):
+            cur = conn.cursor()
+            try:
+                cur.execute(st)
+            finally:
+                try:
+                    cur.close()
+                except Exception:
+                    pass
+        return bool(stmts.get(kind))
+    except Exception as e:
+        log.warning("无法为 %s 设置会话级只读（%s: %s）；本次仅依赖 SQL 关键字守卫",
+                    kind, type(e).__name__, e)
+        return False
+
+
 def _db_sql_exec(cfg, sql, limit):
     kind = cfg["kind"]
     name, mod = _db_driver(kind)
@@ -314,7 +414,7 @@ def _db_sql_exec(cfg, sql, limit):
     conn = None
     try:
         if kind in ("sqlite", "duckdb"):
-            conn = mod.connect(db or ":memory:")
+            conn = _db_connect_local(kind, mod, db)
         elif kind == "mysql":
             conn = mod.connect(host=host, port=port or 3306, user=user, password=pwd, database=db or None, charset="utf8mb4")
         elif kind == "postgresql":
@@ -339,6 +439,9 @@ def _db_sql_exec(cfg, sql, limit):
             return _db_ch_exec(name, mod, host, port, user, pwd, db, sql, limit)
         else:
             raise ValueError("暂不支持的数据库类型：" + kind)
+        # 第二层防线：会话级只读（sqlite/duckdb 已在连接层只读，这里对其余方言生效）
+        if kind not in ("sqlite", "duckdb"):
+            _db_apply_readonly(kind, name, conn)
         cur = conn.cursor()
         cur.execute(sql)
         headers = [str(d[0]) for d in (cur.description or [])]

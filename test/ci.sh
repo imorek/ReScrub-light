@@ -139,6 +139,7 @@ if node test/capabilities-matrix.assert.js 2>&1 | tail -5; then :; else mark_fai
 if node test/load-order.assert.js 2>&1 | tail -5; then :; else mark_fail "test/load-order.assert.js"; S6_FAIL=1; fi
 if node test/write-path-whitelist.assert.js 2>&1 | tail -5; then :; else mark_fail "test/write-path-whitelist.assert.js"; S6_FAIL=1; fi
 if node test/actions-registry.assert.js 2>&1 | tail -6; then :; else mark_fail "test/actions-registry.assert.js"; S6_FAIL=1; fi
+if node test/doc-staleness.assert.js 2>&1 | tail -8; then :; else mark_fail "test/doc-staleness.assert.js"; S6_FAIL=1; fi
 if node test/autofilter-sharding.assert.js 2>&1 | tail -5; then :; else mark_fail "test/autofilter-sharding.assert.js"; S6_FAIL=1; fi
 if node test/cold-async-proxy.assert.js 2>&1 | tail -5; then :; else mark_fail "test/cold-async-proxy.assert.js"; S6_FAIL=1; fi
 if node test/shared-strings-stream.assert.js 2>&1 | tail -5; then :; else mark_fail "test/shared-strings-stream.assert.js"; S6_FAIL=1; fi

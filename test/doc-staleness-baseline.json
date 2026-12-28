@@ -1,0 +1,15 @@
+{
+  "_comment": "文档陈旧结论棘轮基线：清理有进展时应收紧此数字；新增陈旧断言会超过它而失败。由 node test/doc-staleness.assert.js --report 生成。",
+  "stale": 8,
+  "ids": [
+    "block-overflow-impl",
+    "json-lazy-wired",
+    "bulk-writes-converted",
+    "recalc-async-cmds-done",
+    "agg-single-formula-split",
+    "idb-verified-chrome",
+    "save-real-idb",
+    "worker-e2e-idb"
+  ],
+  "at": "2026-12-28"
+}

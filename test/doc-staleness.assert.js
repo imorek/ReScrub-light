@@ -41,6 +41,21 @@ function inJs(file, re) { return re.test(read(JS, file)); }
 function inTest(file, re) { return re.test(read(TEST, file)); }
 function fileExists(rel) { return fs.existsSync(path.join(ROOT, rel)); }
 
+/* 判断正则命中的位置是否落在 ~~删除线~~ 之内。
+   订正约定是「~~原结论~~ → 已于 Sx.x 解决（证据）」——保留原文以便追溯，
+   但删除线内的断言**已失效**，不应再记为违规。
+   若不处理这一层，清理动作反而会让门禁一直红（假阳性），
+   于是「订正」与「门禁」互相打架。 */
+function claimedAndLive(txt, re) {
+  const m = txt.match(re);
+  if (!m) return false;
+  const at = m.index;
+  /* 统计命中点之前出现的 ~~ 个数：奇数个 = 正处于删除线内 */
+  const before = txt.slice(0, at);
+  const strikes = (before.match(/~~/g) || []).length;
+  return strikes % 2 === 0;
+}
+
 /* ===========================================================================
  * CLAIM 表：文档里的陈旧断言 ↔ 实现已存在的证据
  * ---------------------------------------------------------------------------
@@ -124,6 +139,9 @@ const BASELINE = Number(process.env.DOC_STALENESS_BASELINE !== undefined
     ? JSON.parse(fs.readFileSync(path.join(__dirname, 'doc-staleness-baseline.json'), 'utf8')).stale
     : CLAIMS.length);
 
+/* 导出纯函数供自检验证（不影响 CLI 行为） */
+module.exports = { claimedAndLive };
+
 let pass = 0, fail = 0;
 const bad = [];
 function ok(cond, name, detail) {
@@ -131,9 +149,25 @@ function ok(cond, name, detail) {
   else { fail++; bad.push(name); console.log('  ✗ ' + name + (detail !== undefined ? ' → ' + JSON.stringify(detail) : '')); }
 }
 
+if (require.main === module) {
 console.log('=== 文档陈旧结论门禁（棘轮基线 = ' + BASELINE + '）===');
 
-/* ---- 0. 自检：探针不得恒假（否则门禁是假绿灯） ---- */
+/* ---- 0a. 删除线语义自检（订正约定依赖它，写错会让「订正」与「门禁」互相打架） ---- */
+console.log('-- 删除线语义自检 --');
+{
+  const re = /尚未实施/;
+  const cases = [
+    ['普通陈述仍算有效断言', 'Block 换出尚未实施', true],
+    ['删除线内的断言视为已失效', '~~Block 换出尚未实施~~ → 已于 S6.2 解决', false],
+    ['删除线之后的新陈述仍有效', '~~旧话~~ 另有一句尚未实施', true],
+    ['整段被划掉则失效', '前言 ~~结论：尚未实施~~ 后记', false]
+  ];
+  for (const [name, txt, want] of cases) {
+    ok(claimedAndLive(txt, re) === want, name, { want: want, got: claimedAndLive(txt, re) });
+  }
+}
+
+/* ---- 0b. 自检：探针不得恒假（否则门禁是假绿灯） ---- */
 console.log('-- 探针自检 --');
 for (const c of CLAIMS) {
   ok(c.selfCheck() === true, '探针自检 ' + c.id + '（' + c.impl + '）');
@@ -147,7 +181,7 @@ const missingDoc = [];
 for (const c of CLAIMS) {
   const txt = read(DOCS, c.doc);
   if (!txt) { missingDoc.push(c.doc); continue; }
-  const stillClaimed = c.phrase.test(txt);
+  const stillClaimed = claimedAndLive(txt, c.phrase);   /* 删除线内的断言视为已失效 */
   if (!stillClaimed) { cleaned.push(c.id); continue; }        /* 已清理 → 跳过 */
   if (c.probe()) stale.push({ id: c.id, doc: c.doc, impl: c.impl });
 }
@@ -177,3 +211,4 @@ console.log('\n=== 文档陈旧结论门禁断言汇总 ===');
 console.log('PASS ' + pass + ' / FAIL ' + fail);
 if (fail) console.log('失败项：\n  - ' + bad.join('\n  - '));
 process.exit(fail ? 1 : 0);
+}

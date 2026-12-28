@@ -179,7 +179,7 @@ function autoSumAt(kind) {
   const r = ns.r2 + 1, c = ns.c1;
   const fns = { sum: 'SUM', avg: 'AVERAGE', cnt: 'COUNT', max: 'MAX', min: 'MIN' };
   const f = '=' + fns[kind] + '(' + refOf(ns.r1, ns.c1) + ':' + refOf(ns.r2, ns.c2) + ')';
-  pushUndo();
+  if (!rsUndoBegin()) return;
   setCellInput(r, c, f);
   activateCell(r, c, false);
   renderGrid(); toast('已插入 ' + fns[kind] + ' 函数');

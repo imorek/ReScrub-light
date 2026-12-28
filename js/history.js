@@ -361,6 +361,26 @@ function settleTop() {
   L.settled = true;
   if (L.degraded) toast('本次操作改动过大，已超出单步撤销上限，这一步将无法回退');
 }
+/* 忙碌期间**不得开启撤销层**（2026-12-22 实测缺陷）。
+   病灶：入口先 pushUndo()，再调用自带闸门的变更函数（setCellInput / applyFormat / clearSel …）。
+   忙碌时后者会 toast 并直接 return，**但 pushUndo 已经执行** → 撤销栈多出一条空记录。
+   实测后果：A1=111，忙碌期间提交编辑 → 数据未变、栈深 0→1；随后按一次 Ctrl+Z，
+   数据仍然毫无变化（空撤销），用户会以为「撤销失灵」，且白白消耗一步历史。
+
+   为什么不在 pushUndo() 里直接拒绝：rsRunWrite「调用即置闸」，而 structure.js / fill.js
+   的回调**在闸内合法地**调用 pushUndo()/pushUndoAsync()（实测确认）——全局拒绝会打断它们。
+   所以守卫必须放在**入口**：先判忙碌，再开撤销层。
+
+   返回 true = 已开启撤销层，调用方继续；false = 忙碌，调用方应立即 return。 */
+function rsUndoBegin() {
+  if (typeof rsIsBusy === 'function' && rsIsBusy()) {
+    if (typeof toast === 'function') toast('正在处理，请稍候');
+    return false;
+  }
+  pushUndo();
+  return true;
+}
+
 function pushUndo() {
   settleTop();                                                  /* 先把上一次未结算的操作收尾 */
   if (baseStruct === null) { baseStruct = structOfSheets(); baseSheets = sheets.map(s => s.name).join('\u0001'); }

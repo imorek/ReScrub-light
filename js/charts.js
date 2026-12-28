@@ -369,7 +369,7 @@ function applyCellStyle(id) {
     csLink: { col: '#0563c1', u: 1 }, csNote: { bg: '#fff7e6', col: '#8a6a20' }
   };
   const st = styles[id] || {};
-  pushUndo();
+  if (!rsUndoBegin()) return;
   applyFormat(st);
   toast('已应用单元格样式');
 }

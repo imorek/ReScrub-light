@@ -286,13 +286,20 @@ donothing: ;
 }
 function commitEdit(dr, dc) {
   if (!editing) return;
+  /* 忙碌期间**不提交、也不销毁编辑框**：下面的 setCellInput 会被闸门拒绝，
+     若照原流程走下去，编辑框已被 remove()、用户输入的内容直接丢失，
+     而数据其实没变（还顺带留下空撤销记录）。提前返回可让用户等操作结束后再次回车提交。 */
+  if (typeof rsIsBusy === 'function' && rsIsBusy()) {
+    if (typeof toast === 'function') toast('正在处理，请稍候（编辑内容已保留，稍后再按回车）');
+    return;
+  }
   const { r, c, box } = editing;
   const val = box.value;
   editing = null;
   box.remove();
   const prev = editOriginal;
   if (String(val) !== String(prev)) {
-    pushUndo();
+    if (!rsUndoBegin()) return;
     setCellInput(r, c, val);   /* setCellInput 已做「该格 + 依赖闭包」的增量重算，无需再全量 recalcAll */
   }
   renderGrid();

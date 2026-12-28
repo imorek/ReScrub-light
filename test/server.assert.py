@@ -354,6 +354,40 @@ def main():
                 fproc.wait(timeout=5)
             except Exception:
                 fproc.kill()
+
+        # ---- Origin: file:// 的正确开关（2026-12-22 真实 Chrome 实测后补）----
+        # 实测（Chrome 137 + 真实 file:// 页面）：浏览器发出的 Origin 是字符串 "file://",
+        # **不是** "null"。所以「放行 null 即可支持 file://」是错的 —— 三种启动方式各测一次：
+        #   默认                 → Failed to fetch（403 且不回 ACAO，JS 读不到响应体）
+        #   --allow-file-origin  → HTTP 200，响应体可读 ✓
+        #   --allow-null-origin  → Failed to fetch（**帮不上 file://**）
+        # 故本组断言守住三件事：默认拒绝 file://、file 开关放行、null 开关不能替代 file 开关。
+        f2_code, f2_acao = _origin_probe(PORT, "file://")     # 默认实例（无开关）
+        chk("默认拒绝 Origin: file://", f2_code == 403, (f2_code, f2_acao))
+        chk("默认不回显 ACAO（file:// 页面读不到响应体）", f2_acao is None, f2_acao)
+
+        aport = PORT + 2
+        aproc = start(port=aport, extra=["--allow-file-origin"])
+        try:
+            a_code, a_acao = _origin_probe(aport, "file://")
+            chk("--allow-file-origin 放行 Origin: file://（file:// 场景的正确开关）",
+                a_code == 200, (a_code, a_acao))
+            chk("file 开关下 ACAO 回显 file://（前端能读到数据/提示）",
+                a_acao == "file://", a_acao)
+            ae_code, _ = _origin_probe(aport, "http://evil.com")
+            chk("file 开关不放宽外部 Origin", ae_code == 403, ae_code)
+            an_code, _ = _origin_probe(aport, "null")
+            chk("file 开关不顺带放行 Origin: null（两开关互相独立）", an_code == 403, an_code)
+        finally:
+            aproc.terminate()
+            try:
+                aproc.wait(timeout=5)
+            except Exception:
+                aproc.kill()
+
+        # null 开关不得被当成 file:// 的解法（正是我第一版 README 写错的指引）
+        nf_code, _ = _origin_probe(fport, "file://")          # fport = --allow-null-origin 实例
+        chk("--allow-null-origin **不能**替代 file 开关（file:// 仍被拒）", nf_code == 403, nf_code)
     finally:
         proc.terminate()
         try:

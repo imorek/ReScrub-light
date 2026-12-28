@@ -63,6 +63,15 @@ LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
 # 那种情况下前端自己发的也是 Origin: null，一刀切禁掉会让 file:// 用户的数据增强功能失效。
 # 取舍：安全默认（拒绝），需要 file:// 场景时用 --allow-null-origin 显式开启并记 WARNING。
 ALLOW_NULL_ORIGIN = False
+# Origin: file:// 是否放行（默认**不放行**）。
+# 实测（Chrome 137 + 真实 file:// 页面）：以 file:// 打开 index.html 时，浏览器发出的
+# Origin 是字符串 "file://"，**不是** "null"。所以「放行 null 就能支持 file://」是错的 ——
+# 旧实现放行 null 对 file:// 毫无帮助，只是白开了 sandbox iframe 那个洞；
+# 而 file:// 场景在旧实现下也一直是 403（正则不匹配 "file://"）。
+# file:// 比 null 安全得多：远端网页无法让浏览器发出 Origin: file://（跨协议导航与
+# file:// iframe 都被浏览器拦），要伪造它得先在用户本机落地一个 HTML 文件并让其被打开。
+# 因此单独给一个开关，默认仍拒绝。
+ALLOW_FILE_ORIGIN = False
 LOG_BUF_LIMIT = 500
 MAX_BODY = 16 * 1024 * 1024   # 单个请求体上限（16 MB），超出返回 413
 LOG_FILE = ""          # 由 setup_logging() 填充，供 /api/logs 与 /api/health 展示
@@ -900,6 +909,18 @@ class Handler(BaseHTTPRequestHandler):
         org = self.headers.get("Origin")
         if not org:
             return True
+        if org in ("file://", "file:"):
+            if ALLOW_FILE_ORIGIN:
+                return True
+            log.warning("已拒绝 Origin: %s 请求（路径=%s）。若你确实在用 file:// 直接打开界面，"
+                        " 需要以 --allow-file-origin 启动本服务（注意：不是 --allow-null-origin，"
+                        " 实测 file:// 页面发的是 Origin: file:// 而非 null）", org, self.path)
+            return False
+        if org in ("file://", "file:"):
+            msg = ("请求来源为 Origin: file://，默认已拒绝。若你是用 file:// 直接打开 index.html，"
+                   "请改用 --allow-file-origin 启动本服务（不是 --allow-null-origin）。")
+            self._json({"ok": False, "error": msg, "hint": "--allow-file-origin"}, 403)
+            return
         if org == "null":
             if ALLOW_NULL_ORIGIN:
                 return True
@@ -1087,13 +1108,20 @@ def main(argv=None):
     ap.add_argument("--log-file", default=os.path.join(LOG_DIR, "server.log"),
                     help="日志文件路径，默认 server/logs/server.log")
     ap.add_argument("--no-log-file", action="store_true", help="只输出到控制台，不写日志文件")
+    ap.add_argument("--allow-file-origin", action="store_true",
+                    help="放行 Origin: file://（用 file:// 直接打开界面时需要）。默认拒绝。"
+                         " 实测 file:// 页面发出的 Origin 就是字符串 file://，不是 null")
     ap.add_argument("--allow-null-origin", action="store_true",
                     help="放行 Origin: null（file:// 直接打开界面时需要）。默认拒绝："
                          " 浏览器对 sandbox iframe / data: 也发该值，放行等于允许任意网页驱动本机接口")
     args = ap.parse_args(argv)
 
     setup_logging(args.log_level, None if args.no_log_file else args.log_file)
-    global ALLOW_NULL_ORIGIN
+    global ALLOW_FILE_ORIGIN, ALLOW_NULL_ORIGIN
+    ALLOW_FILE_ORIGIN = bool(args.allow_file_origin)
+    if ALLOW_FILE_ORIGIN:
+        log.warning("已按 --allow-file-origin 放行 Origin: file://：本机任意 HTML 文件都能调用本接口。"
+                    " 仅在用 file:// 直接打开界面时才需要")
     ALLOW_NULL_ORIGIN = bool(args.allow_null_origin)
     if ALLOW_NULL_ORIGIN:
         log.warning("已按 --allow-null-origin 放行 Origin: null：任意网页都能借 sandbox iframe 调用本机接口。"

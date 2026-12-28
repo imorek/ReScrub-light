@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>Origin 探针（file:// / null）</title></head>
+<body>
+<pre id="out">running</pre>
+<script>
+/* 以 file:// 打开本页 → 实测浏览器发出的 Origin 是字符串 "file://"（不是 null），
+   用来验证「服务端拒绝时是否回 ACAO」直接决定前端能不能读到那句可操作提示。 */
+(function () {
+  var out = document.getElementById('out');
+  var port = location.search.replace(/[^0-9]/g, '') || '8802';
+  /* 标注用实测值：Chrome 对 file:// 页面发出的 Origin 是字符串 "file://"，不是 "null"。
+     原先这里硬编码 'null(file://)' 是错的标注（名不副实），会让读日志的人得出错误结论。 */
+  var res = { pageProtocol: location.protocol, expectedOrigin: 'file://', port: port };
+  fetch('http://127.0.0.1:' + port + '/api/stats', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rows: [[1, 2], [3, 4]] })
+  }).then(function (r) {
+    return r.text().then(function (t) {
+      res.httpStatus = r.status;
+      res.bodyReadable = true;
+      res.body = t.slice(0, 200);
+      finish();
+    });
+  }).catch(function (e) {
+    /* CORS 拦截时走这里：JS 拿不到状态码也拿不到响应体 */
+    res.httpStatus = null;
+    res.bodyReadable = false;
+    res.fetchError = String(e && e.message || e).slice(0, 120);
+    finish();
+  });
+  function finish() { out.textContent = 'RESULT ' + JSON.stringify(res); }
+})();
+</script>
+</body></html>

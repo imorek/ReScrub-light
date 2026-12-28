@@ -83,18 +83,57 @@ if not org or org == "null":
 ### 修复：默认拒绝 + 显式开关（用户决定的取舍）
 
 难点在于**本项目支持 `file://` 直接打开 `index.html`**（脚本按普通 script 顺序加载组织，
-不是 ES Module），那种情况下**前端自己发的也是 `Origin: null`** —— 一刀切禁掉会让
-file:// 用户的数据增强功能直接失效。
-
-按用户选择采用**安全默认 + 显式opt-in**：
+不是 ES Module），一刀切禁掉会让 file:// 用户的数据增强功能失效。按用户选择采用
+**安全默认 + 显式 opt-in**：
 
 - 默认**拒绝** `Origin: null`；
-- 新增 `--allow-null-origin` 开关，file:// 场景显式开启，启动时记 WARNING；
-- 被拒绝时返回**可操作提示**（含 `hint: "--allow-null-origin"`），而不是笼统的「校验未通过」——
-  否则 file:// 用户只会以为功能坏了；
+- 新增 `--allow-null-origin` 开关，开启时记 WARNING；
+- 被拒绝时返回**可操作提示**（含 `hint` 字段），而不是笼统的「校验未通过」；
 - 开关**不放宽外部 Origin**：`http://evil.com` 仍一律 403 ✓。
 
-实测两种模式共 7 条判定全部符合预期 ✓
+### 3b. 实测推翻了我的一个假设：file:// 发的**不是** `Origin: null`
+
+上面这版修复的立论是「file:// 用户需要 `--allow-null-origin`」。**用真实 Chrome 实测后，
+这个假设是错的**：以 `file://` 打开探针页发起 fetch，服务端日志显示
+
+```
+[WARNING] 已拒绝跨站请求：Origin=file:// 路径=/api/stats
+```
+
+即 Chrome 137 对 file:// 页面发送的是**字符串 `file://`**，不是 `null`。
+用真实 file:// 页面对三种启动方式各测一次：
+
+| 启动方式 | file:// 页面能否调用 |
+| --- | --- |
+| 默认 | ✗ `Failed to fetch`（403 且不回 ACAO → JS 读不到响应体） |
+| `--allow-file-origin` | ✓ **HTTP 200，响应体可读** |
+| `--allow-null-origin` | ✗ `Failed to fetch` —— **帮不上 file://** |
+
+由此得到三个结论：
+
+1. **旧实现放行 `null` 对 file:// 毫无帮助** —— file:// 发的 `file://` 本来就不匹配回环正则、
+   一律 403。也就是说那次放行**没换来任何可用性**，只是白开了 sandbox iframe 那个洞。
+   → 改为默认拒绝**没有任何回归代价** ✓
+2. file:// 场景在旧实现下**本来就是坏的**，不是我这次改坏的 ✓
+3. 我第一版写进 README 的「file:// 请加 `--allow-null-origin`」是**错误指引**，已订正 ✓
+
+### 3c. 补上正确的开关：`--allow-file-origin`
+
+`file://` 比 `null` **安全得多**：远端网页无法让浏览器发出 `Origin: file://`
+（跨协议导航与 file:// iframe 都被浏览器拦），要伪造它得先在用户本机落地一个 HTML
+文件并让其被打开。因此给它一个**独立**开关，默认仍拒绝：
+
+| 开关 | 放行的 Origin | 何时需要 | 风险 |
+| --- | --- | --- | --- |
+| `--allow-file-origin` | `file://` | 用 file:// 直接打开界面 | 较低（需本机落地 HTML） |
+| `--allow-null-origin` | `null` | sandbox iframe / `data:` 页面 | **较高**（任意网页可伪造） |
+
+两个开关**互相独立**（开一个不会顺带放行另一个），且都不放宽外部 Origin ✓。
+被拒绝时响应体带对应 `hint`（`--allow-file-origin` 或 `--allow-null-origin`），
+让用户知道该加哪个开关 —— 否则只会看到「功能坏了」。
+
+实测判定：默认拒绝 null、默认不回显 ACAO、null 开关放行 null、null 开关回显 ACAO、
+默认拒绝 file://、file 开关放行 file:// 并回显 ACAO、两开关互不串、两开关都不放宽 evil.com、无 Origin 的本机 CLI 不受影响 —— **全部符合预期** ✓
 
 ## 4. 顺带订正的文档漂移
 
@@ -158,7 +197,7 @@ README 写「接口共 8 个」，按代码实测是 **14 个**（漏了 `/api/c
 
 ## 5. 验证
 
-`test/server.assert.py`：18 → **33 条**（新增 15 条，已进 CI）
+`test/server.assert.py`：18 → **40 条**（新增 22 条，已进 CI）
 
 - 写操作 SQL 全部被拒（9 条恶意输入）；
 - 只读 SQL 全部放行、无假阳性（8 条正常查询）；
@@ -179,6 +218,8 @@ README 写「接口共 8 个」，按代码实测是 **14 个**（漏了 `/api/c
   注释语法（`/* */`、`--`、`#`、MySQL 条件注释 `/*! */`）已处理 ✓，但新的危险函数仍可能漏网 ⚠️。
   **兜底已下沉到连接层只读**，所以即使文本检查被绕过，驱动仍会拒绝写入（sqlite 已真库验证 ✓）。
   更彻底的做法是使用**只读数据库账号** —— 那属于部署侧配置，建议在文档里作为推荐做法。
+- **「file:// 发的是 `Origin: file://`」只在 Chrome 137 实测**：Firefox / Safari 是否一致未验证 ⚠️；
+  但由于默认策略是「两个都拒绝」，不一致也只会让 file:// 用户多加一个开关，不会引入安全漏洞 ✓。
 - **只有 sqlite 的只读连接经过真库验证**：本机仅装了 stdlib `sqlite3`，
   其余方言（MySQL/PG/MSSQL/Oracle/达梦/ClickHouse）既无驱动也无实例，
   其「会话级只读」语句取自各数据库文档，**未在真实实例上验证** ⚠️。

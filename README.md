@@ -353,18 +353,30 @@ python3 server/server.py --port 8765      # Python 3.13；pandas 可选
 调用本机接口并读回响应**。现改为默认拒绝。
 
 > **如果你是用 `file://` 直接打开 `index.html`**（本项目支持这种用法：脚本按普通 script
-> 顺序加载组织，不是 ES Module），前端发出的也正是 `Origin: null`，会被默认策略挡住。
-> 此时请显式加开关启动：
+> 顺序加载组织，不是 ES Module），前端发出的 Origin 经**真实 Chrome 实测是字符串 `file://`，
+> 不是 `null`**，同样会被默认策略挡住。此时请显式加开关启动：
 >
 > ```bash
-> python3 server/server.py --port 8765 --allow-null-origin
+> python3 server/server.py --port 8765 --allow-file-origin
 > ```
 >
-> 开启后服务会在日志里记一条 WARNING 提醒已放宽；被拒绝时接口返回**可操作的提示**
-> （含 `hint: "--allow-null-origin"`），而不是笼统的「校验未通过」。
-> 该开关**不会**放宽外部 Origin —— `http://evil.com` 之类仍然一律 403。
+> ⚠️ **别用错开关**：`--allow-null-origin` **帮不上 file:// 场景**（实测加了它，
+> file:// 页面仍然 `Failed to fetch`）。两个开关互相独立，各管一种 Origin：
+>
+> | 开关 | 放行的 Origin | 什么时候需要 | 风险 |
+> | --- | --- | --- | --- |
+> | `--allow-file-origin` | `file://` | 用 file:// 直接打开 index.html | 较低：远端网页无法让浏览器发出该 Origin |
+> | `--allow-null-origin` | `null` | sandbox iframe / `data:` 页面 | **较高**：任意网页都能借 sandbox iframe 伪造 |
+>
+> 开启任一开关时服务都会在日志里记 WARNING；被拒绝时接口返回**可操作的提示**
+> （含 `hint` 字段指明该用哪个开关），而不是笼统的「校验未通过」。
+> 两个开关都**不会**放宽外部 Origin —— `http://evil.com` 之类仍然一律 403。
+>
+> 补充一条历史事实：旧实现放行 `Origin: null` 时，file:// 场景**本来就是坏的**
+> （`file://` 不匹配回环正则，一律 403）。也就是说那次放行没换来任何可用性，
+> 只是白开了 sandbox iframe 那个洞 —— 所以改为默认拒绝**没有任何回归代价**。
 
-两条都有回归断言看守：`python3 test/server.assert.py`（28 条，已进 CI）。
+以上都有回归断言看守：`python3 test/server.assert.py`（40 条，已进 CI）。
 
 ---
 

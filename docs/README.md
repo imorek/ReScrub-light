@@ -3,7 +3,7 @@
 > **本文件由 `node tools/gen-docs-index.js` 生成，请勿手改**（手改会在下次生成时被覆盖）。
 > 标题取自各文档的首个 H1；新增文档后重跑生成器即可，CI 会校验索引是否最新。
 
-共 100 个文档，15 个分类。
+共 101 个文档，15 个分类。
 
 ## 总览与规划（14）
 
@@ -143,8 +143,9 @@
 - [`node-system-eval.md`](node-system-eval.md) —— 节点系统功能完备性评估（S6.61）
 - [`tabletools.md`](tabletools.md) —— 表格拆分与合并（tabletools.js）
 
-## 其他专项（4）
+## 其他专项（5）
 
+- [`frontend-review-slice1.md`](frontend-review-slice1.md) —— 前端评审（第一轮切片）：一个真实泄漏 + 一个空撤销缺陷
 - [`load-archive-prompt.md`](load-archive-prompt.md) —— S6.47 启动时提示载入已存工作簿（产品决定：方案 B）
 - [`remote-cross-check.md`](remote-cross-check.md) —— ReScrub-light 远端互证核对
 - [`security-review-backend.md`](security-review-backend.md) —— 后端安全评审与加固（2026-12-22）

@@ -402,6 +402,38 @@ function printPreview() {
   dlg.querySelector('.dlg-f').children[1].onclick = () => { closeDialog(mask); doPrint(); };
 }
 function doPrint() { toast('已发送到默认打印机（演示环境不产生实际打印）'); }
+/* ---------------------------------------------------------------------------
+ * 图表 resize 的统一分发（2026-12-22 修复监听器泄漏）
+ * 原实现：每渲染一个图表就 `window.addEventListener('resize', () => chart.resize())`。
+ * 问题：用的是**匿名箭头函数**，永远无法 removeEventListener；而 addChartWindow()
+ *       是「每次插入图表」都会走的路径 → 反复插入会无限累积监听器，且每个都持有
+ *       chart 实例（连带 canvas / DOM 子树）无法被回收。resize 时还会对一堆已脱离
+ *       文档的图表做无用功。
+ * 现做法：全局**只装一个** resize 监听器，内部遍历登记表；宿主元素已不在文档里的
+ *       条目当场剔除（释放引用），resize 抛错的条目同样剔除。
+ * ------------------------------------------------------------------------- */
+const chartResizeList = [];
+let chartResizeBound = false;
+function chartRegisterResize(host, chart) {
+  chartResizeList.push({ host: host, chart: chart });
+  if (chartResizeBound) return;
+  chartResizeBound = true;
+  window.addEventListener('resize', function () {
+    for (let i = chartResizeList.length - 1; i >= 0; i--) {
+      const it = chartResizeList[i];
+      /* 宿主已脱离文档 → 剔除，释放对 chart 的引用（这是泄漏的关键收口） */
+      if (!it.host || !it.chart || (typeof document !== 'undefined' && document.contains && !document.contains(it.host))) {
+        chartResizeList.splice(i, 1);
+        continue;
+      }
+      try { it.chart.resize(); }
+      catch (e) { chartResizeList.splice(i, 1); }   /* 已 dispose 的图表：剔除即可 */
+    }
+  });
+}
+/* 供测试与诊断读取当前登记条数 */
+function chartResizePending() { return chartResizeList.length; }
+
 function addChartWindow(type, showTitle) {
   const ns = normSel();
   const cats = [], series = [];
@@ -458,7 +490,7 @@ function addChartWindow(type, showTitle) {
     const chart = echarts.init(host);
     chart.setOption(opt);
     setTimeout(() => chart.resize(), 60);
-    window.addEventListener('resize', () => chart.resize());
+    chartRegisterResize(host, chart);
   } catch (e) {
     if (window.RSLog) { window.RSLog.warn('图表', '图表渲染失败：' + (e && e.message ? e.message : e), e && e.stack ? e.stack : ''); }
     host.innerHTML = '<div class="hint" style="padding:20px">图表渲染环境未就绪</div>';

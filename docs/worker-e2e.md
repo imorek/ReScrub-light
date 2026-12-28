@@ -116,7 +116,7 @@ Marionette 的 `executeScript` 跑在**沙箱**里：它能看到页面全局对
 
 - **Node 侧的排序/统计仍然全程主线程** ✗（Node 没有浏览器 Worker 语义，
   本项目的 Worker 通道按设计只在浏览器里启用 ✓）；
-- 本机浏览器的 **IndexedDB 与 localStorage 都不可用** ✗
+- 本机浏览器的 ~~IndexedDB 与 localStorage 都不可用~~（**已解决**：Chrome 下 IndexedDB 可用已实测（S6.43）） ✗
   （详见 `docs/save-real.md`）→ 持久化路径仍未真机验证 ⚠️；
 - 通道的**超时**（8 s）与**取消**路径只在 Node 侧测过 ✓，
   真实浏览器里的超时/取消尚未专门验证 ⚠️。

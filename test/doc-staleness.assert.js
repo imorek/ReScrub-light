@@ -161,7 +161,7 @@ const BASELINE = Number(process.env.DOC_STALENESS_BASELINE !== undefined
     : CLAIMS.length);
 
 /* 导出纯函数供自检验证（不影响 CLI 行为） */
-module.exports = { claimedAndLive };
+module.exports = { claimedAndLive, CLAIMS, DOCS, JS, TEST, ROOT };
 
 let pass = 0, fail = 0;
 const bad = [];

@@ -1,17 +1,6 @@
 {
-  "_comment": "文档陈旧结论棘轮基线。数字上升只应发生在「登记了新的 CLAIM（检测面变大）」时；若因新写了陈旧断言而上升，属于回归，应改文档而不是抬基线。清理有进展时应收紧此数字。由 node test/doc-staleness.assert.js --report 生成。",
-  "stale": 10,
-  "ids": [
-    "block-overflow-impl",
-    "json-lazy-wired",
-    "bulk-writes-converted",
-    "recalc-async-cmds-done",
-    "agg-single-formula-split",
-    "idb-verified-chrome",
-    "save-real-idb",
-    "v1-flow-export-caller",
-    "v1-livebloat-caller",
-    "worker-e2e-idb"
-  ],
+  "_comment": "文档陈旧结论棘轮基线。数字上升只应发生在「登记了新 CLAIM（检测面变大）」时；若因新写了陈旧断言而上升属回归，应改文档而非抬基线。由 node test/doc-staleness.assert.js --report 生成；订正工具见 tools/fix-stale-claims.js。",
+  "stale": 0,
+  "ids": [],
   "at": "2026-12-28"
 }

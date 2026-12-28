@@ -83,7 +83,7 @@ SheetStore.prototype.setStyleBulk = function (r, c, s) {
 
 ## 5. 仍未解决（诚实清单）
 
-- **其余选区级写操作**仍未转换：填充（`copyCell`）、清除内容、清除格式、
+- ~~其余选区级写操作仍未转换~~（**已解决**：putBulkOverride 已接入清除/简繁/填充（S6.20 bulk-writes））：填充（`copyCell`）、清除内容、清除格式、
   简繁转换、合并单元格居中等仍逐格 `ensureCell`。
   它们**确实要改每一格**，因此不能用「只改样式」这一招；
   可行方向是「直写列块（`putBulk`）」，但要处理 live 优先级语义

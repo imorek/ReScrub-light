@@ -111,5 +111,5 @@ new _streamImportJson(onSheet, onSheetBlock, blockRows)
   本地流式路径（`beFileChunkStream`）本来就是按块喂的。
   实测 200 万格的 JSON 以异步 chunk 导入：**峰值堆仅 32.6 MB**（整份文本约 130 MB），
   且按 S6.8 的行块交付。见 `docs/json-stream-memory.md`。
-- 尚未把该分块路径接到「打开 .json 文件」的主流程
+- ~~尚未把该分块路径接到「打开 .json~~（**已解决**：js/backend.js 的 onSheetBlock / blockRows 惰性交付） 文件」的主流程
   （当前主流程只处理 CSV/XLSX，JSON 走导入面板）。

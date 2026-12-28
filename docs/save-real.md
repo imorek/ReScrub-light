@@ -119,7 +119,7 @@ saveFailedMeansNothingStored: true   ← 报告「失败」时确实什么都没
 
 ## 3. 仍未解决（诚实清单）
 
-- **本机浏览器没有任何可用持久化存储** ✗（IndexedDB 与 localStorage 同时坏 ✗），
+- ~~本机浏览器没有任何可用持久化存储~~（**已解决**：Chrome 下 saveWhere === "indexeddb" 已实测（S6.43）） ✗（IndexedDB 与 localStorage 同时坏 ✗），
   所以「另存为 / 自动保存 / 最近文件」的**浏览器端真机链路仍未经真实存储验证** ⚠️
   —— 逻辑层由假 IndexedDB 覆盖 ✓，真机路径待换环境复验。
 - 「数据恢复」目前只能恢复**本浏览器本地**的版本 ✗，

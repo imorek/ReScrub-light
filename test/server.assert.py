@@ -15,6 +15,8 @@ import os
 import socket
 import subprocess
 import sys
+import urllib.request
+import urllib.error
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -36,11 +38,11 @@ def chk(name, cond, detail=''):
         print('  \u2717 ' + name + (('  \u2192 ' + str(detail)) if detail is not None else ''))
 
 
-def start(host='127.0.0.1', port=None):
+def start(host='127.0.0.1', port=None, extra=None):
     port = port or PORT
     p = subprocess.Popen(
         [sys.executable, SERVER, '--host', host, '--port', str(port),
-         '--no-log-file', '--log-level', 'INFO'],
+         '--no-log-file', '--log-level', 'INFO'] + list(extra or []),
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     for _ in range(100):
         try:
@@ -182,6 +184,95 @@ def main():
                 chk('摘要行数上限生效', True)
         finally:
             mod.SUMMARY_MAX_BYTES, mod.SUMMARY_MAX_ROWS = old_bytes, old_rows
+        # ---- 只读 SQL 守卫（2026-12-22 安全评审新增，不改动既有 5 项）----
+        # 背景：/api/db/query 执行请求带来的 SQL，而 _db_norm_sql 原先只检查**首个 token**，
+        #       实测 SELECT ... INTO OUTFILE、WITH ... DELETE、语句堆叠、写 PRAGMA 全部原样放行。
+        #       叠加 Origin: null 被放行（浏览器对 sandbox iframe / file:// 的取值），
+        #       恶意网页可驱动本机服务执行任意 SQL。守卫改为强制只读。
+        EVIL = [
+            ('MySQL 任意文件写', "SELECT 1 INTO OUTFILE '/tmp/pwned.txt'"),
+            ('MySQL DUMPFILE 落 webshell', "SELECT '<?php system(1);?>' INTO DUMPFILE '/var/www/s.php'"),
+            ('PG 借 CTE 删数据', 'WITH x AS (SELECT 1) DELETE FROM users'),
+            ('PG 借 CTE 改数据', 'WITH x AS (SELECT 1) UPDATE users SET role=1'),
+            ('语句堆叠', 'SELECT 1; DROP TABLE users'),
+            ('SQLite 写 PRAGMA', 'PRAGMA journal_mode=DELETE'),
+            ('SQLite ATTACH 外部库', "SELECT 1; ATTACH '/tmp/x' AS x"),
+            ('直接 DROP', 'DROP TABLE users'),
+            ('直接 INSERT', 'INSERT INTO t VALUES (1)'),
+        ]
+        GOOD = [
+            ('正常 SELECT', 'SELECT * FROM users'),
+            ('裸表名自动补全', 'users'),
+            ('列名含 update_time（\\b 边界不应误伤）', 'SELECT update_time FROM logs'),
+            ('字面量含写词', "SELECT * FROM t WHERE note = 'please delete me'"),
+            ('只读 PRAGMA', 'PRAGMA table_info(users)'),
+            ('只读 CTE', 'WITH a AS (SELECT 1 AS x) SELECT * FROM a'),
+            ('反引号标识符含写词', 'SELECT `update` FROM `delete_log`'),
+            ('SHOW', 'SHOW TABLES'),
+        ]
+        evil_leaked = []
+        for name, sql in EVIL:
+            try:
+                mod._db_norm_sql(sql)
+                evil_leaked.append(name)
+            except ValueError:
+                pass
+            except Exception as e:
+                evil_leaked.append(name + '（抛了非 ValueError: %s）' % type(e).__name__)
+        chk('写操作 SQL 全部被拒（%d 条）' % len(EVIL), not evil_leaked, evil_leaked)
+        good_blocked = []
+        for name, sql in GOOD:
+            try:
+                mod._db_norm_sql(sql)
+            except Exception as e:
+                good_blocked.append(name + ': ' + str(e)[:60])
+        chk('只读 SQL 全部放行、无假阳性（%d 条）' % len(GOOD), not good_blocked, good_blocked)
+        # 守卫必须存在且被 _db_norm_sql 调用（防止将来重构时被摘掉）
+        chk('只读守卫函数存在', hasattr(mod, '_db_assert_readonly'))
+        import inspect as _insp
+        _src = _insp.getsource(mod._db_norm_sql)
+        chk('_db_norm_sql 的两条返回路径都过了守卫', _src.count('_db_assert_readonly(') >= 2,
+            '出现次数=%d' % _src.count('_db_assert_readonly('))
+
+        # ---- Origin: null 的安全默认与显式开关（2026-12-22 安全评审）----
+        # 浏览器对 sandbox iframe / file:// / data: 都发 Origin: null。
+        # 原实现无条件放行且 _cors() 把 null 回显成 ACAO → 恶意网页可借 sandbox iframe
+        # 驱动本机接口并读回响应（已实测确认）。改为默认拒绝、--allow-null-origin 显式开启。
+        def _origin_probe(port, origin):
+            body = json.dumps({'rows': [[1, 2], [3, 4]]}).encode()
+            req = urllib.request.Request('http://127.0.0.1:%d/api/stats' % port,
+                                        data=body, method='POST')
+            req.add_header('Content-Type', 'application/json')
+            if origin is not None:
+                req.add_header('Origin', origin)
+            try:
+                r = urllib.request.urlopen(req, timeout=8)
+                return r.getcode(), r.headers.get('Access-Control-Allow-Origin')
+            except urllib.error.HTTPError as e:
+                return e.code, e.headers.get('Access-Control-Allow-Origin')
+            except Exception as e:
+                return 'ERR', str(e)[:60]
+
+        d_code, d_acao = _origin_probe(PORT, 'null')          # 默认实例（无开关）
+        chk('默认拒绝 Origin: null（跨站 sandbox iframe 打不进来）', d_code == 403, (d_code, d_acao))
+        chk('默认不回显 ACAO: null（响应不可被跨站读取）', d_acao is None, d_acao)
+
+        fport = PORT + 1
+        fproc = start(port=fport, extra=['--allow-null-origin'])
+        try:
+            f_code, f_acao = _origin_probe(fport, 'null')
+            chk('--allow-null-origin 时放行 Origin: null（file:// 场景可用）', f_code == 200, (f_code, f_acao))
+            chk('开关下 ACAO 回显 null（file:// 前端能读到响应）', f_acao == 'null', f_acao)
+            e_code, _ = _origin_probe(fport, 'http://evil.com')
+            chk('开关**不**放宽外部 Origin（仍拒绝 evil.com）', e_code == 403, e_code)
+            n_code, _ = _origin_probe(fport, None)
+            chk('开关不影响无 Origin 的本机 CLI 调用', n_code == 200, n_code)
+        finally:
+            fproc.terminate()
+            try:
+                fproc.wait(timeout=5)
+            except Exception:
+                fproc.kill()
     finally:
         proc.terminate()
         try:

@@ -325,12 +325,46 @@ myDlg: {
 python3 server/server.py --port 8765      # Python 3.13；pandas 可选
 ```
 
-服务只监听 `127.0.0.1`（不对外），接口共 8 个：`/api/health`、`/api/stats`、
-`/api/pivot`、`/api/sort`、`/api/dedup`、`/api/csv/parse`、`/api/csv/build`、
-`/api/describe`。界面入口在「数据」选项卡的**数据增强**按钮，面板内 8 个按钮：
+服务只监听 `127.0.0.1`（不对外），接口共 **14 个**（2026-12-22 按代码实测核对；
+此前文档写 8 个，已过期）：`/api/health`、`/api/stats`、`/api/pivot`、`/api/sort`、
+`/api/dedup`、`/api/csv/parse`、`/api/csv/build`、`/api/csv/summary`、`/api/describe`、
+`/api/logs`、`/api/db/types`、`/api/db/test`、`/api/db/tables`、`/api/db/query`。
+界面入口在「数据」选项卡的**数据增强**按钮，面板内 8 个按钮：
 检测本地服务、导入 CSV 到表格、导出当前工作表 CSV，以及 4 个依赖后端的操作
 （选区描述统计 / 透视汇总 / 按首列排序 / 去除重复行，未连接时自动置灰）。
 服务地址在 `backend.js` 的 `BE.url`，改端口时同步改这里。
+
+#### 安全边界（2026-12-22 安全评审后加固）
+
+这个服务虽然只监听回环地址，但**本机任何进程、以及浏览器里打开的任何网页**都能访问它，
+因此有两道针对性防线：
+
+**1）数据库网关强制只读。** `/api/db/query` 执行的是请求带来的 SQL。原先只检查语句的**首个单词**，
+实测下列输入全部原样放行：`SELECT ... INTO OUTFILE`（MySQL 任意文件写）、
+`SELECT ... INTO DUMPFILE`（可直接落 webshell）、`WITH x AS (...) DELETE FROM ...`
+（PostgreSQL 借 CTE 写数据）、`SELECT 1; DROP TABLE ...`（语句堆叠）、
+`PRAGMA journal_mode=...`（SQLite 写操作）。现在 `_db_assert_readonly()` 拒绝一切写操作与文件写出；
+扫描前先剥离字符串字面量与引号标识符，所以 `SELECT update_time FROM logs`、
+``SELECT `update` FROM `delete_log` `` 这类**不会被误伤**（9 条恶意输入 + 8 条正常查询已加断言）。
+
+**2）`Origin: null` 默认拒绝。** 浏览器对 `sandbox` iframe、`file://`、`data:` 页面都发送
+`Origin: null`；原实现无条件放行，且 `_cors()` 会把 `null` 回显成
+`Access-Control-Allow-Origin: null` —— 实测意味着**任意网页都能开一个 sandbox iframe
+调用本机接口并读回响应**。现改为默认拒绝。
+
+> **如果你是用 `file://` 直接打开 `index.html`**（本项目支持这种用法：脚本按普通 script
+> 顺序加载组织，不是 ES Module），前端发出的也正是 `Origin: null`，会被默认策略挡住。
+> 此时请显式加开关启动：
+>
+> ```bash
+> python3 server/server.py --port 8765 --allow-null-origin
+> ```
+>
+> 开启后服务会在日志里记一条 WARNING 提醒已放宽；被拒绝时接口返回**可操作的提示**
+> （含 `hint: "--allow-null-origin"`），而不是笼统的「校验未通过」。
+> 该开关**不会**放宽外部 Origin —— `http://evil.com` 之类仍然一律 403。
+
+两条都有回归断言看守：`python3 test/server.assert.py`（28 条，已进 CI）。
 
 ---
 

@@ -56,6 +56,13 @@ from urllib.parse import urlparse
 #   - 内存缓冲供前端「视图 → 诊断 → 运行日志 → 后端日志」直接读取。
 # 日志级别可用 --log-level 调整（DEBUG/INFO/WARNING/ERROR）。
 LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
+# Origin: null 是否放行（默认**不放行**）。
+# 浏览器对 sandbox iframe / file:// / data: 都发 Origin: null，而 _cors() 又会把它回显成
+# Access-Control-Allow-Origin: null —— 于是恶意网页可以开一个 sandbox iframe 驱动本机 API
+# 并**读回响应**（2026-12-22 实测确认）。但本项目支持 file:// 直接打开 index.html，
+# 那种情况下前端自己发的也是 Origin: null，一刀切禁掉会让 file:// 用户的数据增强功能失效。
+# 取舍：安全默认（拒绝），需要 file:// 场景时用 --allow-null-origin 显式开启并记 WARNING。
+ALLOW_NULL_ORIGIN = False
 LOG_BUF_LIMIT = 500
 MAX_BODY = 16 * 1024 * 1024   # 单个请求体上限（16 MB），超出返回 413
 LOG_FILE = ""          # 由 setup_logging() 填充，供 /api/logs 与 /api/health 展示
@@ -222,14 +229,63 @@ def _db_prepare(p):
     return cfg, limit
 
 
+# 只读 SQL 守卫（2026-12-22 安全评审）
+# ---------------------------------------------------------------------------
+# 原实现只检查**首个 token**：在白名单内就原样放行。实测下列输入全部原样通过：
+#   SELECT 1 INTO OUTFILE '/tmp/pwned'                   -> MySQL 任意文件写
+#   SELECT '<?php ... ?>' INTO DUMPFILE '/var/www/x.php'  -> 直接落 webshell
+#   WITH x AS (SELECT 1) DELETE FROM users               -> PostgreSQL 借 CTE 写数据
+#   SELECT 1; DROP TABLE users                           -> 语句堆叠（视驱动而定）
+#   PRAGMA journal_mode=DELETE                           -> SQLite 写操作
+# 该端点定位是「查询工具」，因此强制只读；写操作一律拒绝并给出可读原因。
+_SQL_WRITE_RE = re.compile(
+    r"\b(insert|update|delete|drop|create|alter|truncate|replace|merge|grant|revoke|"
+    r"rename|attach|detach|vacuum|reindex|copy|call|exec|execute)\b",
+    re.IGNORECASE)
+_SQL_LITERAL_RE = re.compile(r"'(?:[^']|'')*'" + r'|"(?:[^"]|"")*"' + r"|`[^`]*`|\[[^\]]*\]")
+# PRAGMA 里确有只读用法（如 table_info），单独放行这批
+_PRAGMA_RO = {"table_info", "table_list", "database_list", "index_list", "index_info",
+              "foreign_key_list", "page_count", "page_size", "schema_version", "encoding"}
+
+
+def _db_assert_readonly(sql):
+    """拒绝任何可能写数据 / 写文件的 SQL；通过则返回 None，否则抛 ValueError。
+
+    先把字符串字面量与引号标识符替换成空格再扫描 —— 否则 update_time 这类列名、
+    或字面量里出现的单词会被误判为写操作（假阳性的主要来源）。
+    """
+    t = str(sql or "")
+    # 1) 语句堆叠：去掉末尾分号后，中间仍有分号且后面还有内容 -> 拒绝
+    core = t.strip().rstrip(";")
+    if ";" in core and core.split(";", 1)[1].strip():
+        raise ValueError("仅允许单条只读查询：检测到语句堆叠（分号后还有内容）")
+    scan = _SQL_LITERAL_RE.sub(" ", core)
+    # 2) MySQL 的文件写出
+    if re.search(r"\binto\s+(outfile|dumpfile)\b", scan, re.IGNORECASE):
+        raise ValueError("仅允许只读查询：INTO OUTFILE/DUMPFILE 会写服务器文件，已拒绝")
+    # 3) PRAGMA 只放行只读子集
+    mp = re.match(r"\s*pragma\s+([a-z_]+)", scan, re.IGNORECASE)
+    if mp:
+        name = mp.group(1).lower()
+        if name not in _PRAGMA_RO:
+            raise ValueError("仅允许只读 PRAGMA（如 table_info）；已拒绝 pragma " + name)
+        return
+    # 4) 其余写关键字
+    m = _SQL_WRITE_RE.search(scan)
+    if m:
+        raise ValueError("仅允许只读查询：检测到写操作关键字 " + m.group(1).upper())
+
+
 def _db_norm_sql(sql):
-    """SQL 里只有一个表名时自动补成 SELECT；写了完整语句就原样使用。"""
+    """SQL 里只有一个表名时自动补成 SELECT；写了完整语句则先过只读守卫再原样使用。"""
     t = str(sql or "").strip().rstrip(";")
     if not t:
         raise ValueError("请填写 SQL 查询或数据表名")
     first = t.split()[0].lower()
     if first in ("select", "show", "with", "describe", "desc", "pragma", "explain", "values", "table") or "(" in first:
+        _db_assert_readonly(t)      # 白名单首词也可能是写操作（如 WITH ... DELETE）
         return t
+    _db_assert_readonly(t)          # 兜底：非白名单首词同样先过守卫
     return "SELECT * FROM " + t
 
 
@@ -735,15 +791,32 @@ class Handler(BaseHTTPRequestHandler):
         log.warning("HTTP %s", fmt % args)
 
     def _origin_ok(self):
-        # 仅放行：无 Origin（本机直接调用 / file:// 场景）、Origin: null，
-        # 以及 127.0.0.1 / localhost / ::1 回环地址发起的请求；其余视为跨站
+        # 放行：无 Origin（本机非浏览器调用，如 CLI / 测试脚本）；
+        #       127.0.0.1 / localhost / ::1 回环页面；
+        #       Origin: null **仅在 --allow-null-origin 显式开启时**放行（见模块级注释）。
         org = self.headers.get("Origin")
-        if not org or org == "null":
+        if not org:
             return True
+        if org == "null":
+            if ALLOW_NULL_ORIGIN:
+                return True
+            log.warning("已拒绝 Origin: null 请求（路径=%s）。若你确实在用 file:// 直接打开界面，"
+                        " 需要以 --allow-null-origin 启动本服务；否则该请求很可能来自网页里的 sandbox iframe。", self.path)
+            return False
         return bool(re.match(r"^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$", org))
 
     def _reject_origin(self):
-        log.warning("已拒绝跨站请求：Origin=%s 路径=%s", self.headers.get("Origin"), self.path)
+        org = self.headers.get("Origin")
+        log.warning("已拒绝跨站请求：Origin=%s 路径=%s", org, self.path)
+        # Origin: null 有两种来源，用户无法自行区分，所以响应里必须给出**可操作**的指引：
+        #   · 合法：用 file:// 直接打开 index.html（本项目支持这种用法）；
+        #   · 非法：网页里的 sandbox iframe / data: 页面（正是默认要拦的）。
+        # 只回一句「校验未通过」会让 file:// 用户以为功能坏了、无从下手。
+        if org == "null":
+            msg = ("请求来源为 Origin: null，默认已拒绝。若你是用 file:// 直接打开 index.html，"
+                   "请改用 --allow-null-origin 启动本服务；否则这很可能来自网页里的 sandbox iframe。")
+            self._json({"ok": False, "error": msg, "hint": "--allow-null-origin"}, 403)
+            return
         self._json({"ok": False, "error": "跨站请求已被拒绝：仅允许本机页面访问（Origin 校验未通过）"}, 403)
 
     def _cors(self):
@@ -911,9 +984,17 @@ def main(argv=None):
     ap.add_argument("--log-file", default=os.path.join(LOG_DIR, "server.log"),
                     help="日志文件路径，默认 server/logs/server.log")
     ap.add_argument("--no-log-file", action="store_true", help="只输出到控制台，不写日志文件")
+    ap.add_argument("--allow-null-origin", action="store_true",
+                    help="放行 Origin: null（file:// 直接打开界面时需要）。默认拒绝："
+                         " 浏览器对 sandbox iframe / data: 也发该值，放行等于允许任意网页驱动本机接口")
     args = ap.parse_args(argv)
 
     setup_logging(args.log_level, None if args.no_log_file else args.log_file)
+    global ALLOW_NULL_ORIGIN
+    ALLOW_NULL_ORIGIN = bool(args.allow_null_origin)
+    if ALLOW_NULL_ORIGIN:
+        log.warning("已按 --allow-null-origin 放行 Origin: null：任意网页都能借 sandbox iframe 调用本机接口。"
+                    " 仅在用 file:// 直接打开界面时才需要这样启动")
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         log.warning("监听地址 %s 不是本机回环地址：服务将对局域网 / 外部开放，"
                     "如非必要请改用 --host 127.0.0.1 仅在本机使用", args.host)

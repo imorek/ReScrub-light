@@ -872,6 +872,13 @@ function importXlsxFile(file) {
       toast('打开 .xlsx 失败：' + (e && e.message ? e.message : '解析错误'));
     });
 }
+/* S6.48（结构治理 F6 例外，有意保留）：这里注册的是**文件/会话级菜单动作**
+   （fileNew / fileOpen / fileSave / fileSaveAs / fileExport* / filePrint / fileBackup /
+   fileOptions / fileSysSettings / fileExit / dataImport / fileRecent / memDiag 等 18 个）。
+   实测与 commands.js 的注册**零重名** —— 所以它不是覆盖，而是按职责分层的另一组动作：
+   commands.js 管编辑类命令，这里管文件与会话生命周期（含 S6.x 的性能改造实现，
+   如 fileNew 直接换一张空存储而非逐格删除）。
+   例外清单与「不得再有新文件注册动作」由 test/actions-registry.assert.js 看守。 */
 Object.assign(ACTIONS, {
   fileNew: function () {
     /* S6.17：直接换一张空存储（原先枚举并逐格删除：实测 3516 ms + 120 万个 live 物化）。

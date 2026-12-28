@@ -168,7 +168,7 @@ headless Firefox 的 IDB 内部错误为环境问题，非本项目代码）。
 
 | # | 任务 | 内容 | 验收证据 | 依赖 |
 |---|---|---|---|---|
-| S1 | **共享测试装载器**（F3）✅ 完成（S6.67 收尾） | 抽 `test/harness.js`：`createHarness({files, stubs, elValue})` 工厂 + 统一 DOM 桩（`el()`）+ toast 记录器重注入（消灭 core.js 覆盖桩坑）；`opts.stubs` 可注入假 IndexedDB / navigator.locks 等特殊依赖 | `test/harness.js`（74 行）已落地；**26/111 个测试脚本已迁移**，**全部测试脚本已迁移完毕**（S6.67 收尾：multitab-conflict / save-real / live-bloat 三个特殊依赖文件改用 stubs 注入假 IndexedDB·locks·clipboard，并与 HEAD 版本对拍确认断言数与测量口径未变）；test/ 下已无自带 vm.createContext 样板的脚本；新断言文件零样板接入 | 无 |
+| S1 | **共享测试装载器**（F3）✅ 完成 | 抽 `test/harness.js`：`createHarness({files, stubs, elValue})` 工厂 + 统一 DOM 桩（`el()`）+ toast 记录器重注入（消灭 core.js 覆盖桩坑）；`window` 桩须含 `addEventListener`（render.js 等模块加载期就注册 resize，缺了会抛 TypeError 令整个装载失败）；特殊依赖（假 IndexedDB / navigator.locks）经 `opts.stubs` 注入 | **全部 112 个测试脚本均走 `createHarness`，零自带 `vm.createContext`**；个别文件保留同名 `makeCtx` 只是**薄封装**（注入自己的假 IDB 桩），非重复样板 —— 注：早前用「是否还有 makeCtx」当迁移指标是错的 | 无 |
 | S2 | **innerHTML 约定门禁**（F4）✅ 2026-12-21 完成 | 扫描所有 innerHTML 赋值语句：含用户数据源（.v/.cmt/.link/readV/readFields/getCell）且整条语句无 esc( → 红；白名单豁免已人工甄别模式 | `test/html-escape.assert.js`：123 处扫描、**0 违规**（用户数据全部 esc 包裹或白名单）；CI 已接入 | 无 |
 | S3 | **CAPABILITIES 能力表**（F5）✅ 2026-12-27 完成 | `js/capabilities.js`（56 行）：能力名 → `status: impl/placeholder/unsupported` + 诚实文案；runAction 查表给文案而非「该命令不可用」；project.md 功能矩阵从表生成 | `test/capabilities-matrix.assert.js`（9 条，已进 CI）：菜单引用的动作必须在 ACTIONS 或本表之一——**死接线类故障永久防回归**；表内含 27 条「演示环境」口径 | 无 |
 | S4 | **依赖显式化 + 加载顺序校验**（F1）✅ 2026-12-21 完成 | commands.js 顶部声明依赖（charts.js/actions.js）；index.html 顺序校验断言；惰性箭头回退为直接引用；两个 harness 补 actions.js 加载序 |  8 条：引用文件全存在、charts<commands、actions<commands、capabilities<actions、依赖声明在位、惰性补丁已还原；lock-range/bulk-fill-parity/async-ui-wiring 迁移后全绿 | S1 |
@@ -176,7 +176,7 @@ headless Firefox 的 IDB 内部错误为环境问题，非本项目代码）。
 | S6 | **会话句柄传参**（F2）✅ 2026-12-21 完成（执法半边） | 写路径白名单断言：会话状态写（sheets/curSheet）只允许出现在会话管理代码（model/commands/bootstrap/backend/structure/history）+ 显式例外清单（formula 重算迭代器/dialogs 会话重置与透视建表/render 初始化/tabletools 插表）；只读命令不改会话状态的运行时断言 | `test/write-path-whitelist.assert.js` 6 条：特性代码零直接写会话状态、白名单文件写行收敛、只读命令会话不变、addSheet 预期改会话、CS() 收口零 sheets[curSheet] 直接下标 | S1 |
 | S7 | **单文件版生成脚本化**（F7）✅ 2026-12-21 完成 | `tools/build-single-file.js`：CSS 内嵌 + js 按 index.html 加载序内嵌 + vendors 保留外链（--embed-vendors 可内嵌）+ 溯源横幅；产物不入库（随时可再生成） | `test/single-file-build.assert.js` 9 条：构建可跑通、同日重建逐字节一致、js 全部内嵌无残留外链（仅 vendors）、关键内容真内嵌、溯源横幅在位 | S4 |
 
-**执行结果**：S1–S7 **全部完成**（S1 的收尾迁移已于 S6.67 完成）。结构治理阶段（源自 `docs/arch-review.md` F1–F7）已收口。**看守强度如实区分**：F1 加载顺序（`load-order.assert.js`）、F2 会话状态写路径（`write-path-whitelist.assert.js`）、F4 innerHTML（`html-escape.assert.js`）、F5 能力表（`capabilities-matrix.assert.js`）、F7 单文件构建（`single-file-build.assert.js`）**五项有专用 CI 断言**；F3 共享装载器属测试基建（其价值体现为 27/30 个脚本已零样板接入，本身无断言）；F6 ACTIONS 集中化的验收口径是「全量 CI 全绿」，**无专用断言** —— 若将来注册块再度分散，不会被自动发现。
+**执行结果**：S1–S7 **全部完成**。结构治理阶段（源自 `docs/arch-review.md` F1–F7）已收口。**看守强度（2026-12-28 复核）**：F1 加载顺序（`load-order.assert.js`）、F2 会话状态写路径（`write-path-whitelist.assert.js`）、F4 innerHTML（`html-escape.assert.js`）、F5 能力表（`capabilities-matrix.assert.js`）、F6 ACTIONS 注册集中化（`actions-registry.assert.js`，新增：注册点白名单 + 例外必须自带理由注释 + fill* 覆盖顺序 + 运行时证明覆盖生效 + 职责分层不相交，**含自检防「两边都错」**）、F7 单文件构建（`single-file-build.assert.js` / `singlefile-sync.assert.js`）**六项有专用 CI 断言**；仅 F3 共享测试装载器属测试基建（30/30 脚本已走它，本身无需断言）。以上均已接入 `test/ci.sh`。
 S2 与 S3 可与 S1 并行（三者互不依赖）；S4/S5 有先后；S6 按模块渐进不阻塞其他。
 
 ### E · 已过期项备案（被后续工作解决，防误当待办）

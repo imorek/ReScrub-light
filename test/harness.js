@@ -55,7 +55,11 @@ function createHarness(opts) {
       getElementById: () => el(), createElement: () => el(), addEventListener() {},
       body: el(), documentElement: el(), querySelector: () => el(), querySelectorAll: () => []
     },
-    navigator: { userAgent: 'node' }, window: {}, location: { href: '' },
+    navigator: { userAgent: 'node' },
+    /* S6.48：window 至少要有 addEventListener —— render.js 等模块在加载期就注册
+       resize 监听，缺了它会直接抛 TypeError 让整个装载失败。 */
+    window: { addEventListener() {}, removeEventListener() {}, requestAnimationFrame: function (f) { return setTimeout(f, 0); } },
+    location: { href: '' },
     ACTIONS: {}, DIALOGS: {}, MENUS: {}
   }, stubs));
 

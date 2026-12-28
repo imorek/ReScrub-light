@@ -411,6 +411,10 @@
   RSLog.subscribe(refresh);
 
   /* ============================ 动作注册与初始化 ============================ */
+  /* S6.48（结构治理 F6 例外，有意保留）：这些动作**不能**搬到 commands.js 集中注册，
+     因为它们注册的是**闭包**，直接引用本模块 IIFE 内的私有状态（openPane / closePane /
+     togglePane / UI）。搬走就得把这些内部状态暴露成全局 —— 那比「注册点分散」更糟。
+     例外清单由 test/actions-registry.assert.js 看守，且要求本注释在位（防止清单悄悄膨胀）。 */
   function registerActions() {
     if (typeof ACTIONS === 'undefined') { return; }
     ACTIONS.runLog = function () { openPane(); };

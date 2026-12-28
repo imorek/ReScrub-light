@@ -473,7 +473,13 @@ if (BASE) {
     typeof v === 'object' && v !== null ? flatAll(v, p + k + '.') : [[p + k, v]]);
   const b = Object.fromEntries(flatAll(base));
   const bm = base.meta || {};
-  let bad = 0, judged = 0, skipped = 0;
+  /* 自身波动就超过容差的指标：不得参与劣化判定，否则门禁必然偶发误报。
+     2026-12-22 实测（同机同负载连续三次）：viewport.visRowsLinearMs 的极差/最小值
+     已超过 TOLERANCE，且它是「旧实现线性扫描」**对照项**，不是产品路径
+     （产品路径是同组的 visRowsBinaryMs，O(log N)，仍参与判定）。
+     与内存/字节指标同理：只记录、不判劣化。加新条目前请先量它的自身波动。 */
+  const NOISY = new Set(['viewport.visRowsLinearMs']);
+  let bad = 0, judged = 0, skipped = 0; const noisyHit = [];
   console.log('\n基线：' + (bm.at || '未知日期') + '，' +
     (bm.rows ? bm.rows.toLocaleString() + ' 行 × ' + bm.cols + ' 列' : '规模未知') + '，' +
     (bm.node || 'node ?') + '，' + (bm.cpu || '机型未知'));
@@ -492,6 +498,7 @@ if (BASE) {
     /* 元数据（规模 / 容差 / 采样轮数）不是性能指标，不参与劣化判定 */
     if (k.startsWith('meta.')) { skipped++; continue; }
     if (/MB$|Bytes\d*$/.test(k)) { skipped++; continue; }   /* 内存与字节量受 GC 时机影响，只记录不判劣化 */
+    if (NOISY.has(k)) { skipped++; noisyHit.push(k); continue; }   /* 自身波动超容差的对照项 */
     judged++;
     const ratio = v / b[k];
     if (ratio > TOLERANCE && (v - b[k]) > MIN_DELTA) {
@@ -499,7 +506,8 @@ if (BASE) {
       bad++;
     }
   }
-  console.log('判定 ' + judged + ' 项，忽略 ' + skipped + ' 项（内存 / 字节指标与元数据）');
+  console.log('判定 ' + judged + ' 项，忽略 ' + skipped + ' 项（内存 / 字节 / 元数据' +
+    (noisyHit.length ? ' / 高波动对照项: ' + noisyHit.join(',') : '') + '）');
   console.log(bad ? '基准对比：FAIL（' + bad + ' 项劣化）' : '基准对比：PASS（无显著劣化）');
   process.exit(bad ? 1 : 0);
 }

@@ -122,6 +122,27 @@ const CLAIMS = [
     probe: () => inTest('browser-verify-chrome.mjs', /saveWhere === 'indexeddb'/),
     selfCheck: () => fileExists('test/browser-verify-chrome.mjs')
   },
+  /* 下面两条是 2026-12-22 追加：核查「v1 快照还剩谁在用」时发现两处文档互相矛盾。
+     事实（已实测）：js/flows.js 用的是 snapshotCompact()（v2），全仓 snapshot() v1 只剩
+     js/backend.js 两个永不触发的兜底分支；js/history.js 里也已有一条 S6.x 订正说明此事。
+     因此「只剩流程包导出在用」是错的 —— task-plan.md 的 C3「已无任何活调用方」才是对的。 */
+  {
+    id: 'v1-flow-export-caller',
+    doc: 'audit-s6.md',
+    phrase: /v\{?1\}?\s*外部契约仍约[^\n]{0,40}只剩流程包导出在用|v1 外部契约仍约[^\n]{0,40}只剩流程包导出在用/,
+    impl: 'js/flows.js 用 snapshotCompact()（v2）；v1 snapshot() 已无活调用方',
+    probe: () => inJs('flows.js', /snapshotCompact\(/) && !/[^A-Za-z]snapshot\(\)/.test(
+      read(JS, 'flows.js').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\*.*$/gm, '')),
+    selfCheck: () => inJs('flows.js', /snapshotCompact\(/)
+  },
+  {
+    id: 'v1-livebloat-caller',
+    doc: 'live-bloat-summary.md',
+    phrase: /紧凑快照\s*v\{?1\}?\s*外部契约[\s\S]{0,40}只剩流程包导出在用|v1 外部契约[^\n]{0,40}只剩流程包导出在用/,
+    impl: '同上：v1 snapshot() 已无活调用方（flows.js 走 v2）',
+    probe: () => inJs('flows.js', /snapshotCompact\(/),
+    selfCheck: () => fileExists('js/flows.js')
+  },
   {
     id: 'worker-e2e-idb',
     doc: 'worker-e2e.md',

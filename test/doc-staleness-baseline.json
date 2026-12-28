@@ -1,6 +1,6 @@
 {
-  "_comment": "文档陈旧结论棘轮基线：清理有进展时应收紧此数字；新增陈旧断言会超过它而失败。由 node test/doc-staleness.assert.js --report 生成。",
-  "stale": 8,
+  "_comment": "文档陈旧结论棘轮基线。数字上升只应发生在「登记了新的 CLAIM（检测面变大）」时；若因新写了陈旧断言而上升，属于回归，应改文档而不是抬基线。清理有进展时应收紧此数字。由 node test/doc-staleness.assert.js --report 生成。",
+  "stale": 10,
   "ids": [
     "block-overflow-impl",
     "json-lazy-wired",
@@ -9,6 +9,8 @@
     "agg-single-formula-split",
     "idb-verified-chrome",
     "save-real-idb",
+    "v1-flow-export-caller",
+    "v1-livebloat-caller",
     "worker-e2e-idb"
   ],
   "at": "2026-12-28"

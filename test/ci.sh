@@ -197,6 +197,24 @@ if [ "${1:-}" = "--quick" ]; then
   step "9/10 规模基准（--quick，跳过）"
 else
   step "9/10 30 万行规模基准（每项 3 轮取中位数，与基线对比，劣化即失败）"
+  # 基准前等负载沉降（2026-12-22 实测教训）：本机跑 local-executor 子代理时，
+  # LM Studio 的 llama-server 会做本地推理并吃满 CPU，此时 sort.product500kMs 判为劣化；
+  # 停掉子代理、机器安静后**同一份代码**立刻 PASS。也就是说这类失败是负载伪影，不是回归。
+  # 因此在跑基准前先等 1 分钟负载降到「核数 × 0.75」以下；等不到就如实警告（不静默跳过判定）。
+  NCPU=$(nproc 2>/dev/null || echo 4)
+  LOAD_MAX=$(awk -v n="$NCPU" 'BEGIN{printf "%.2f", n*0.75}')
+  for _try in 1 2 3 4 5 6; do
+    LOAD1=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null || echo 0)
+    if awk -v a="$LOAD1" -v b="$LOAD_MAX" 'BEGIN{exit !(a+0 <= b+0)}'; then break; fi
+    echo "  - 负载偏高（1min=$LOAD1 > 阈值 $LOAD_MAX，核数 $NCPU），等 10s 再测基准…（第 $_try/6 次）"
+    sleep 10
+  done
+  LOAD1=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null || echo 0)
+  if awk -v a="$LOAD1" -v b="$LOAD_MAX" 'BEGIN{exit !(a+0 > b+0)}'; then
+    echo "  ⚠ 负载仍未沉降（1min=$LOAD1 > $LOAD_MAX）：基准结果可能失真。若判为劣化，请先停掉本地子代理/其他重负载后复跑再下结论。"
+  else
+    echo "  - 负载已沉降（1min=$LOAD1 ≤ $LOAD_MAX），开始基准"
+  fi
   BENCH_BASE="test/bench-baseline.json"
   # 30 万行基准需要大堆：默认堆会 OOM，因此固定 --expose-gc 与 3 GB 上限；
   # 基线存在且未显式跳过时走对比路径，缺基线则退化为「只采集、不判定」。
